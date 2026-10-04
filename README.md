@@ -170,3 +170,164 @@ Before promotion, new models run in shadow mode alongside production:
 ### Zero-Downtime Cutover
 
 Production deployments utilize containerized microservices managed via **Blue-Green Deployment**. Traffic is atomically cut over from Blue to Green once health checks pass, with automated circuit breakers triggering instant rollbacks if latency exceeds $500\text{ ms}$ or error rates spike $>1\%$.
+
+The project plan and execution roadmap detailing the **MVP+ delivery** and **simulated MVP++ game casting** have been generated below in Markdown format:
+
+
+# Better Bettor: Project Plan & Execution Roadmap
+
+## 1. Project Overview & Scope Alignment
+
+The **Better Bettor** project aims to transform recreational sports bettors ("squares") into data-driven decision-makers ("sharps") through a multi-agent AI system covering the pre-game, in-game, and post-game lifecycles.
+
+### Feature Deliverable Matrix
+
+| Lifecycle Phase | Component / Capability | Implementation Target | Complexity & Delivery Level |
+| --- | --- | --- | --- |
+| **Pre-Game** | Historical Game & Odds Scraping | `collegefootballdata.com` & `the-odds-api.com` batch pipeline | **MVP+ (Full Delivery)** |
+| **Pre-Game** | Win/Loss & Score Prediction | Custom XGBoost Regression Engine | **MVP+ (Full Delivery)** |
+| **Pre-Game** | Market Line Analysis & De-vigging | Expected Value ($EV > 0$) & Fractional Kelly Sizing | **MVP+ (Full Delivery)** |
+| **System Routing** | Low-Latency Intent Dispatcher | Jev System 1 Deterministic Router | **MVP+ (Full Delivery)** |
+| **In-Game** | Real-Time Telemetry Streaming | Simulated Play-by-Play Event Replay Engine | **Simulated MVP++** |
+| **In-Game** | In-Play Odds Adjustment & Casting | Dynamic Win-Probability Recalibration & Commentary | **Simulated MVP++** |
+| **Post-Game** | Settlement & Performance Tracking | Closing Line Value (CLV) Yield & Bankroll PnL Ledger | **MVP+ (Full Delivery)** |
+| **Post-Game** | Interactive Mentorship & Debrief | LLM-based "Square-to-Sharp" Coaching Agent | **MVP+ (Full Delivery)** |
+
+---
+
+## 2. Team Allocation & Resource Plan
+
+* **Team Size:** 3 Data Engineers / Data Scientists
+* **Project Duration:** 8 Weeks (2 Months)
+
+```
++-----------------------------------------------------------------------------------+
+|                                  3-PERSON TEAM                                    |
++--------------------------+--------------------------+-----------------------------+
+|    Engineer 1 (DE/MLOps) |     Engineer 2 (ML/DS)   |    Engineer 3 (Backend/AI)  |
++--------------------------+--------------------------+-----------------------------+
+| • Ingestion Pipelines    | • Feature Engineering    | • Jev System 1 Integration  |
+| • PostgreSQL / Storage   | • XGBoost Model Training | • LLM Agent Harness         |
+| • Docker & CI/CD Pipelines | • Brier Score Tuning     | • Play Replay Simulator     |
+| • Drift Monitoring (PSI) | • Backtesting Engine     | • API Gateway & Frontend UI |
++--------------------------+--------------------------+-----------------------------+
+
+```
+
+---
+
+## 3. Five-Milestone Delivery Roadmap
+
+```
++-----------------------------------------------------------------------------------+
+|                             8-WEEK ROADMAP TIMELINE                               |
++-----------------------------------------------------------------------------------+
+|  Weeks 1-2  |  Milestone 1: Foundation, Data Engineering & Baseline Model        |
+|  Weeks 3-4  |  Milestone 2: Jev Routing, EV Calculations & MVP Baseline           |
+|  Weeks 5-6  |  Milestone 3: Post-Game CLV Debrief & Interactive Sharp Coach       |
+|  Week 7     |  Milestone 4: Simulated MVP++ Live Casting & Event Replay           |
+|  Week 8     |  Milestone 5: Continuous Training (CT/CD), Testing & Deployment     |
++-----------------------------------------------------------------------------------+
+
+```
+
+### Milestone 1: Data Infrastructure & Baseline Prediction Model
+
+* **Timeline:** Weeks 1–2
+* **Target Deliverables:**
+* Automated batch scrapers for `collegefootballdata.com` historical game logs (2018–2025).
+* Feature pipeline calculating opponent-adjusted EPA/play and Success Rates while pruning garbage time.
+* Baseline XGBoost regression model predicting game outcomes and point differentials.
+* Time-series split infrastructure (Train: 2018–2023, Validation: 2024–2025).
+
+
+* **Exit Gate:** Baseline model achieves MAE and Brier score outperforming raw betting odds baselines on the validation set.
+
+### Milestone 2: Jev System 1 Routing & Pre-Game Market Analytics (MVP Launch)
+
+* **Timeline:** Weeks 3–4
+* **Target Deliverables:**
+* Integration of **Jev System 1** model for sub-50ms intent classification and guardrails.
+* Market Intelligence module consuming `the-odds-api.com` to calculate de-vigged implied probabilities.
+* Fractional Kelly Criterion ($f^* = 0.25$) risk management agent.
+* Direct JSON-to-LLM prompt pipeline for pre-game match summaries (skipping vector DB for numbers).
+
+
+* **Exit Gate:** End-to-end pre-game pipeline generates predictions and positive $EV$ flags in under 2 seconds.
+
+### Milestone 3: Post-Game CLV Analyzer & Sharp Coaching Agent (MVP+ Complete)
+
+* **Timeline:** Weeks 5–6
+* **Target Deliverables:**
+* Post-game settlement engine matching game results with placed mock bets.
+* **Closing Line Value (CLV)** yield calculator measuring beat-the-closing-line percentage.
+* Interactive Sharp Coach LLM agent providing post-mortem analysis on decision quality vs. outcome luck.
+* Containerization of all core microservices via Docker.
+
+
+* **Exit Gate:** Complete MVP+ workflow functional across Pre-Game Analysis and Post-Game Debrief.
+
+### Milestone 4: Simulated MVP++ Live Game Casting Engine
+
+* **Timeline:** Week 7
+* **Target Deliverables:**
+* Play-by-play mock stream engine replaying historical game event logs via WebSockets.
+* In-play probability update agent recalculating win metrics after simulated drives.
+* Real-time game casting commentary generator producing live tactical updates.
+
+
+* **Exit Gate:** Simulated live stream renders play-by-play commentary and dynamic win-probability graphs at 1-second interval ticks without memory leaks.
+
+### Milestone 5: CT/CD Pipeline, Model Recalibration & Final Deployment
+
+* **Timeline:** Week 8
+* **Target Deliverables:**
+* Automated Population Stability Index (PSI) drift monitoring pipeline.
+* Automated Monday 02:00 UTC weekly retraining job trigger.
+* Champion-Challenger validation gating (Brier Score & CLV checks).
+* Blue-Green deployment scripts and system presentation materials.
+
+
+* **Exit Gate:** Zero-downtime model promotion verified in staging; final project repository documentation finalized.
+
+---
+
+## 4. Continuous Recalibration & Operational Plan
+
+```
+                 +-----------------------------------+
+                 |    Production Inference & Logs    |
+                 +-----------------+-----------------+
+                                   |
+                                   v
+                 +-----------------------------------+
+                 |      Continuous Monitoring        |
+                 | (Population Stability Index / PSI)|
+                 +-----------------+-----------------+
+                                   |
+                +------------------+------------------+
+                |                                     |
+             (Shift Detected?)                      (Stable)
+                |                                     |
+                v                                     v
++-------------------------------+   +-----------------------------------+
+| Automated Ingestion &         |   | Maintain Current Champion Model   |
+| Continuous Training Pipeline  |   +-----------------------------------+
++---------------+---------------+
+                |
+                v
++-------------------------------+
+|  Champion-Challenger Gate     |
+| (Validation & Brier Check)    |
++---------------+---------------+
+                |
+                v
++-------------------------------+
+|   Zero-Downtime Rollout       |
+| (Blue-Green / Shadow Deploy)  |
++-------------------------------+
+
+```
+
+* **Monitoring Thresholds:** Feature drift ($PSI \ge 0.25$) or probability calibration degradation ($>15\%$ drop in Brier Score) automatically triggers model recalibration.
+* **Deployment Safeguards:** Champion-Challenger gates enforce that candidate models must demonstrate superior Brier Scores and positive CLV yields before Blue-Green cutover.
