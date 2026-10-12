@@ -1,0 +1,21 @@
+[project]
+name = "odds-pipeline"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Liwei Li", email = "lil658@g.harvard.edu" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "psycopg2-binary>=2.9.13",
+    "requests>=2.34.2",
+]
+
+[project.scripts]
+odds-pipeline = "odds_pipeline:main"
+score-ingestion = "odds_pipeline.score_ingestion:main"
+
+[build-system]
+requires = ["uv_build>=0.12.13,<0.13.0"]
+build-backend = "uv_build"

@@ -98,8 +98,8 @@ To prevent temporal data leakage, all historical game data is split chronologica
 
 | Dataset Split | Temporal Range | Primary Objective | Key Outputs |
 | --- | --- | --- | --- |
-| **Train Set** | **2018 – 2023** (~4,500 Games) | Feature engineering, baseline model learning, Jev routing rules. | Spread/Moneyline regression weights, opponent-adjusted EPA baselines. |
-| **Validation Set** | **2024 – 2025** (~1,600 Games) | Hyperparameter tuning, probability calibration, prompt optimization. | Brier Score calibration, fractional Kelly multiplier tuning ($f^* = 0.25$). |
+| **Train Set** | **June 6, 2020 – 2023** | Feature engineering, baseline model learning, Jev routing rules. | Spread/Moneyline regression weights, opponent-adjusted EPA baselines. |
+| **Validation Set** | **2024 – 2025** | Hyperparameter tuning, probability calibration, prompt optimization. | Brier Score calibration, fractional Kelly multiplier tuning ($f^* = 0.25$). |
 | **Test Set** | **2026 Season** (Weeks 1–5) | Out-of-sample backtesting, simulated wagering against closing lines. | Closing Line Value (CLV) yield, simulated bankroll $ROI$, Sharpe Ratio. |
 
 ### Evaluation Metrics
@@ -235,10 +235,10 @@ The **Better Bettor** project aims to transform recreational sports bettors ("sq
 
 * **Timeline:** Weeks 1–2
 * **Target Deliverables:**
-* Automated batch scrapers for `collegefootballdata.com` historical game logs (2018–2025).
+* Automated batch scrapers for `collegefootballdata.com` historical game logs (2018–2025) and The Odds API historical odds (June 6, 2020–2025).
 * Feature pipeline calculating opponent-adjusted EPA/play and Success Rates while pruning garbage time.
 * Baseline XGBoost regression model predicting game outcomes and point differentials.
-* Time-series split infrastructure (Train: 2018–2023, Validation: 2024–2025).
+* Time-series split infrastructure (Train: June 6, 2020–2023, Validation: 2024–2025), aligned with The Odds API historical odds coverage.
 
 
 * **Exit Gate:** Baseline model achieves MAE and Brier score outperforming raw betting odds baselines on the validation set.
@@ -331,3 +331,201 @@ The **Better Bettor** project aims to transform recreational sports bettors ("sq
 
 * **Monitoring Thresholds:** Feature drift ($PSI \ge 0.25$) or probability calibration degradation ($>15\%$ drop in Brier Score) automatically triggers model recalibration.
 * **Deployment Safeguards:** Champion-Challenger gates enforce that candidate models must demonstrate superior Brier Scores and positive CLV yields before Blue-Green cutover.
+
+## 5. Reference
+
+* https://medium.com/@bentodd_46499/how-to-compare-point-spreads-and-moneylines-39de94538a7d
+* https://medium.com/@bentodd_46499/finding-value-comparing-espn-fpi-to-betting-markets-for-cfp-championship-b08c5321dea9
+* https://medium.com/@bentodd_46499/building-a-database-for-historical-sports-betting-spreads-with-the-odds-api-5575fb87d650
+
+## 6. Development Setup
+
+### Local historical odds ingestion
+
+The odds pipeline connects to the `bettor_db` PostgreSQL database through the
+Cloud SQL Auth Proxy. The proxy uses the Cloud SQL instance
+`ac215-l3d-labs:us-east1:l3d-labs-database`; the application connects to the
+proxy on `127.0.0.1:5433`.
+
+1. Install `uv` and the Cloud SQL Auth Proxy. On macOS with Homebrew:
+
+   ```sh
+   brew install uv cloud-sql-proxy
+   ```
+
+2. In Cloud SQL Studio, connect to the `postgres` database and create
+   `bettor_db` if it does not exist:
+
+   ```sql
+   CREATE DATABASE bettor_db;
+   ```
+
+   Then select `bettor_db` in Studio and run
+   [`Sql/setup_bb_historical_odds.sql`](./Sql/setup_bb_historical_odds.sql)
+   to create the `game_tracker` schema and tables. If the database or schema
+   already exists, do not rerun the `CREATE DATABASE` statement; run the setup
+   script only once for an empty database because its table creation statements
+   are not idempotent.
+
+   For an existing database, run
+   [`Sql/update_game_split_category.sql`](./Sql/update_game_split_category.sql)
+   to refresh the generated split flag on `game_tracker.games`. It classifies
+   games from June 6, 2020 through 2023 as `TRAIN`, 2024–2025 as `VALIDATION`,
+   and 2026 as `TEST`; earlier games and other years are `OTHER`.
+
+3. From the repository root, start the proxy with the service-account key stored
+   outside this repository at `../secrets/ac215-l3d-labs-better-bettor.json`.
+   Keep the proxy running:
+
+   ```sh
+   cloud-sql-proxy \
+     --credentials-file="../secrets/ac215-l3d-labs-better-bettor.json" \
+     ac215-l3d-labs:us-east1:l3d-labs-database \
+     --port 5433
+   ```
+
+4. In a second terminal, install the pipeline and configure credentials for
+   that terminal session. Use `database.username`, `database.password`, and
+   `the_odds_api_key` from the service-account JSON. For the local proxy, the
+   database URL must point to `127.0.0.1:5433` and `bettor_db`; `sslmode=disable`
+   is for the local application-to-proxy connection only. The proxy encrypts
+   its Cloud SQL connection. Do not commit actual credentials:
+
+   ```sh
+   cd odds-pipeline
+   uv sync
+   export DATABASE_URL='postgresql://DB_USER:URL_ENCODED_PASSWORD@127.0.0.1:5433/bettor_db?sslmode=disable'
+   export ODDS_API_KEY="$(jq -r '.the_odds_api_key' ../../secrets/ac215-l3d-labs-better-bettor.json)"
+   ```
+
+   Historical odds ingestion uses `ODDS_API_KEY` when set; otherwise it reads
+   `the_odds_api_key` from that secrets JSON by default. If the key was updated
+   in the JSON while this terminal still has an older `ODDS_API_KEY`, rerun the
+   `export` command above before ingesting. Never print or commit the key.
+
+5. Run ingestion with a timezone-aware ISO 8601 snapshot timestamp:
+
+   ```sh
+   uv run odds-pipeline '2025-11-01T12:00:00Z'
+   ```
+
+   Preview and then ingest one historical odds snapshot per scheduled FBS
+   game date. Historical season modules are available for 2020–2025; 2026 is
+   the currently configured season schedule:
+
+   ```sh
+   uv run python -m odds_pipeline.ingest_2020 --dry-run
+   uv run python -m odds_pipeline.ingest_2020
+   uv run python -m odds_pipeline.ingest_2021 --dry-run
+   uv run python -m odds_pipeline.ingest_2021
+   uv run python -m odds_pipeline.ingest_2022 --dry-run
+   uv run python -m odds_pipeline.ingest_2022
+   uv run python -m odds_pipeline.ingest_2023 --dry-run
+   uv run python -m odds_pipeline.ingest_2023
+   uv run python -m odds_pipeline.ingest_2024 --dry-run
+   uv run python -m odds_pipeline.ingest_2024
+   uv run python -m odds_pipeline.ingest_2025 --dry-run
+   uv run python -m odds_pipeline.ingest_2025
+   uv run python -m odds_pipeline.ingest_2026 --dry-run
+   uv run python -m odds_pipeline.ingest_2026
+   ```
+
+   Each request uses `12:00 UTC` on the listed game date; The Odds API returns
+   the closest available snapshot at or before that timestamp. The configured
+   schedules contain 77 dates for 2020, 81 for 2021, 80 for 2022, 82 for 2023,
+   92 for 2024, 91 for 2025, and 26 currently listed dates for 2026. The 2021
+   through 2025 schedules include postseason dates and championships. The
+   configured 2026 list currently stops at October 11 and does not include
+   later-season or postseason dates; update `ingest_2026.py` as needed. With
+   the current two markets and one region, the maximum costs are 1,540, 1,620,
+   1,600, 1,640, 1,840, 1,820, and 520 credits respectively if every request
+   returns odds; empty responses are not charged.
+
+   Snapshot timestamps later than the current UTC time are deferred, including
+   when `--force` is used. This makes the 2026 runner safe to rerun as the
+   season progresses; rerun it to pick up newly eligible dates. By default,
+   dates with a same-day game snapshot already in the database are skipped.
+   Use `--force` only when you intentionally want to request those dates again.
+   `--dry-run` lists every configured timestamp and estimated maximum credits
+   without querying the database or calling The Odds API.
+
+   To ingest live and recently completed NCAAF scores (up to three days back):
+
+   ```sh
+   uv run score-ingestion --days-from 3
+   ```
+
+   The Scores endpoint costs 2 API credits when `daysFrom` is provided. It only
+   returns recent/live/upcoming events, not arbitrary historical seasons.
+   Re-run it regularly to capture final scores; scored games are inserted or
+   updated in `game_tracker.scores`.
+
+   To backfill scores for existing historical games, configure a
+   CollegeFootballData API key in the same terminal session. Keep the key out
+   of source control and do not put it in the service-account JSON:
+
+   ```sh
+   export CFBD_API_KEY='YOUR_COLLEGEFOOTBALLDATA_API_KEY'
+   uv run score-ingestion --source cfbd
+   ```
+
+   This uses CollegeFootballData's historical games data and only inserts
+   scores for matching games already present in `game_tracker.games`; it does
+   not create games or overwrite existing score rows. Review the command
+   output for unmatched games.
+
+### Running the odds pipeline in Docker
+
+Build the image from the repository root:
+
+```sh
+docker build -t odds-pipeline \
+  -f odds-pipeline/Dockerfile odds-pipeline
+```
+
+The image defaults to a no-API `ingest_2026 --dry-run` so starting a container
+cannot unexpectedly spend credits. To run a specific season runner, create a
+local environment file named `.env.docker` in `odds-pipeline` (it is excluded
+from the Docker build context and must not be committed) with the runtime
+configuration:
+
+```dotenv
+DATABASE_URL=postgresql://USER:PASSWORD@host.docker.internal:5433/bettor_db?sslmode=disable
+ODDS_API_KEY=YOUR_ODDS_API_KEY
+CFBD_API_KEY=YOUR_COLLEGEFOOTBALLDATA_API_KEY
+```
+
+`host.docker.internal` lets the container reach the Cloud SQL Auth Proxy running
+on the host; `127.0.0.1` inside the container would point back to the container
+itself. Then run a dry-run:
+
+```sh
+docker run --rm --env-file ./odds-pipeline/.env.docker odds-pipeline \
+  python -m odds_pipeline.ingest_2024 --dry-run
+```
+
+To actually ingest, remove `--dry-run`. Each eligible, non-skipped date makes a
+paid historical Odds API request; use `--force` only when intentionally
+re-requesting dates that already have snapshots. A CFBD score backfill can be
+run with:
+
+```sh
+docker run --rm --env-file ./odds-pipeline/.env.docker odds-pipeline \
+  score-ingestion --source cfbd
+```
+
+The database user must have permission to insert and update rows in the
+`game_tracker` tables. The pipeline writes fully-qualified table names, and
+creates the `sports` and `bookmakers` reference rows before games and odds
+snapshots. API and database errors are reported to the terminal; credentials
+are not included in API error messages.
+
+The service account used by the proxy needs the Cloud SQL Client IAM role
+(`roles/cloudsql.client`) on the project or instance. PostgreSQL authentication
+is separate and uses the database username and password configured in the
+service-account JSON.
+
+If the instance is configured for Cloud SQL IAM database authentication
+instead of PostgreSQL passwords, the proxy and `DATABASE_URL` must be configured
+for IAM database authentication; the service-account key by itself does not
+enable it.
