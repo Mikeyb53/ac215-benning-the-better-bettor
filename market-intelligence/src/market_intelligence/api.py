@@ -1,0 +1,1005 @@
+"""Authenticated API for submitting public injury and availability reports."""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
+from typing import Literal
+from typing import Protocol
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from market_intelligence.auth import (
+    Principal,
+    TokenVerifier,
+    require_task_invoker,
+    require_team_member,
+    verify_google_id_token,
+)
+from market_intelligence.config import Settings
+from market_intelligence.content_storage import ContentStorage
+from market_intelligence.database import Database
+from market_intelligence.deletion import (
+    DeletionConflict,
+    DeletionFailure,
+    DeletionService,
+    ReportNotFound,
+)
+from market_intelligence.gemini_client import create_gemini_client
+from market_intelligence.public_sources import (
+    PublicSourceError,
+    RetryableSourceError,
+    canonicalize_public_url,
+)
+from market_intelligence.repository import NewsRepository, Submission
+from market_intelligence.repository import RetryNotAllowedError
+from market_intelligence.repository import SignalReviewNotFoundError
+from market_intelligence.processor import (
+    ProcessingResult,
+    ProcessingService,
+    RetryableProcessingError,
+    TerminalProcessingError,
+)
+from market_intelligence.rag_engine import RagEngine
+from market_intelligence.task_queue import CloudTaskQueue
+from market_intelligence.upload_parser import normalize_upload_name, validate_upload_type
+from market_intelligence.qa import QuestionAnsweringService
+from market_intelligence.source_evaluation import SourceEvaluationService
+
+logger = logging.getLogger(__name__)
+
+
+class SubmissionRepository(Protocol):
+    def submit_url(
+        self,
+        *,
+        canonical_url: str,
+        content_storage_policy: str,
+        submitted_by: str,
+        request_id: str,
+    ) -> Submission: ...
+
+    def submit_url_correction(
+        self,
+        *,
+        document_id: str,
+        canonical_url: str,
+        content_storage_policy: str,
+        submitted_by: str,
+        request_id: str,
+    ) -> Submission: ...
+
+    def submit_upload(
+        self,
+        *,
+        upload,
+        submitted_by: str,
+        request_id: str,
+    ) -> Submission: ...
+
+    def mark_enqueue_failure(self, document_id: str) -> None: ...
+
+    def get_submission_status(self, document_id: str) -> dict[str, object] | None: ...
+
+    def reset_failed_submission(self, document_id: str) -> bool: ...
+
+
+class TaskEnqueuer(Protocol):
+    def enqueue(self, document_id: str) -> str: ...
+
+
+class DocumentProcessor(Protocol):
+    def process(self, document_id: str) -> ProcessingResult | None: ...
+
+
+class AnalystRepository(Protocol):
+    def list_submissions(
+        self, *, processing_status: str | None, limit: int, offset: int
+    ) -> list[dict[str, object]]: ...
+
+    def get_report_detail(self, document_id: str) -> dict[str, object] | None: ...
+
+    def list_injury_signals(self, **filters) -> list[dict[str, object]]: ...
+
+    def review_injury_signal(self, **values) -> dict[str, object]: ...
+
+    def create_source_evaluation(self, **values) -> str: ...
+
+    def get_source_evaluation(self, evaluation_id: str) -> dict[str, object] | None: ...
+
+    def list_source_evaluations(
+        self, *, limit: int, offset: int
+    ) -> list[dict[str, object]]: ...
+
+    def decide_source_evaluation(self, **values) -> bool: ...
+
+
+class ProcessingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: str
+
+
+class URLSubmission(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_url: str
+    content_storage_policy: str
+
+    @field_validator("content_storage_policy")
+    @classmethod
+    def validate_storage_policy(cls, value: str) -> str:
+        if value not in {"full_text_permitted", "excerpt_only"}:
+            raise ValueError(
+                "URL submissions require full_text_permitted or excerpt_only."
+            )
+        return value
+
+
+class SignalReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    review_status: Literal["approved", "rejected", "pending"]
+
+
+class QuestionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str
+
+
+class SourceEvaluationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_name: str
+    documentation_urls: list[str]
+    use_case: str = ""
+
+
+class SourceDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["investigate", "pilot", "reject", "defer"]
+    rationale: str
+
+
+def create_app(
+    *,
+    settings: Settings | None = None,
+    repository: SubmissionRepository | None = None,
+    task_enqueuer: TaskEnqueuer | None = None,
+    processor: DocumentProcessor | None = None,
+    deletion_service: DeletionService | None = None,
+    qa_service: QuestionAnsweringService | None = None,
+    source_evaluator: SourceEvaluationService | None = None,
+    content_storage: ContentStorage | None = None,
+    token_verifier: TokenVerifier = verify_google_id_token,
+) -> FastAPI:
+    runtime_settings = settings or Settings.from_env()
+    create_cloud_processor = repository is None
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+        try:
+            if app.state.repository is None:
+                runtime_settings.validate_submission()
+                database = Database(runtime_settings)
+                app.state.database = database
+                app.state.repository = NewsRepository(database)
+            if app.state.task_enqueuer is None:
+                app.state.task_enqueuer = CloudTaskQueue(runtime_settings)
+            if app.state.processor is None and create_cloud_processor:
+                runtime_settings.validate_processing()
+                storage = app.state.content_storage or ContentStorage(
+                    runtime_settings.content_bucket
+                )
+                rag_project, rag_region = _rag_scope(
+                    runtime_settings.rag_corpus_resource_name
+                )
+                rag_engine = RagEngine(project_id=rag_project, region=rag_region)
+                gemini_client = create_gemini_client(runtime_settings)
+                app.state.processor = ProcessingService(
+                    settings=runtime_settings,
+                    repository=app.state.repository,
+                    content_storage=storage,
+                    rag_engine=rag_engine,
+                    gemini_client=gemini_client,
+                )
+                app.state.content_storage = storage
+                app.state.qa_service = QuestionAnsweringService(
+                    rag_engine=rag_engine,
+                    repository=app.state.repository,
+                    gemini_client=gemini_client,
+                    model_name=runtime_settings.gemini_model,
+                    corpus_name=runtime_settings.rag_corpus_resource_name,
+                )
+                app.state.source_evaluator = SourceEvaluationService(
+                    repository=app.state.repository,
+                    gemini_client=gemini_client,
+                    model_name=runtime_settings.gemini_model,
+                )
+                if app.state.deletion_service is None:
+                    app.state.deletion_service = DeletionService(
+                        repository=app.state.repository,
+                        content_storage=storage,
+                        rag_engine=rag_engine,
+                    )
+            yield
+        finally:
+            database: Database | None = app.state.database
+            if database is not None:
+                database.close()
+
+    app = FastAPI(
+        title="Better Bettor Market Intelligence",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    app.state.settings = runtime_settings
+    app.state.token_verifier = token_verifier
+    app.state.repository = repository
+    app.state.task_enqueuer = task_enqueuer
+    app.state.processor = processor
+    app.state.deletion_service = deletion_service
+    app.state.qa_service = qa_service
+    app.state.source_evaluator = source_evaluator
+    app.state.content_storage = content_storage
+    app.state.database = None
+
+    @app.get("/", include_in_schema=False)
+    def dashboard() -> FileResponse:
+        return FileResponse(
+            Path(__file__).parent / "static" / "index.html",
+            media_type="text/html",
+        )
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/api/v1/config")
+    def public_config() -> dict[str, str]:
+        if not runtime_settings.oauth_client_id:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The analyst sign-in client is not configured.",
+            )
+        return {"oauth_client_id": runtime_settings.oauth_client_id}
+
+    @app.post("/api/v1/reports/urls", status_code=status.HTTP_202_ACCEPTED)
+    def submit_url(
+        payload: URLSubmission,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        try:
+            canonical_url = canonicalize_public_url(payload.source_url)
+        except PublicSourceError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(error),
+            ) from error
+
+        active_repository: SubmissionRepository | None = app.state.repository
+        active_task_enqueuer: TaskEnqueuer | None = app.state.task_enqueuer
+        if active_repository is None or active_task_enqueuer is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The submission service is not initialized.",
+            )
+        request_id = str(uuid.uuid4())
+        submission = active_repository.submit_url(
+            canonical_url=canonical_url,
+            content_storage_policy=payload.content_storage_policy,
+            submitted_by=principal.email,
+            request_id=request_id,
+        )
+        task_name = None
+        if not submission.duplicate:
+            try:
+                task_name = active_task_enqueuer.enqueue(submission.document_id)
+            except Exception as error:
+                active_repository.mark_enqueue_failure(submission.document_id)
+                logger.exception(
+                    "Could not schedule processing for document %s",
+                    submission.document_id,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=(
+                        "The report was recorded, but processing could not be "
+                        "scheduled. Its status is failed and may be retried."
+                    ),
+                ) from error
+        return {
+            "document_id": submission.document_id,
+            "processing_status": submission.processing_status,
+            "duplicate": submission.duplicate,
+            "task_name": task_name,
+            "request_id": request_id,
+        }
+
+    @app.post(
+        "/api/v1/reports/{document_id}/corrections",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def correct_report(
+        document_id: str,
+        payload: URLSubmission,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        try:
+            parsed_id = str(uuid.UUID(document_id))
+            canonical_url = canonicalize_public_url(payload.source_url)
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(error) if isinstance(error, PublicSourceError) else "document_id must be a UUID.",
+            ) from error
+        active_repository: SubmissionRepository | None = app.state.repository
+        active_task_enqueuer: TaskEnqueuer | None = app.state.task_enqueuer
+        if active_repository is None or active_task_enqueuer is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The submission service is not initialized.",
+            )
+        try:
+            submission = active_repository.submit_url_correction(
+                document_id=parsed_id,
+                canonical_url=canonical_url,
+                content_storage_policy=payload.content_storage_policy,
+                submitted_by=principal.email,
+                request_id=str(uuid.uuid4()),
+            )
+        except RetryNotAllowedError as error:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(error),
+            ) from error
+        try:
+            task_name = active_task_enqueuer.enqueue(submission.document_id)
+        except Exception as error:
+            active_repository.mark_enqueue_failure(submission.document_id)
+            logger.exception(
+                "Could not schedule processing for report correction %s",
+                submission.document_id,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The correction was recorded but could not be scheduled.",
+            ) from error
+        return {
+            "document_id": submission.document_id,
+            "processing_status": submission.processing_status,
+            "duplicate": False,
+            "task_name": task_name,
+            "corrects_document_id": parsed_id,
+        }
+
+    @app.post("/api/v1/reports/uploads", status_code=status.HTTP_202_ACCEPTED)
+    async def submit_upload(
+        request: Request,
+        filename: str = Query(min_length=1, max_length=255),
+        authorized: bool = Query(default=False),
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        if not authorized:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Confirm that you are authorized to submit this file.",
+            )
+        try:
+            safe_name = normalize_upload_name(filename)
+            content_type = validate_upload_type(
+                safe_name,
+                request.headers.get("content-type", ""),
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail=str(error),
+            ) from error
+
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                declared_size = int(content_length)
+            except ValueError as error:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Content-Length must be a valid integer.",
+                ) from error
+            if declared_size > runtime_settings.max_upload_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail="The uploaded file exceeds the configured size limit.",
+                )
+
+        chunks: list[bytes] = []
+        total_size = 0
+        async for chunk in request.stream():
+            total_size += len(chunk)
+            if total_size > runtime_settings.max_upload_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail="The uploaded file exceeds the configured size limit.",
+                )
+            chunks.append(chunk)
+        data = b"".join(chunks)
+        if not data:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The uploaded file must not be empty.",
+            )
+        if content_type == "application/pdf" and not data.startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="The uploaded PDF file has an invalid header.",
+            )
+        if content_type == "text/plain" and b"\x00" in data:
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="Text uploads must contain UTF-8 text, not binary data.",
+            )
+        active_repository: SubmissionRepository | None = app.state.repository
+        active_task_enqueuer: TaskEnqueuer | None = app.state.task_enqueuer
+        if active_repository is None or active_task_enqueuer is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The submission service is not initialized.",
+            )
+
+        active_content_storage: ContentStorage | None = app.state.content_storage
+        if active_content_storage is None:
+            active_content_storage = ContentStorage(runtime_settings.content_bucket)
+            app.state.content_storage = active_content_storage
+        pending_document_id = str(uuid.uuid4())
+        stored_upload = active_content_storage.put_upload(
+            document_id=pending_document_id,
+            file_name=safe_name,
+            content_type=content_type,
+            data=data,
+        )
+        try:
+            submission = active_repository.submit_upload(
+                upload=stored_upload,
+                submitted_by=principal.email,
+                request_id=str(uuid.uuid4()),
+            )
+        except Exception as error:
+            try:
+                active_content_storage.delete_text(
+                    bucket_name=stored_upload.bucket,
+                    object_name=stored_upload.object_name,
+                    generation=stored_upload.generation,
+                )
+            except Exception as cleanup_error:
+                logger.exception(
+                    "Could not clean up an unregistered upload object %s",
+                    stored_upload.object_name,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="The upload was stored but could not be registered or cleaned up.",
+                ) from cleanup_error
+            logger.exception("Could not register uploaded report")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The uploaded report could not be registered.",
+            ) from error
+
+        if submission.duplicate:
+            active_content_storage.delete_text(
+                bucket_name=stored_upload.bucket,
+                object_name=stored_upload.object_name,
+                generation=stored_upload.generation,
+            )
+            return {
+                "document_id": submission.document_id,
+                "processing_status": submission.processing_status,
+                "duplicate": True,
+                "task_name": None,
+            }
+        try:
+            task_name = active_task_enqueuer.enqueue(submission.document_id)
+        except Exception as error:
+            active_repository.mark_enqueue_failure(submission.document_id)
+            logger.exception(
+                "Could not schedule processing for uploaded document %s",
+                submission.document_id,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "The report was recorded, but processing could not be scheduled. "
+                    "Its status is failed and may be retried."
+                ),
+            ) from error
+        return {
+            "document_id": submission.document_id,
+            "processing_status": submission.processing_status,
+            "duplicate": False,
+            "task_name": task_name,
+        }
+
+    @app.get("/api/v1/reports/{document_id}")
+    def get_report_status(
+        document_id: str,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        del principal
+        try:
+            parsed_id = str(uuid.UUID(document_id))
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="document_id must be a UUID.",
+            ) from error
+        active_repository: SubmissionRepository | None = app.state.repository
+        if active_repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The submission service is not initialized.",
+            )
+        result = active_repository.get_submission_status(parsed_id)
+        if result is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The report was not found.",
+            )
+        return result
+
+    @app.get("/api/v1/reports")
+    def list_reports(
+        processing_status: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        del principal
+        active_repository: AnalystRepository | None = app.state.repository
+        if active_repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The report service is not initialized.",
+            )
+        if processing_status not in {
+            None,
+            "queued",
+            "processing",
+            "indexed",
+            "review_required",
+            "deleting",
+            "failed",
+            "duplicate",
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="processing_status is not supported.",
+            )
+        return {
+            "items": active_repository.list_submissions(
+                processing_status=processing_status,
+                limit=limit,
+                offset=offset,
+            ),
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @app.get("/api/v1/reports/{document_id}/detail")
+    def get_report_detail(
+        document_id: str,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        del principal
+        try:
+            parsed_id = str(uuid.UUID(document_id))
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="document_id must be a UUID.",
+            ) from error
+        active_repository: AnalystRepository | None = app.state.repository
+        if active_repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The report service is not initialized.",
+            )
+        result = active_repository.get_report_detail(parsed_id)
+        if result is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The report was not found.",
+            )
+        return result
+
+    @app.get("/api/v1/signals")
+    def list_signals(
+        player: str | None = Query(default=None, max_length=160),
+        team: str | None = Query(default=None, max_length=120),
+        game_id: str | None = Query(default=None, max_length=64),
+        start_date: date | None = None,
+        end_date: date | None = None,
+        signal_status: str | None = Query(default=None, alias="status"),
+        review_status: Literal["all", "pending", "approved", "rejected"] = "all",
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        del principal
+        if start_date and end_date and start_date > end_date:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="start_date must be on or before end_date.",
+            )
+        if signal_status not in {
+            None,
+            "out",
+            "doubtful",
+            "questionable",
+            "probable",
+            "available",
+            "unknown",
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="status is not supported.",
+            )
+        active_repository: AnalystRepository | None = app.state.repository
+        if active_repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The signal service is not initialized.",
+            )
+        return {
+            "items": active_repository.list_injury_signals(
+                player=player,
+                team=team,
+                game_id=game_id,
+                start_date=start_date.isoformat() if start_date else None,
+                end_date=end_date.isoformat() if end_date else None,
+                status=signal_status,
+                review_status=review_status,
+                limit=limit,
+                offset=offset,
+            ),
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @app.post("/api/v1/signals/{signal_id}/review")
+    def review_signal(
+        signal_id: str,
+        payload: SignalReviewRequest,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        try:
+            parsed_id = str(uuid.UUID(signal_id))
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="signal_id must be a UUID.",
+            ) from error
+        active_repository: AnalystRepository | None = app.state.repository
+        if active_repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The signal service is not initialized.",
+            )
+        try:
+            return active_repository.review_injury_signal(
+                signal_id=parsed_id,
+                review_status=payload.review_status,
+                actor_subject=principal.subject,
+                request_id=str(uuid.uuid4()),
+            )
+        except SignalReviewNotFoundError as error:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The signal was not found.",
+            ) from error
+
+    @app.post("/api/v1/questions")
+    def ask_question(
+        payload: QuestionRequest,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        del principal
+        active_qa_service: QuestionAnsweringService | None = app.state.qa_service
+        if active_qa_service is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The evidence question-answering service is not initialized.",
+            )
+        try:
+            return active_qa_service.answer(payload.question)
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(error),
+            ) from error
+        except Exception as error:
+            logger.exception("Evidence question-answering failed")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The evidence question could not be answered right now.",
+            ) from error
+
+    @app.post("/api/v1/source-evaluations", status_code=status.HTTP_201_CREATED)
+    def evaluate_source(
+        payload: SourceEvaluationRequest,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        active_evaluator: SourceEvaluationService | None = app.state.source_evaluator
+        if active_evaluator is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The source-evaluation service is not initialized.",
+            )
+        try:
+            return active_evaluator.evaluate(
+                provider_name=payload.provider_name,
+                documentation_urls=payload.documentation_urls,
+                use_case=payload.use_case,
+                submitted_by=principal.email,
+            )
+        except PublicSourceError as error:
+            status_code = (
+                status.HTTP_503_SERVICE_UNAVAILABLE
+                if isinstance(error, RetryableSourceError)
+                else status.HTTP_422_UNPROCESSABLE_CONTENT
+            )
+            raise HTTPException(status_code=status_code, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(error),
+            ) from error
+        except Exception as error:
+            logger.exception("Source evaluation failed")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The source evaluation could not be completed right now.",
+            ) from error
+
+    @app.get("/api/v1/source-evaluations")
+    def list_source_evaluations(
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        del principal
+        active_repository: AnalystRepository | None = app.state.repository
+        if active_repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The source-evaluation service is not initialized.",
+            )
+        return {
+            "items": active_repository.list_source_evaluations(
+                limit=limit,
+                offset=offset,
+            ),
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @app.get("/api/v1/source-evaluations/{evaluation_id}")
+    def get_source_evaluation(
+        evaluation_id: str,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        del principal
+        try:
+            parsed_id = str(uuid.UUID(evaluation_id))
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="evaluation_id must be a UUID.",
+            ) from error
+        active_repository: AnalystRepository | None = app.state.repository
+        if active_repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The source-evaluation service is not initialized.",
+            )
+        result = active_repository.get_source_evaluation(parsed_id)
+        if result is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The source evaluation was not found.",
+            )
+        return result
+
+    @app.post("/api/v1/source-evaluations/{evaluation_id}/decision")
+    def decide_source_evaluation(
+        evaluation_id: str,
+        payload: SourceDecisionRequest,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        try:
+            parsed_id = str(uuid.UUID(evaluation_id))
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="evaluation_id must be a UUID.",
+            ) from error
+        active_repository: AnalystRepository | None = app.state.repository
+        if active_repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The source-evaluation service is not initialized.",
+            )
+        if len(payload.rationale) > 2000:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="rationale must not exceed 2000 characters.",
+            )
+        updated = active_repository.decide_source_evaluation(
+            evaluation_id=parsed_id,
+            decision=payload.decision,
+            actor_subject=principal.subject,
+            rationale=payload.rationale.strip(),
+        )
+        if not updated:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The source evaluation was not found.",
+            )
+        return {
+            "evaluation_id": parsed_id,
+            "human_decision": payload.decision,
+            "human_decision_by": principal.subject,
+            "human_decision_rationale": payload.rationale.strip(),
+        }
+
+    @app.post("/api/v1/reports/{document_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+    def retry_report(
+        document_id: str,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        del principal
+        try:
+            parsed_id = str(uuid.UUID(document_id))
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="document_id must be a UUID.",
+            ) from error
+        active_repository: SubmissionRepository | None = app.state.repository
+        active_task_enqueuer: TaskEnqueuer | None = app.state.task_enqueuer
+        if active_repository is None or active_task_enqueuer is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The submission service is not initialized.",
+            )
+        try:
+            was_reset = active_repository.reset_failed_submission(parsed_id)
+        except RetryNotAllowedError as error:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(error),
+            ) from error
+        if not was_reset:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The failed report was not found.",
+            )
+        try:
+            task_name = active_task_enqueuer.enqueue(parsed_id)
+        except Exception as error:
+            active_repository.mark_enqueue_failure(parsed_id)
+            logger.exception("Could not reschedule report processing for %s", parsed_id)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The report retry was recorded but could not be scheduled.",
+            ) from error
+        return {
+            "document_id": parsed_id,
+            "processing_status": "queued",
+            "task_name": task_name,
+        }
+
+    @app.post("/tasks/process")
+    def process_task(
+        payload: ProcessingRequest,
+        principal: Principal = Depends(require_task_invoker),
+    ) -> dict[str, object]:
+        del principal
+        active_processor: DocumentProcessor | None = app.state.processor
+        if active_processor is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The report-processing worker is not initialized.",
+            )
+        try:
+            result = active_processor.process(payload.document_id)
+        except RetryableProcessingError as error:
+            logger.exception(
+                "Transient report processing failure for %s",
+                payload.document_id,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Processing failed temporarily; Cloud Tasks will retry.",
+            ) from error
+        except TerminalProcessingError as error:
+            logger.warning(
+                "Terminal report processing failure for %s: %s",
+                payload.document_id,
+                error,
+            )
+            return {
+                "document_id": payload.document_id,
+                "processing_status": "failed",
+            }
+        if result is None:
+            return {
+                "document_id": payload.document_id,
+                "processing_status": "not_claimed",
+            }
+        return {
+            "document_id": result.document_id,
+            "processing_status": result.processing_status,
+            "signal_count": result.signal_count,
+        }
+
+    @app.delete("/api/v1/reports/{document_id}")
+    def delete_report(
+        document_id: str,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, str]:
+        try:
+            parsed_id = str(uuid.UUID(document_id))
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="document_id must be a UUID.",
+            ) from error
+        active_deletion_service: DeletionService | None = app.state.deletion_service
+        if active_deletion_service is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The report-deletion service is not initialized.",
+            )
+        try:
+            active_deletion_service.delete(
+                document_id=parsed_id,
+                actor_subject=principal.subject,
+                request_id=str(uuid.uuid4()),
+            )
+        except ReportNotFound as error:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The report was not found.",
+            ) from error
+        except DeletionConflict as error:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(error),
+            ) from error
+        except DeletionFailure as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(error),
+            ) from error
+        return {"document_id": parsed_id, "processing_status": "deleted"}
+
+    return app
+
+
+def _rag_scope(corpus_name: str) -> tuple[str, str]:
+    """Return (project, location) from a corpus resource name.
+
+    The numeric project number avoids a Resource Manager lookup in the SDK.
+    """
+    parts = corpus_name.split("/")
+    if len(parts) < 6 or parts[0] != "projects" or parts[2] != "locations":
+        raise ValueError(f"Invalid RAG corpus resource name: {corpus_name}")
+    return parts[1], parts[3]

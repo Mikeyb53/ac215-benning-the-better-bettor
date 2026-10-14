@@ -1,0 +1,243 @@
+"""Bounded public-URL retrieval and document text extraction."""
+
+from __future__ import annotations
+
+import ipaddress
+import socket
+from dataclasses import dataclass
+from html.parser import HTMLParser
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3 import PoolManager
+
+MAX_REDIRECTS = 5
+MAX_RESPONSE_BYTES = 2_000_000
+REQUEST_TIMEOUT = (4, 12)
+SENSITIVE_QUERY_KEYS = {
+    "access_token",
+    "api_key",
+    "apikey",
+    "auth",
+    "authorization",
+    "key",
+    "password",
+    "secret",
+    "session",
+    "signature",
+    "token",
+}
+TRACKING_QUERY_PREFIXES = ("utm_",)
+TRACKING_QUERY_KEYS = {"fbclid", "gclid", "mc_cid", "mc_eid"}
+
+
+class PublicSourceError(ValueError):
+    """A submitted URL or response is outside the public fetch policy."""
+
+
+class RetryableSourceError(PublicSourceError):
+    """A temporary DNS or network failure while retrieving a public source."""
+
+
+@dataclass(frozen=True, slots=True)
+class PublicArticle:
+    final_url: str
+    title: str | None
+    text: str
+    content_type: str
+
+
+class _TextExtractor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._skip_depth = 0
+        self._title_depth = 0
+        self._in_title = False
+        self.text_parts: list[str] = []
+        self.title_parts: list[str] = []
+
+    def handle_starttag(self, tag: str, _attrs: list[tuple[str, str | None]]) -> None:
+        _ = _attrs
+        if tag in {"script", "style", "noscript", "svg"}:
+            self._skip_depth += 1
+        elif tag == "title":
+            self._in_title = True
+            self._title_depth += 1
+        elif tag in {"p", "br", "div", "li", "h1", "h2", "h3", "article"}:
+            self.text_parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style", "noscript", "svg"} and self._skip_depth:
+            self._skip_depth -= 1
+        elif tag == "title" and self._title_depth:
+            self._title_depth -= 1
+            self._in_title = self._title_depth > 0
+        elif tag in {"p", "div", "li", "h1", "h2", "h3", "article"}:
+            self.text_parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth:
+            return
+        if self._in_title:
+            self.title_parts.append(data)
+        self.text_parts.append(data)
+
+
+def canonicalize_public_url(value: str) -> str:
+    try:
+        parsed = urlsplit(value.strip())
+        port = parsed.port
+    except ValueError as error:
+        raise PublicSourceError("The submitted URL is malformed.") from error
+
+    if parsed.scheme.lower() != "https":
+        raise PublicSourceError("Only HTTPS public pages are supported.")
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise PublicSourceError("The URL must have a hostname and no embedded credentials.")
+    if port not in (None, 443):
+        raise PublicSourceError("Only the standard HTTPS port is supported.")
+
+    hostname = parsed.hostname.rstrip(".").encode("idna").decode("ascii").lower()
+    if not hostname or hostname == "localhost" or hostname.endswith(".localhost"):
+        raise PublicSourceError("Local hostnames are not permitted.")
+
+    query_items = parse_qsl(parsed.query, keep_blank_values=True)
+    if any(key.lower() in SENSITIVE_QUERY_KEYS for key, _ in query_items):
+        raise PublicSourceError("URLs containing credential-like query parameters are not accepted.")
+    safe_query = [
+        (key, item)
+        for key, item in query_items
+        if key.lower() not in TRACKING_QUERY_KEYS
+        and not key.lower().startswith(TRACKING_QUERY_PREFIXES)
+    ]
+    return urlunsplit(
+        ("https", hostname, parsed.path or "/", urlencode(safe_query), "")
+    )
+
+
+def resolve_public_addresses(hostname: str) -> list[str]:
+    try:
+        records = socket.getaddrinfo(
+            hostname, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
+        )
+    except OSError as error:
+        raise RetryableSourceError(
+            "The source hostname could not be resolved."
+        ) from error
+    addresses = list(dict.fromkeys(record[4][0] for record in records))
+    if not addresses:
+        raise RetryableSourceError(
+            "The source hostname has no network addresses."
+        )
+    for address in addresses:
+        try:
+            parsed = ipaddress.ip_address(address.split("%", 1)[0])
+        except ValueError as error:
+            raise PublicSourceError("The source hostname resolved to an invalid address.") from error
+        if not parsed.is_global:
+            raise PublicSourceError("The source hostname resolved to a non-public address.")
+    return addresses
+
+
+class _PinnedHTTPSAdapter(HTTPAdapter):
+    def __init__(self, hostname: str) -> None:
+        self.hostname = hostname
+        super().__init__(max_retries=0)
+
+    def init_poolmanager(self, connections: int, maxsize: int, block: bool = False, **kwargs):
+        kwargs["assert_hostname"] = self.hostname
+        kwargs["server_hostname"] = self.hostname
+        self.poolmanager = PoolManager(
+            num_pools=connections,
+            maxsize=maxsize,
+            block=block,
+            **kwargs,
+        )
+
+
+def fetch_public_article(value: str) -> PublicArticle:
+    """Fetch a public HTTPS page with redirect validation and bounded response size."""
+    current_url = canonicalize_public_url(value)
+
+    for redirect_count in range(MAX_REDIRECTS + 1):
+        parsed = urlsplit(current_url)
+        hostname = parsed.hostname
+        if hostname is None:
+            raise PublicSourceError("The source URL must include a hostname.")
+        addresses = resolve_public_addresses(hostname)
+        address = addresses[0]
+        ip = ipaddress.ip_address(address)
+        host_for_url = f"[{address}]" if ip.version == 6 else address
+        request_url = urlunsplit(
+            ("https", host_for_url, parsed.path or "/", parsed.query, "")
+        )
+
+        session = requests.Session()
+        session.trust_env = False
+        session.mount("https://", _PinnedHTTPSAdapter(hostname))
+        response = None
+        try:
+            response = session.get(
+                request_url,
+                headers={
+                    "Host": hostname,
+                    "User-Agent": "BetterBettorMarketIntel/0.1",
+                    "Accept": "text/html,text/plain",
+                },
+                allow_redirects=False,
+                stream=True,
+                timeout=REQUEST_TIMEOUT,
+            )
+            if response.is_redirect or response.is_permanent_redirect:
+                location = response.headers.get("Location")
+                if not location or redirect_count == MAX_REDIRECTS:
+                    raise PublicSourceError("The source redirected too many times.")
+                current_url = canonicalize_public_url(urljoin(current_url, location))
+                continue
+
+            if response.status_code == 429 or response.status_code >= 500:
+                raise RetryableSourceError(
+                    f"The source temporarily returned HTTP status {response.status_code}."
+                )
+            if not response.ok:
+                raise PublicSourceError(
+                    f"The source returned HTTP status {response.status_code}."
+                )
+            content_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
+            if content_type not in {"text/html", "text/plain"}:
+                raise PublicSourceError("Only HTML and plain-text pages are supported.")
+            body = bytearray()
+            for chunk in response.iter_content(chunk_size=16_384):
+                body.extend(chunk)
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise PublicSourceError("The source page exceeds the response size limit.")
+            encoding = response.encoding or "utf-8"
+            decoded = bytes(body).decode(encoding, errors="replace")
+            response_url = current_url
+        except requests.RequestException as error:
+            raise RetryableSourceError(
+                "The public source request failed."
+            ) from error
+        finally:
+            if response is not None:
+                response.close()
+            session.close()
+        if content_type == "text/html":
+            parser = _TextExtractor()
+            parser.feed(decoded)
+            title = " ".join(" ".join(parser.title_parts).split()) or None
+            text = " ".join(" ".join(parser.text_parts).split())
+        else:
+            title = None
+            text = decoded.strip()
+        if not text:
+            raise PublicSourceError("The source page contains no extractable text.")
+        return PublicArticle(
+            final_url=response_url,
+            title=title,
+            text=text,
+            content_type=content_type,
+        )
+
+    raise PublicSourceError("The source redirected too many times.")

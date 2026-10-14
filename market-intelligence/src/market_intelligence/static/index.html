@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Better Bettor | Market Intelligence</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #172033; background: #f4f6f9; }
+    body { max-width: 1100px; margin: 0 auto; padding: 1.5rem; }
+    header, section, article { background: white; border: 1px solid #dce2ea; border-radius: 10px; padding: 1rem; margin: 1rem 0; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+    h1, h2, h3 { margin-top: 0; }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem; }
+    button, input, select, textarea { font: inherit; padding: .55rem .7rem; }
+    button { cursor: pointer; border: 1px solid #9ba8ba; border-radius: 6px; background: #fff; }
+    button:hover { background: #edf3fa; }
+    input, select, textarea { box-sizing: border-box; max-width: 100%; border: 1px solid #aeb8c6; border-radius: 5px; }
+    textarea { width: 100%; min-height: 5rem; }
+    label { display: block; margin: .65rem 0 .25rem; font-weight: 600; }
+    .row { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+    .row > label { flex: 1 1 180px; }
+    .muted { color: #566275; }
+    .error { color: #a42020; white-space: pre-wrap; }
+    .good { color: #17643a; }
+    .hidden { display: none; }
+    .citation { border-left: 3px solid #8798ad; padding-left: .7rem; margin: .6rem 0; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    @media (max-width: 620px) { body { padding: .5rem; } header { align-items: flex-start; flex-direction: column; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Market Intelligence</h1>
+      <div class="muted">NCAAF injury and availability reports · advisory only</div>
+    </div>
+    <div id="signin"></div>
+  </header>
+  <p id="notice" role="status" class="muted">Sign in with an allowlisted Google account to use the analyst tools.</p>
+  <main id="workspace" class="hidden">
+    <nav aria-label="Analyst tools">
+      <button data-panel="reports">Reports &amp; signals</button>
+      <button data-panel="submit">Submit report</button>
+      <button data-panel="questions">Ask reports</button>
+      <button data-panel="sources">Evaluate a source</button>
+    </nav>
+    <section id="reports-panel">
+      <h2>Reports and injury signals</h2>
+      <div class="row">
+        <label>Player <input id="player-filter" maxlength="160"></label>
+        <label>Team <input id="team-filter" maxlength="120"></label>
+        <label>Review
+          <select id="review-filter">
+            <option value="all">All</option><option>pending</option><option>approved</option><option>rejected</option>
+          </select>
+        </label>
+        <button id="refresh">Refresh</button>
+      </div>
+      <h3>Injury signals</h3><div id="signals"></div>
+      <h3>Submitted reports</h3><div id="reports"></div>
+      <pre id="report-detail"></pre>
+    </section>
+    <section id="submit-panel" class="hidden">
+      <h2>Submit a report</h2>
+      <form id="url-form">
+        <label>Public HTTPS report URL <input id="report-url" type="url" required></label>
+        <label>Content policy
+          <select id="storage-policy"><option value="excerpt_only">Store a bounded excerpt</option><option value="full_text_permitted">Full text permitted</option></select>
+        </label>
+        <button>Queue URL report</button>
+      </form>
+      <hr>
+      <form id="upload-form">
+        <label>Authorized report file (PDF, TXT, or Markdown)
+          <input id="report-file" type="file" accept=".pdf,.txt,.md,application/pdf,text/plain" required>
+        </label>
+        <label><input id="authorized" type="checkbox" required> I am authorized to submit this report for processing and storage.</label>
+        <button>Upload report</button>
+      </form>
+      <pre id="submission-result"></pre>
+    </section>
+    <section id="questions-panel" class="hidden">
+      <h2>Ask the indexed reports</h2>
+      <form id="question-form">
+        <label>Question <textarea id="question" maxlength="1000" required placeholder="What availability status was most recently reported for…?"></textarea></label>
+        <button>Ask with citations</button>
+      </form>
+      <div id="answer"></div>
+    </section>
+    <section id="sources-panel" class="hidden">
+      <h2>Evaluate a potential data source</h2>
+      <p class="muted">Submits public documentation URLs for an evidence-cited advisory assessment. It does not connect to providers or change the odds pipeline.</p>
+      <form id="source-form">
+        <label>Provider name <input id="provider-name" maxlength="160" required></label>
+        <label>Documentation URLs (one HTTPS URL per line) <textarea id="documentation-urls" required></textarea></label>
+        <label>Intended NCAAF use case <textarea id="use-case" maxlength="1000"></textarea></label>
+        <button>Evaluate documentation</button>
+      </form>
+      <div id="source-result"></div>
+      <h3>Previous evaluations</h3><div id="evaluations"></div>
+    </section>
+  </main>
+  <script>
+    let idToken = "";
+    const notice = document.querySelector("#notice");
+    const workspace = document.querySelector("#workspace");
+    const setNotice = (message, error = false) => {
+      notice.textContent = message;
+      notice.className = error ? "error" : "muted";
+    };
+    async function api(path, options = {}) {
+      const response = await fetch(path, {
+        ...options,
+        headers: { Authorization: `Bearer ${idToken}`, ...(options.headers || {}) }
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.detail || `Request failed (${response.status})`);
+      return body;
+    }
+    function element(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+    async function signIn(response) {
+      idToken = response.credential;
+      workspace.classList.remove("hidden");
+      setNotice("Signed in. Loading the analyst workspace…");
+      await Promise.allSettled([loadSignals(), loadReports(), loadEvaluations()]);
+      setNotice("Signed in. Pipeline changes are not performed by this workspace.");
+    }
+    async function initialize() {
+      try {
+        const config = await fetch("/api/v1/config").then(r => r.json());
+        google.accounts.id.initialize({ client_id: config.oauth_client_id, callback: signIn });
+        google.accounts.id.renderButton(document.querySelector("#signin"), { theme: "outline", size: "large" });
+      } catch (error) { setNotice(error.message, true); }
+    }
+    async function loadSignals() {
+      const query = new URLSearchParams({ review_status: document.querySelector("#review-filter").value, limit: "50" });
+      const player = document.querySelector("#player-filter").value.trim();
+      const team = document.querySelector("#team-filter").value.trim();
+      if (player) query.set("player", player);
+      if (team) query.set("team", team);
+      const data = await api(`/api/v1/signals?${query}`);
+      const target = document.querySelector("#signals");
+      target.replaceChildren();
+      if (!data.items.length) target.append(element("p", "No matching injury signals.", "muted"));
+      for (const signal of data.items) {
+        const card = element("article");
+        card.append(element("h3", `${signal.player_name} · ${signal.status_normalized}${signal.conflict ? " · conflicting reports" : ""}`));
+        card.append(element("p", `${signal.team_name || "Team not stated"} · ${signal.affected_game_date || "Game date not stated"} · ${signal.review_status}`));
+        card.append(element("blockquote", `“${signal.evidence_quote}”`));
+        card.append(element("p", `${signal.title || signal.source_url || "Report"} · observed ${signal.observed_at || "time unknown"}`));
+        for (const review of ["approved", "rejected", "pending"]) {
+          const button = element("button", review === "pending" ? "Reset review" : review);
+          button.type = "button";
+          button.addEventListener("click", async () => {
+            try {
+              await api(`/api/v1/signals/${signal.signal_id}/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ review_status: review }) });
+              await loadSignals();
+            } catch (error) { setNotice(error.message, true); }
+          });
+          card.append(button);
+        }
+        target.append(card);
+      }
+    }
+    async function loadReports() {
+      const data = await api("/api/v1/reports?limit=50");
+      const target = document.querySelector("#reports");
+      target.replaceChildren();
+      if (!data.items.length) target.append(element("p", "No submitted reports.", "muted"));
+      for (const report of data.items) {
+        const card = element("article");
+        card.append(element("strong", `${report.title || report.source_url || "Uploaded report"} · ${report.processing_status}`));
+        card.append(element("p", `${report.signal_count} signals · submitted ${report.submitted_at}`));
+        const detail = element("button", "View details");
+        detail.type = "button";
+        detail.addEventListener("click", async () => {
+          try { document.querySelector("#report-detail").textContent = JSON.stringify(await api(`/api/v1/reports/${report.document_id}/detail`), null, 2); }
+          catch (error) { setNotice(error.message, true); }
+        });
+        card.append(detail);
+        if (["indexed", "review_required"].includes(report.processing_status)) {
+          const correction = element("button", "Submit corrected URL");
+          correction.type = "button";
+          correction.addEventListener("click", async () => {
+            const source_url = window.prompt("Enter the corrected public HTTPS report URL:");
+            if (!source_url) return;
+            try {
+              const corrected = await api(`/api/v1/reports/${report.document_id}/corrections`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ source_url, content_storage_policy: "excerpt_only" })
+              });
+              document.querySelector("#report-detail").textContent = JSON.stringify(corrected, null, 2);
+              await loadReports();
+            } catch (error) { setNotice(error.message, true); }
+          });
+          card.append(correction);
+        }
+        target.append(card);
+      }
+    }
+    document.querySelectorAll("nav button").forEach(button => button.addEventListener("click", () => {
+      document.querySelectorAll("main section").forEach(panel => panel.classList.add("hidden"));
+      document.querySelector(`#${button.dataset.panel}-panel`).classList.remove("hidden");
+    }));
+    document.querySelector("#refresh").addEventListener("click", async () => {
+      try { await Promise.all([loadSignals(), loadReports()]); }
+      catch (error) { setNotice(error.message, true); }
+    });
+    document.querySelector("#review-filter").addEventListener("change", () => loadSignals().catch(e => setNotice(e.message, true)));
+    document.querySelector("#url-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      try {
+        const result = await api("/api/v1/reports/urls", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_url: document.querySelector("#report-url").value, content_storage_policy: document.querySelector("#storage-policy").value }) });
+        document.querySelector("#submission-result").textContent = JSON.stringify(result, null, 2);
+        await loadReports();
+      } catch (error) { setNotice(error.message, true); }
+    });
+    document.querySelector("#upload-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const file = document.querySelector("#report-file").files[0];
+      if (!file || !document.querySelector("#authorized").checked) return;
+      try {
+        const query = new URLSearchParams({ filename: file.name, authorized: "true" });
+        const result = await api(`/api/v1/reports/uploads?${query}`, { method: "POST", headers: { "Content-Type": file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "text/plain") }, body: file });
+        document.querySelector("#submission-result").textContent = JSON.stringify(result, null, 2);
+        await loadReports();
+      } catch (error) { setNotice(error.message, true); }
+    });
+    document.querySelector("#question-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const target = document.querySelector("#answer");
+      target.replaceChildren();
+      try {
+        const result = await api("/api/v1/questions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: document.querySelector("#question").value }) });
+        target.append(element("p", result.answer));
+        target.append(element("p", result.insufficient_evidence ? "Insufficient verified evidence" : "Based on indexed report evidence", "muted"));
+        for (const citation of result.citations) {
+          const quote = element("blockquote", `“${citation.supporting_excerpt}”`, "citation");
+          target.append(quote);
+          const link = element("a", citation.title || citation.source_url || "Source report");
+          if (citation.source_url) { link.href = citation.source_url; link.target = "_blank"; link.rel = "noopener noreferrer"; }
+          target.append(link);
+        }
+      } catch (error) { setNotice(error.message, true); }
+    });
+    async function loadEvaluations() {
+      const data = await api("/api/v1/source-evaluations?limit=25");
+      const target = document.querySelector("#evaluations");
+      target.replaceChildren();
+      for (const item of data.items) {
+        const card = element("article");
+        card.append(element("h3", `${item.provider_name} · ${item.recommendation} · ${item.confidence} confidence`));
+        card.append(element("p", `Human decision: ${item.human_decision || "pending"}`));
+        const detail = element("button", "View evidence");
+        detail.type = "button";
+        detail.addEventListener("click", async () => {
+          try {
+            const full = await api(`/api/v1/source-evaluations/${item.evaluation_id}`);
+            card.append(element("pre", JSON.stringify(full, null, 2)));
+          } catch (error) { setNotice(error.message, true); }
+        });
+        card.append(detail);
+        const choice = document.createElement("select");
+        for (const value of ["investigate", "pilot", "reject", "defer"]) choice.append(new Option(value, value));
+        const rationale = document.createElement("input");
+        rationale.placeholder = "Decision rationale";
+        const decide = element("button", "Record decision");
+        decide.type = "button";
+        decide.addEventListener("click", async () => {
+          try {
+            await api(`/api/v1/source-evaluations/${item.evaluation_id}/decision`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: choice.value, rationale: rationale.value }) });
+            await loadEvaluations();
+          } catch (error) { setNotice(error.message, true); }
+        });
+        card.append(choice, rationale, decide);
+        target.append(card);
+      }
+    }
+    document.querySelector("#source-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      try {
+        const documentation_urls = document.querySelector("#documentation-urls").value.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+        const result = await api("/api/v1/source-evaluations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider_name: document.querySelector("#provider-name").value, documentation_urls, use_case: document.querySelector("#use-case").value }) });
+        document.querySelector("#source-result").replaceChildren(element("pre", JSON.stringify(result, null, 2)));
+        await loadEvaluations();
+      } catch (error) { setNotice(error.message, true); }
+    });
+    window.addEventListener("load", () => {
+      const wait = setInterval(() => {
+        if (window.google?.accounts?.id) { clearInterval(wait); initialize(); }
+      }, 100);
+      setTimeout(() => clearInterval(wait), 10000);
+    });
+  </script>
+</body>
+</html>

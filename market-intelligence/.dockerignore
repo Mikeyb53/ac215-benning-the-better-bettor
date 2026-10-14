@@ -1,0 +1,14 @@
+.git
+.venv
+.pytest_cache
+.mypy_cache
+.ruff_cache
+__pycache__/
+*.py[cod]
+.coverage*
+htmlcov/
+.env
+.env.*
+secrets/
+*service-account*.json
+*credentials*.json
