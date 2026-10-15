@@ -89,6 +89,36 @@ class PublicUrlTests(unittest.TestCase):
         self.assertNotIn("secret()", article.text)
         self.assertEqual(article.final_url, "https://example.com/report")
 
+    def _fetch_html(self, resolve, html):
+        resolve.return_value = ["8.8.8.8"]
+        with patch("market_intelligence.public_sources.requests.Session") as session_type:
+            response = session_type.return_value.get.return_value
+            response.is_redirect = False
+            response.is_permanent_redirect = False
+            response.ok = True
+            response.status_code = 200
+            response.headers = {"Content-Type": "text/html"}
+            response.encoding = "utf-8"
+            response.iter_content.return_value = [html]
+            return fetch_public_article("https://example.com/report")
+
+    @patch("market_intelligence.public_sources.resolve_public_addresses")
+    def test_falls_back_to_structured_data(self, resolve):
+        article = self._fetch_html(
+            resolve,
+            b'<script type="application/ld+json">{"@type":"NewsArticle",'
+            b'"headline":"RB exits game","description":"Running back left after one carry."}'
+            b'</script><meta property="og:description" content="Meta summary text.">',
+        )
+        self.assertEqual(article.title, "RB exits game")
+        self.assertIn("Running back left after one carry.", article.text)
+
+    @patch("market_intelligence.public_sources.resolve_public_addresses")
+    def test_empty_page_error_is_actionable(self, resolve):
+        with self.assertRaises(PublicSourceError) as ctx:
+            self._fetch_html(resolve, b"<html><body></body></html>")
+        self.assertIn("paste the text", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

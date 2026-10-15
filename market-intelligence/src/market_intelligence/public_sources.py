@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import socket
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -48,6 +49,31 @@ class PublicArticle:
     content_type: str
 
 
+def _json_ld_text(blocks: list[str]) -> tuple[str | None, list[str]]:
+    headline: str | None = None
+    parts: list[str] = []
+
+    def walk(node: object) -> None:
+        nonlocal headline
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            headline = headline or (node.get("headline") or None)
+            for key in ("articleBody", "description"):
+                value = node.get(key)
+                if isinstance(value, str) and value.strip():
+                    parts.append(value)
+            walk(node.get("@graph"))
+
+    for block in blocks:
+        try:
+            walk(json.loads(block))
+        except ValueError:
+            continue
+    return headline if isinstance(headline, str) else None, parts
+
+
 class _TextExtractor(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -56,9 +82,19 @@ class _TextExtractor(HTMLParser):
         self._in_title = False
         self.text_parts: list[str] = []
         self.title_parts: list[str] = []
+        self.meta_descriptions: list[str] = []
+        self.json_ld: list[str] = []
+        self._in_json_ld = False
 
-    def handle_starttag(self, tag: str, _attrs: list[tuple[str, str | None]]) -> None:
-        _ = _attrs
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key.lower(): value or "" for key, value in attrs}
+        if tag == "meta" and values.get("content"):
+            name = (values.get("name") or values.get("property")).lower()
+            if name in {"description", "og:description", "twitter:description"}:
+                self.meta_descriptions.append(values["content"])
+        if tag == "script" and "ld+json" in values.get("type", "").lower():
+            self._in_json_ld = True
+            self.json_ld.append("")
         if tag in {"script", "style", "noscript", "svg"}:
             self._skip_depth += 1
         elif tag == "title":
@@ -68,6 +104,8 @@ class _TextExtractor(HTMLParser):
             self.text_parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self._in_json_ld = False
         if tag in {"script", "style", "noscript", "svg"} and self._skip_depth:
             self._skip_depth -= 1
         elif tag == "title" and self._title_depth:
@@ -77,6 +115,8 @@ class _TextExtractor(HTMLParser):
             self.text_parts.append("\n")
 
     def handle_data(self, data: str) -> None:
+        if self._in_json_ld and self.json_ld:
+            self.json_ld[-1] += data
         if self._skip_depth:
             return
         if self._in_title:
@@ -228,11 +268,24 @@ def fetch_public_article(value: str) -> PublicArticle:
             parser.feed(decoded)
             title = " ".join(" ".join(parser.title_parts).split()) or None
             text = " ".join(" ".join(parser.text_parts).split())
+            headline, structured = _json_ld_text(parser.json_ld)
+            title = title or headline
+            if len(text) < 200:
+                extras = [
+                    part
+                    for part in structured + parser.meta_descriptions
+                    if part.strip() and part.strip() not in text
+                ]
+                text = " ".join(" ".join([text, *extras]).split())
         else:
             title = None
             text = decoded.strip()
         if not text:
-            raise PublicSourceError("The source page contains no extractable text.")
+            raise PublicSourceError(
+                "The source page contains no extractable text "
+                f"(content-type {content_type}, {len(body)} bytes received). "
+                "The site may block automated requests; paste the text instead."
+            )
         return PublicArticle(
             final_url=response_url,
             title=title,
