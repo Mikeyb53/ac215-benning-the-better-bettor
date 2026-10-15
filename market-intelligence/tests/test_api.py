@@ -103,9 +103,11 @@ class FakeProcessor:
     def __init__(self) -> None:
         self.document_ids: list[str] = []
         self.error: Exception | None = None
+        self.final_attempts: list[bool] = []
 
-    def process(self, document_id: str):
+    def process(self, document_id: str, *, final_attempt: bool = False):
         self.document_ids.append(document_id)
+        self.final_attempts.append(final_attempt)
         if self.error:
             raise self.error
         return ProcessingResult(
@@ -474,6 +476,19 @@ class SubmissionApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 503)
 
+    def test_worker_passes_final_attempt_from_retry_count_header(self):
+        for count, expected in (("0", False), ("4", True)):
+            response = self.client.post(
+                "/tasks/process",
+                headers={
+                    "Authorization": "Bearer task-token",
+                    "X-CloudTasks-TaskRetryCount": count,
+                },
+                json={"document_id": "2d4dcb68-545f-4b59-a571-0f6d06f49f38"},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(self.processor.final_attempts[-1], expected)
+
     def test_worker_terminal_failure_is_acknowledged_without_retry(self):
         self.processor.error = TerminalProcessingError("unsupported source")
 
@@ -485,6 +500,71 @@ class SubmissionApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["processing_status"], "failed")
+
+
+class FeedApiTests(SubmissionApiTests):
+    def _post(self, items=None, error=None, authorized=True):
+        from unittest.mock import patch
+
+        kwargs = {"side_effect": error} if error else {"return_value": items}
+        with patch("market_intelligence.api.fetch_public_feed", **kwargs):
+            return self.client.post(
+                "/api/v1/reports/feeds",
+                json={"feed_url": "https://example.com/feed", "authorized": authorized},
+                headers={                "Authorization": "Bearer valid"},
+            )
+
+    def test_feed_items_are_ingested_and_queued(self):
+        from market_intelligence.public_sources import FeedItem
+
+        response = self._post([FeedItem("https://e.com/a", "A", "body a")])
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["ingested"], 1)
+        self.assertEqual(len(self.queue.documents), 1)
+
+    def test_feed_requires_authorization_flag(self):
+        self.assertEqual(self._post([], authorized=False).status_code, 400)
+
+    def test_feed_caps_items(self):
+        from market_intelligence.public_sources import FeedItem
+
+        items = [FeedItem(f"https://e.com/{i}", "t", "b") for i in range(30)]
+        body = self._post(items).json()
+        self.assertEqual(body["ingested"], 25)
+        self.assertEqual(body["skipped"], 5)
+
+    def test_feed_duplicate_deletes_stored_object(self):
+        from market_intelligence.public_sources import FeedItem
+
+        def dup(**values):
+            return Submission(
+                document_id="4d4dcb68-545f-4b59-a571-0f6d06f49f40",
+                processing_status="queued",
+                duplicate=True,
+            )
+
+        self.repository.submit_upload = dup
+        body = self._post([FeedItem("https://e.com/a", "A", "b")]).json()
+        self.assertEqual(body["duplicates"], 1)
+        self.assertEqual(len(self.content_storage.deleted), 1)
+
+    def test_feed_enqueue_failure_keeps_stored_object(self):
+        from market_intelligence.public_sources import FeedItem
+
+        self.queue.fail = True
+        body = self._post([FeedItem("https://e.com/a", "A", "b")]).json()
+        self.assertEqual(body["failed"], 1)
+        self.assertTrue(self.repository.enqueue_failures)
+        self.assertEqual(self.content_storage.deleted, [])
+
+    def test_feed_fetch_errors_are_mapped(self):
+        from market_intelligence.public_sources import (
+            PublicSourceError,
+            RetryableSourceError,
+        )
+
+        self.assertEqual(self._post(error=RetryableSourceError("x")).status_code, 502)
+        self.assertEqual(self._post(error=PublicSourceError("x")).status_code, 422)
 
 
 if __name__ == "__main__":

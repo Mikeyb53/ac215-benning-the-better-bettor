@@ -79,7 +79,9 @@ class ProcessingService:
         self.rag_engine = rag_engine
         self.gemini_client = gemini_client
 
-    def process(self, document_id: str) -> ProcessingResult | None:
+    def process(
+        self, document_id: str, *, final_attempt: bool = False
+    ) -> ProcessingResult | None:
         processing_input = self.repository.claim_for_processing(document_id)
         if processing_input is None:
             return None
@@ -229,8 +231,12 @@ class ProcessingService:
                 self.repository,
                 processing_input,
                 failure,
-                retryable=True,
+                retryable=not final_attempt,
             )
+            if final_attempt:
+                raise TerminalProcessingError(
+                    f"Processing failed after the maximum number of attempts: {failure}"
+                ) from error
             raise failure from error
         except PublicSourceError as error:
             failure = TerminalProcessingError(str(error))
@@ -246,8 +252,12 @@ class ProcessingService:
                 self.repository,
                 processing_input,
                 error,
-                retryable=True,
+                retryable=not final_attempt,
             )
+            if final_attempt:
+                raise TerminalProcessingError(
+                    f"Processing failed after the maximum number of attempts: {error}"
+                ) from error
             raise
         except TerminalProcessingError as error:
             record_failure(
@@ -265,8 +275,12 @@ class ProcessingService:
                 self.repository,
                 processing_input,
                 failure,
-                retryable=True,
+                retryable=not final_attempt,
             )
+            if final_attempt:
+                raise TerminalProcessingError(
+                    f"Processing failed after the maximum number of attempts: {failure}"
+                ) from error
             raise failure from error
 
 

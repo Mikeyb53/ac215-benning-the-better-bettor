@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -11,7 +13,7 @@ from pathlib import Path
 from typing import Literal
 from typing import Protocol
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
@@ -36,6 +38,7 @@ from market_intelligence.public_sources import (
     PublicSourceError,
     RetryableSourceError,
     canonicalize_public_url,
+    fetch_public_feed,
 )
 from market_intelligence.repository import NewsRepository, Submission
 from market_intelligence.repository import RetryNotAllowedError
@@ -124,6 +127,16 @@ class ProcessingRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     document_id: str
+
+
+class FeedSubmission(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    feed_url: str
+    authorized: bool = False
+
+
+MAX_FEED_ITEMS = 25
 
 
 class URLSubmission(BaseModel):
@@ -527,6 +540,107 @@ def create_app(
             "task_name": task_name,
         }
 
+    @app.post("/api/v1/reports/feeds", status_code=status.HTTP_202_ACCEPTED)
+    def submit_feed(
+        body: FeedSubmission,
+        principal: Principal = Depends(require_team_member),
+    ) -> dict[str, object]:
+        if not body.authorized:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Confirm that you are authorized to ingest this feed.",
+            )
+        active_repository: SubmissionRepository | None = app.state.repository
+        active_task_enqueuer: TaskEnqueuer | None = app.state.task_enqueuer
+        if active_repository is None or active_task_enqueuer is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The submission service is not initialized.",
+            )
+        try:
+            items = fetch_public_feed(body.feed_url)
+        except RetryableSourceError as error:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=str(error),
+            ) from error
+        except PublicSourceError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(error),
+            ) from error
+
+        active_content_storage: ContentStorage | None = app.state.content_storage
+        if active_content_storage is None:
+            active_content_storage = ContentStorage(runtime_settings.content_bucket)
+            app.state.content_storage = active_content_storage
+
+        results: list[dict[str, object]] = []
+        counts = {"ingested": 0, "duplicates": 0, "failed": 0}
+        for item in items[:MAX_FEED_ITEMS]:
+            text = f"{item.title}\n{item.link}\n\n{item.text}".strip()
+            data = text.encode("utf-8")
+            if not data or b"\x00" in data:
+                counts["failed"] += 1
+                results.append({"link": item.link, "outcome": "failed"})
+                continue
+            digest = hashlib.sha256(item.link.encode("utf-8")).hexdigest()[:16]
+            stored = None
+            registered = False
+            try:
+                stored = active_content_storage.put_upload(
+                    document_id=str(uuid.uuid4()),
+                    file_name=f"feed-{digest}.txt",
+                    content_type="text/plain",
+                    data=data,
+                )
+                submission = active_repository.submit_upload(
+                    upload=stored,
+                    submitted_by=principal.email,
+                    request_id=str(uuid.uuid4()),
+                )
+                if submission.duplicate:
+                    active_content_storage.delete_text(
+                        bucket_name=stored.bucket,
+                        object_name=stored.object_name,
+                        generation=stored.generation,
+                    )
+                    counts["duplicates"] += 1
+                    results.append({"link": item.link, "outcome": "duplicate"})
+                    continue
+                registered = True
+                try:
+                    active_task_enqueuer.enqueue(submission.document_id)
+                except Exception:
+                    active_repository.mark_enqueue_failure(submission.document_id)
+                    raise
+                counts["ingested"] += 1
+                results.append(
+                    {
+                        "link": item.link,
+                        "outcome": "ingested",
+                        "document_id": submission.document_id,
+                    }
+                )
+            except Exception:
+                logger.exception("Could not ingest feed item %s", item.link)
+                if stored is not None and not registered:
+                    try:
+                        active_content_storage.delete_text(
+                            bucket_name=stored.bucket,
+                            object_name=stored.object_name,
+                            generation=stored.generation,
+                        )
+                    except Exception:
+                        logger.exception("Feed item cleanup failed")
+                counts["failed"] += 1
+                results.append({"link": item.link, "outcome": "failed"})
+        return {
+            **counts,
+            "skipped": max(len(items) - MAX_FEED_ITEMS, 0),
+            "items": results,
+        }
+
     @app.get("/api/v1/reports/{document_id}")
     def get_report_status(
         document_id: str,
@@ -910,8 +1024,14 @@ def create_app(
     def process_task(
         payload: ProcessingRequest,
         principal: Principal = Depends(require_task_invoker),
+        retry_count: int = Header(default=0, alias="X-CloudTasks-TaskRetryCount"),
     ) -> dict[str, object]:
         del principal
+        try:
+            max_attempts = max(1, int(os.environ.get("TASK_MAX_ATTEMPTS", "5")))
+        except ValueError:
+            max_attempts = 5
+        final_attempt = retry_count >= max_attempts - 1
         active_processor: DocumentProcessor | None = app.state.processor
         if active_processor is None:
             raise HTTPException(
@@ -919,7 +1039,9 @@ def create_app(
                 detail="The report-processing worker is not initialized.",
             )
         try:
-            result = active_processor.process(payload.document_id)
+            result = active_processor.process(
+                payload.document_id, final_attempt=final_attempt
+            )
         except RetryableProcessingError as error:
             logger.exception(
                 "Transient report processing failure for %s",

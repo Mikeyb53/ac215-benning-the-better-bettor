@@ -20,6 +20,10 @@ OAUTH_CLIENT_ID="${OAUTH_CLIENT_ID:-473303516748-vmdmqcaim4ev1cuo547849p9eb0indv
 TEAM_ALLOWLIST="${TEAM_ALLOWLIST:-lil658@g.harvard.edu,dsingh@college.harvard.edu,mib3657@g.harvard.edu,raima_afra@g.harvard.edu}"
 TASKS_LOCATION="${TASKS_LOCATION:-us-east1}"
 TASKS_QUEUE="${TASKS_QUEUE:-market-intel-processing}"
+TASKS_MAX_ATTEMPTS="${TASKS_MAX_ATTEMPTS:-5}"
+TASKS_MIN_BACKOFF="${TASKS_MIN_BACKOFF:-10s}"
+TASKS_MAX_BACKOFF="${TASKS_MAX_BACKOFF:-300s}"
+TASKS_MAX_DOUBLINGS="${TASKS_MAX_DOUBLINGS:-4}"
 GEMINI_MODEL="${GEMINI_MODEL:-gemini-2.5-flash}"
 GOOGLE_CLOUD_REGION="${GOOGLE_CLOUD_REGION:-us-east1}"
 ALLOW_UNAUTHENTICATED="${ALLOW_UNAUTHENTICATED:-false}"
@@ -51,6 +55,7 @@ ENV_VARS+="|DATABASE_NAME=${DATABASE_NAME}"
 ENV_VARS+="|DATABASE_USER=${DATABASE_USER}"
 ENV_VARS+="|TASKS_LOCATION=${TASKS_LOCATION}"
 ENV_VARS+="|TASKS_QUEUE=${TASKS_QUEUE}"
+ENV_VARS+="|TASK_MAX_ATTEMPTS=${TASKS_MAX_ATTEMPTS}"
 ENV_VARS+="|TASK_TARGET_URL=${SERVICE_URL}/tasks/process"
 ENV_VARS+="|TASK_OIDC_AUDIENCE=${SERVICE_URL}"
 ENV_VARS+="|TASK_SERVICE_ACCOUNT=${RUNTIME_SA}"
@@ -63,6 +68,15 @@ gcloud run deploy "${SERVICE}" \
   --add-cloudsql-instances "${CLOUD_SQL_INSTANCE}" \
   --set-env-vars "${ENV_VARS}" \
   "${AUTH_FLAG}"
+
+# Bound Cloud Tasks retries; the worker marks the report failed on the last attempt.
+gcloud tasks queues update "${TASKS_QUEUE}" \
+  --project "${PROJECT_ID}" \
+  --location "${TASKS_LOCATION}" \
+  --max-attempts "${TASKS_MAX_ATTEMPTS}" \
+  --min-backoff "${TASKS_MIN_BACKOFF}" \
+  --max-backoff "${TASKS_MAX_BACKOFF}" \
+  --max-doublings "${TASKS_MAX_DOUBLINGS}"
 
 echo "Deployed. Smoke test:"
 if [[ "${ALLOW_UNAUTHENTICATED}" == "true" ]]; then

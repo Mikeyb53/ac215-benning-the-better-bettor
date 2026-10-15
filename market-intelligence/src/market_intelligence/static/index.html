@@ -78,6 +78,12 @@
         <label><input id="authorized" type="checkbox" required> I am authorized to submit this report for processing and storage.</label>
         <button>Upload report</button>
       </form>
+      <hr>
+      <form id="feed-form">
+        <label>RSS/Atom feed URL (items with full text are ingested, up to 25) <input id="feed-url" type="url" required></label>
+        <label><input id="feed-authorized" type="checkbox" required> I am authorized to ingest this feed.</label>
+        <button>Ingest feed</button>
+      </form>
       <pre id="submission-result"></pre>
     </section>
     <section id="questions-panel" class="hidden">
@@ -229,6 +235,15 @@
       try {
         const query = new URLSearchParams({ filename: file.name, authorized: "true" });
         const result = await api(`/api/v1/reports/uploads?${query}`, { method: "POST", headers: { "Content-Type": file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "text/plain") }, body: file });
+        document.querySelector("#submission-result").textContent = JSON.stringify(result, null, 2);
+        await loadReports();
+      } catch (error) { setNotice(error.message, true); }
+    });
+    document.querySelector("#feed-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!document.querySelector("#feed-authorized").checked) return;
+      try {
+        const result = await api("/api/v1/reports/feeds", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feed_url: document.querySelector("#feed-url").value, authorized: true }) });
         document.querySelector("#submission-result").textContent = JSON.stringify(result, null, 2);
         await loadReports();
       } catch (error) { setNotice(error.message, true); }

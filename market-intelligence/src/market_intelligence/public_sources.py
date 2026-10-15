@@ -7,6 +7,7 @@ import json
 import socket
 from dataclasses import dataclass
 from html.parser import HTMLParser
+from xml.etree import ElementTree
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
@@ -89,7 +90,7 @@ class _TextExtractor(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {key.lower(): value or "" for key, value in attrs}
         if tag == "meta" and values.get("content"):
-            name = (values.get("name") or values.get("property")).lower()
+            name = (values.get("name") or values.get("property") or "").lower()
             if name in {"description", "og:description", "twitter:description"}:
                 self.meta_descriptions.append(values["content"])
         if tag == "script" and "ld+json" in values.get("type", "").lower():
@@ -196,8 +197,20 @@ class _PinnedHTTPSAdapter(HTTPAdapter):
         )
 
 
-def fetch_public_article(value: str) -> PublicArticle:
-    """Fetch a public HTTPS page with redirect validation and bounded response size."""
+FEED_CONTENT_TYPES = frozenset(
+    {
+        "application/rss+xml",
+        "application/atom+xml",
+        "application/xml",
+        "text/xml",
+    }
+)
+
+
+def _fetch_public(
+    value: str, accept: str, allowed_types: frozenset[str] | set[str]
+) -> tuple[str, str, str, int]:
+    """Fetch a public HTTPS resource with SSRF pinning; return (text, type, url, size)."""
     current_url = canonicalize_public_url(value)
 
     for redirect_count in range(MAX_REDIRECTS + 1):
@@ -223,7 +236,7 @@ def fetch_public_article(value: str) -> PublicArticle:
                 headers={
                     "Host": hostname,
                     "User-Agent": "BetterBettorMarketIntel/0.1",
-                    "Accept": "text/html,text/plain",
+                    "Accept": accept,
                 },
                 allow_redirects=False,
                 stream=True,
@@ -245,8 +258,10 @@ def fetch_public_article(value: str) -> PublicArticle:
                     f"The source returned HTTP status {response.status_code}."
                 )
             content_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
-            if content_type not in {"text/html", "text/plain"}:
-                raise PublicSourceError("Only HTML and plain-text pages are supported.")
+            if content_type not in allowed_types:
+                raise PublicSourceError(
+                    f"Unsupported content type {content_type or 'unknown'}."
+                )
             body = bytearray()
             for chunk in response.iter_content(chunk_size=16_384):
                 body.extend(chunk)
@@ -263,34 +278,100 @@ def fetch_public_article(value: str) -> PublicArticle:
             if response is not None:
                 response.close()
             session.close()
-        if content_type == "text/html":
-            parser = _TextExtractor()
-            parser.feed(decoded)
-            title = " ".join(" ".join(parser.title_parts).split()) or None
-            text = " ".join(" ".join(parser.text_parts).split())
-            headline, structured = _json_ld_text(parser.json_ld)
-            title = title or headline
-            if len(text) < 200:
-                extras = [
-                    part
-                    for part in structured + parser.meta_descriptions
-                    if part.strip() and part.strip() not in text
-                ]
-                text = " ".join(" ".join([text, *extras]).split())
-        else:
-            title = None
-            text = decoded.strip()
-        if not text:
-            raise PublicSourceError(
-                "The source page contains no extractable text "
-                f"(content-type {content_type}, {len(body)} bytes received). "
-                "The site may block automated requests; paste the text instead."
-            )
-        return PublicArticle(
-            final_url=response_url,
-            title=title,
-            text=text,
-            content_type=content_type,
-        )
+        return decoded, content_type, response_url, len(body)
 
     raise PublicSourceError("The source redirected too many times.")
+
+
+@dataclass(frozen=True, slots=True)
+class FeedItem:
+    link: str
+    title: str
+    text: str
+
+
+_CONTENT_NS = "{http://purl.org/rss/1.0/modules/content/}encoded"
+_ATOM_NS = "{http://www.w3.org/2005/Atom}"
+
+
+def _html_to_text(markup: str) -> str:
+    parser = _TextExtractor()
+    parser.feed(markup)
+    return " ".join(" ".join(parser.text_parts).split())
+
+
+def parse_feed(xml_text: str) -> list[FeedItem]:
+    """Parse RSS 2.0 or Atom into items, preferring full content over summaries."""
+    upper = xml_text.upper()
+    if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
+        raise PublicSourceError("The feed contains a disallowed XML declaration.")
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except ElementTree.ParseError as error:
+        raise PublicSourceError("The source is not a valid RSS or Atom feed.") from error
+
+    items: list[FeedItem] = []
+    for node in root.iter():
+        if node.tag not in ("item", f"{_ATOM_NS}entry"):
+            continue
+        is_atom = node.tag != "item"
+        title = (node.findtext(f"{_ATOM_NS}title" if is_atom else "title") or "").strip()
+        if is_atom:
+            link_node = node.find(f"{_ATOM_NS}link")
+            link = (link_node.get("href") if link_node is not None else "") or ""
+            candidates = [
+                node.findtext(f"{_ATOM_NS}content"),
+                node.findtext(f"{_ATOM_NS}summary"),
+            ]
+        else:
+            link = (node.findtext("link") or node.findtext("guid") or "").strip()
+            candidates = [node.findtext(_CONTENT_NS), node.findtext("description")]
+        body = next((_html_to_text(c) for c in candidates if c and c.strip()), "")
+        if link and body:
+            items.append(FeedItem(link=link.strip(), title=title, text=body))
+    return items
+
+
+def fetch_public_feed(value: str) -> list[FeedItem]:
+    """Fetch a public RSS/Atom feed with the same SSRF protections as articles."""
+    decoded, _, _, _ = _fetch_public(
+        value, "application/rss+xml,application/atom+xml,application/xml,text/xml",
+        FEED_CONTENT_TYPES,
+    )
+    return parse_feed(decoded)
+
+
+def fetch_public_article(value: str) -> PublicArticle:
+    """Fetch a public HTTPS page with redirect validation and bounded response size."""
+    decoded, content_type, response_url, size = _fetch_public(
+        value, "text/html,text/plain", {"text/html", "text/plain"}
+    )
+    if content_type == "text/html":
+        parser = _TextExtractor()
+        parser.feed(decoded)
+        title = " ".join(" ".join(parser.title_parts).split()) or None
+        text = " ".join(" ".join(parser.text_parts).split())
+        headline, structured = _json_ld_text(parser.json_ld)
+        title = title or headline
+        if len(text) < 200:
+            extras = [
+                part
+                for part in structured + parser.meta_descriptions
+                if part.strip() and part.strip() not in text
+            ]
+            text = " ".join(" ".join([text, *extras]).split())
+    else:
+        title = None
+        text = decoded.strip()
+    if not text:
+        raise PublicSourceError(
+            "The source page contains no extractable text "
+            f" (content-type {content_type}, {size} bytes received). "
+            "The site may block automated requests; paste the text instead."
+        )
+    return PublicArticle(
+        final_url=response_url,
+        title=title,
+        text=text,
+        content_type=content_type,
+    )

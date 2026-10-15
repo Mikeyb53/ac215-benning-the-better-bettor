@@ -7,8 +7,23 @@ from market_intelligence.public_sources import (
     PublicSourceError,
     canonicalize_public_url,
     fetch_public_article,
+    fetch_public_feed,
+    parse_feed,
     resolve_public_addresses,
 )
+
+
+class ExtractorTests(unittest.TestCase):
+    def test_meta_tag_without_name_or_property_does_not_crash(self):
+        from market_intelligence.public_sources import _TextExtractor
+
+        parser = _TextExtractor()
+        parser.feed(
+            '<html><head><meta charset="utf-8"><meta content="x">'
+            '<meta name="description" content="Real description"></head>'
+            "<body><p>Body</p></body></html>"
+        )
+        parser.close()
 
 
 class PublicUrlTests(unittest.TestCase):
@@ -118,6 +133,72 @@ class PublicUrlTests(unittest.TestCase):
         with self.assertRaises(PublicSourceError) as ctx:
             self._fetch_html(resolve, b"<html><body></body></html>")
         self.assertIn("paste the text", str(ctx.exception))
+
+
+class FeedParseTests(unittest.TestCase):
+    def test_rss_prefers_content_encoded(self):
+        xml = (
+            '<rss xmlns:content="http://purl.org/rss/1.0/modules/content/">'
+            "<channel><item><title>T</title><link>https://e.com/a</link>"
+            "<description>short</description>"
+            "<content:encoded><![CDATA[<p>Full <b>body</b></p>]]></content:encoded>"
+            "</item><item><title>No link</title><description>x</description></item>"
+            "</channel></rss>"
+        )
+        items = parse_feed(xml)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].link, "https://e.com/a")
+        self.assertIn("Full", items[0].text)
+        self.assertNotIn("short", items[0].text)
+
+    def test_rss_description_fallback(self):
+        xml = (
+            "<rss><channel><item><title>T</title><link>https://e.com/a</link>"
+            "<description>only desc</description></item></channel></rss>"
+        )
+        self.assertIn("only desc", parse_feed(xml)[0].text)
+
+    def test_atom_content(self):
+        xml = (
+            '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>T</title>'
+            '<link href="https://e.com/a"/><content>Atom body</content></entry></feed>'
+        )
+        self.assertIn("Atom body", parse_feed(xml)[0].text)
+
+    def test_rejects_entities(self):
+        xml = '<!DOCTYPE x [<!ENTITY a "b">]><rss><channel/></rss>'
+        with self.assertRaises(PublicSourceError):
+            parse_feed(xml)
+
+
+class FetchFeedTests(unittest.TestCase):
+    def _fetch(self, content_type, body):
+        with patch(
+            "market_intelligence.public_sources.resolve_public_addresses",
+            return_value=["8.8.8.8"],
+        ), patch("market_intelligence.public_sources.requests.Session") as session_type:
+            response = session_type.return_value.get.return_value
+            response.is_redirect = False
+            response.is_permanent_redirect = False
+            response.ok = True
+            response.status_code = 200
+            response.headers = {"Content-Type": content_type}
+            response.encoding = "utf-8"
+            response.iter_content.return_value = [body]
+            return fetch_public_feed("https://example.com/rss")
+
+    def test_fetches_and_parses_rss(self):
+        items = self._fetch(
+            "application/rss+xml",
+            b"<rss><channel><item><title>T</title><link>https://e.com/a</link>"
+            b"<description>Body text</description></item></channel></rss>",
+        )
+        self.assertEqual(items[0].link, "https://e.com/a")
+        self.assertIn("Body text", items[0].text)
+
+    def test_rejects_disallowed_content_type(self):
+        with self.assertRaises(PublicSourceError):
+            self._fetch("application/pdf", b"%PDF")
 
 
 if __name__ == "__main__":

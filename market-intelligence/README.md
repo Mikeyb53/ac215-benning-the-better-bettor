@@ -33,6 +33,7 @@ not run or modify commands in `odds-pipeline`.
 | `GET` | `/api/v1/config` | Public OAuth client ID for dashboard sign-in |
 | `POST` | `/api/v1/reports/urls` | Submit a URL with `full_text_permitted` or `excerpt_only` policy |
 | `POST` | `/api/v1/reports/uploads?filename=...&authorized=true` | Upload authorized PDF/TXT/Markdown as a raw request body |
+| `POST` | `/api/v1/reports/feeds` | Submit an RSS/Atom feed URL (`{"feed_url", "authorized": true}`); up to 25 items become reports, using `content:encoded` (or `description`), deduplicated by content hash. Sites may block Cloud Run egress, and you are responsible for the feed's terms of use |
 | `GET` | `/api/v1/reports` | Paginated report list, optionally filtered by processing status |
 | `GET` | `/api/v1/reports/{document_id}` | Read processing status and safe error metadata |
 | `GET` | `/api/v1/reports/{document_id}/detail` | Read report metadata and extracted signals |

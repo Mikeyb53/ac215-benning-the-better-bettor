@@ -285,6 +285,7 @@ authentication.
 | Method and route | Purpose |
 | --- | --- |
 | `POST /api/news/submissions` | Create URL/upload submission; return document ID and initial status |
+| `POST /api/v1/reports/feeds` | Ingest an RSS/Atom feed (`authorized: true` required): up to 25 items per call, text from `content:encoded` (falls back to `description`), deduplicated by content hash including title and link. Sites may block Cloud Run egress; check the feed's terms of use. |
 | `GET /api/news/submissions` | List/filter authorized submissions and processing state |
 | `GET /api/news/submissions/{id}` | Read metadata, signals, conflicts, citations, and status |
 | `POST /api/news/submissions/{id}:retry` | Authorized retry of failed processing |
