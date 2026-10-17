@@ -9,6 +9,16 @@ semantics are also checked against
 
 ## Entity relationships
 
+Pipeline execution telemetry lives in the separate `pipeline_ops` schema,
+created by [`pipeline_ops/001_observability.sql`](./pipeline_ops/001_observability.sql).
+`runs` stores attempts and measured committed row effects; `host_observations`
+stores bounded systemd snapshots. Neither table has a foreign key to games:
+an attempt can fail before any game exists, and successful empty or duplicate
+responses must remain visible. These tables do not change the relationships
+below or invent historical executions from market/score timestamps. See the
+[VM observability rollout](../odds-pipeline/deploy/README.md#5-pipeline-observability-rollout)
+for grants, monitoring, and retention.
+
 ```mermaid
 erDiagram
     sports o|--o{ games : classifies

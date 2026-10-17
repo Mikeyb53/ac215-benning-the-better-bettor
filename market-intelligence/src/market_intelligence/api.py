@@ -27,6 +27,13 @@ from market_intelligence.auth import (
 from market_intelligence.config import Settings
 from market_intelligence.content_storage import ContentStorage
 from market_intelligence.database import Database
+from market_intelligence.pipeline_observability import (
+    PipelineObservabilityRepository,
+    PipelineRepository,
+    PipelineRunResponse,
+    PipelineRunsResponse,
+    PipelineSummaryResponse,
+)
 from market_intelligence.deletion import (
     DeletionConflict,
     DeletionFailure,
@@ -192,6 +199,7 @@ def create_app(
     qa_service: QuestionAnsweringService | None = None,
     source_evaluator: SourceEvaluationService | None = None,
     content_storage: ContentStorage | None = None,
+    pipeline_repository: PipelineRepository | None = None,
     token_verifier: TokenVerifier = verify_google_id_token,
 ) -> FastAPI:
     runtime_settings = settings or Settings.from_env()
@@ -264,6 +272,73 @@ def create_app(
     app.state.source_evaluator = source_evaluator
     app.state.content_storage = content_storage
     app.state.database = None
+    app.state.pipeline_repository = pipeline_repository
+
+    @app.middleware("http")
+    async def private_pipeline_responses(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/v1/pipelines/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def pipeline_store() -> PipelineRepository:
+        if app.state.pipeline_repository is None:
+            database = app.state.database
+            if database is None:
+                database = Database(runtime_settings)
+                app.state.database = database
+            app.state.pipeline_repository = PipelineObservabilityRepository(database)
+        return app.state.pipeline_repository
+
+    def pipeline_read(operation):
+        try:
+            return operation(pipeline_store())
+        except Exception:
+            # Driver exceptions may contain credentials, DSNs or SQL; do not
+            # log their text or return it to clients.
+            logger.warning("Pipeline observability read unavailable")
+            raise HTTPException(
+                status_code=503, detail="Pipeline monitoring is temporarily unavailable."
+            ) from None
+
+    @app.get("/api/v1/pipelines/summary", response_model=PipelineSummaryResponse)
+    def pipeline_summary(
+        principal: Principal = Depends(require_team_member),
+    ):
+        return pipeline_read(lambda store: PipelineSummaryResponse.model_validate(store.summary()))
+
+    @app.get("/api/v1/pipelines/runs", response_model=PipelineRunsResponse)
+    def pipeline_runs(
+        pipeline: Literal["odds", "scores"] | None = None,
+        status: Literal["running", "succeeded", "skipped", "failed"] | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        limit: int = Query(default=25, ge=1, le=100),
+        offset: int = Query(default=0, ge=0, le=10000),
+        principal: Principal = Depends(require_team_member),
+    ):
+        if start_date and end_date and start_date > end_date:
+            raise HTTPException(status_code=422, detail="start_date must not follow end_date.")
+        if end_date == date.max:
+            raise HTTPException(status_code=422, detail="end_date is out of range.")
+        return pipeline_read(lambda store: PipelineRunsResponse.model_validate(store.list_runs(
+            pipeline=pipeline, status=status, start_date=start_date,
+            end_date=end_date, limit=limit, offset=offset,
+        )))
+
+    @app.get("/api/v1/pipelines/runs/{run_id}", response_model=PipelineRunResponse)
+    def pipeline_run(
+        run_id: uuid.UUID,
+        principal: Principal = Depends(require_team_member),
+    ):
+        def read_run(store: PipelineRepository):
+            value = store.get_run(str(run_id))
+            return PipelineRunResponse.model_validate(value) if value is not None else None
+
+        result = pipeline_read(read_run)
+        if result is None:
+            raise HTTPException(status_code=404, detail="Pipeline run not found.")
+        return result
 
     @app.get("/", include_in_schema=False)
     def dashboard() -> FileResponse:

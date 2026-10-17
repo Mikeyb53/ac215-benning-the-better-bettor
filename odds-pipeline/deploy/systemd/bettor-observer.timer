@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect ingestion VM heartbeat every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00 UTC
+AccuracySec=1s
+Persistent=false
+Unit=bettor-observer.service
+
+[Install]
+WantedBy=timers.target

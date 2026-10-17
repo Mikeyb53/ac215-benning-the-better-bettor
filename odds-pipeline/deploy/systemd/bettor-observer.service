@@ -1,0 +1,9 @@
+[Unit]
+Description=Observe ingestion VM timers and service outcomes
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/bettor-ingestion/deploy/host-observer.py snapshot
+TimeoutStartSec=2min
+UMask=0077

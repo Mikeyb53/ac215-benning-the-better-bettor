@@ -26,7 +26,7 @@ class FetchAndStoreHistoricalOddsTests(unittest.TestCase):
                 {
                     "home_team": "Harvard",
                     "away_team": "Yale",
-                    "commence_time": "2025-11-01T17:00:00Z",
+                    "commence_time": "2026-01-01T17:00:00Z",
                     "bookmakers": [
                         {
                             "key": "example_book",
@@ -77,6 +77,10 @@ class FetchAndStoreHistoricalOddsTests(unittest.TestCase):
         self.assertIn("game_tracker.bookmakers", executed_sql[0])
         self.assertIn("game_tracker.games", executed_sql[1])
         self.assertIn("game_tracker.market_snapshots", executed_sql[2])
+        self.assertEqual(
+            mock_execute_values.call_args_list[1].args[2][0][4],
+            "2026-01-01T17:00:00Z",
+        )
         self.assertEqual(
             mock_execute_values.call_args_list[0].args[2],
             [("example_book", "Example Book")],

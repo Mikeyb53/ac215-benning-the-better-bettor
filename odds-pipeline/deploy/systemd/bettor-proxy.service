@@ -1,0 +1,18 @@
+[Unit]
+Description=Bettor Cloud SQL proxy container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+OnFailure=bettor-failure@%n.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/bettor-ingestion
+ExecStart=/usr/bin/docker compose --env-file /etc/bettor-ingestion/compose.env up -d --wait --wait-timeout 90 cloud-sql-proxy
+ExecStop=/usr/bin/docker compose --env-file /etc/bettor-ingestion/compose.env stop cloud-sql-proxy
+TimeoutStartSec=120
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target

@@ -409,6 +409,33 @@ proxy on `127.0.0.1:5433`.
    uv run odds-pipeline '2025-11-01T12:00:00Z'
    ```
 
+   For daily scheduled collection, use the date-driven entry point instead of
+   a hard-coded season schedule:
+
+   ```sh
+   uv run python -m odds_pipeline.ingest_daily --dry-run
+   uv run python -m odds_pipeline.ingest_daily
+   uv run python -m odds_pipeline.ingest_daily --date 2026-10-13
+   ```
+
+   The default target is the latest elapsed **12:00 UTC**: today at or after
+   noon UTC, yesterday before noon. `--date YYYY-MM-DD` selects a past snapshot
+   for replay; a target whose noon UTC has not arrived fails explicitly.
+   Schedule daily execution at **12:15 UTC** to allow a publication buffer.
+   This still uses the paid historical endpoint, not the current-odds endpoint.
+
+   Every returned game is stored, including games scheduled months ahead.
+   There is no same-day game requirement or future-game cutoff. Availability
+   depends on which games and bookmaker markets the provider offered at the
+   requested snapshot time; this does not fetch future snapshots.
+
+   Each real invocation makes one API request, even on days with no games or
+   when rerunning the same date. Existing snapshot rows are deduplicated by
+   the database, but retries can still consume credits. With the current two
+   markets and one region, budget up to 20 credits per invocation.
+   `--dry-run` requires neither credentials nor database access. Missed days
+   must be replayed explicitly with `--date`; no automatic catch-up is implied.
+
    Preview and then ingest one historical odds snapshot per scheduled FBS
    game date. Historical season modules are available for 2020–2025; 2026 is
    the currently configured season schedule:
@@ -476,6 +503,16 @@ proxy on `127.0.0.1:5433`.
 
 ### Running the odds pipeline in Docker
 
+For separate odds/score containers on a Compute Engine VM, use the
+[Compose and systemd deployment guide](./odds-pipeline/deploy/README.md).
+It includes protected environment templates, Cloud SQL proxy networking,
+installation, daily odds and adaptive score timers, and operational checks.
+The Market Intelligence **Pipelines** tab adds authenticated read-only run
+history, freshness/coverage, quota, and observed host timer state. Apply the
+[observability migration](./Sql/pipeline_ops/001_observability.sql) and follow
+the deployment guide's observability rollout before upgrading the producers.
+It does not enable schedules or execute paid ingestion from the browser.
+
 Build the image from the repository root:
 
 ```sh
@@ -483,8 +520,8 @@ docker build -t odds-pipeline \
   -f odds-pipeline/Dockerfile odds-pipeline
 ```
 
-The image defaults to a no-API `ingest_2026 --dry-run` so starting a container
-cannot unexpectedly spend credits. To run a specific season runner, create a
+The image defaults to a no-API `ingest_daily --dry-run` so starting a container
+cannot unexpectedly spend credits. To run ingestion, create a
 local environment file named `.env.docker` in `odds-pipeline` (it is excluded
 from the Docker build context and must not be committed) with the runtime
 configuration:
@@ -506,7 +543,56 @@ docker run --rm --env-file ./odds-pipeline/.env.docker odds-pipeline \
 
 To actually ingest, remove `--dry-run`. Each eligible, non-skipped date makes a
 paid historical Odds API request; use `--force` only when intentionally
-re-requesting dates that already have snapshots. A CFBD score backfill can be
+re-requesting dates that already have snapshots in a season runner.
+
+For daily odds collection, explicitly override the dry-run default:
+
+```sh
+docker run --rm --env-file ./odds-pipeline/.env.docker odds-pipeline \
+  python -m odds_pipeline.ingest_daily
+```
+
+For adaptive recent-score collection, trigger this one-shot command every
+15 minutes at UTC minutes `00`, `15`, `30`, and `45`:
+
+```sh
+docker run --rm --env-file ./odds-pipeline/.env.docker odds-pipeline \
+  python -m odds_pipeline.poll_scores
+```
+
+At minute `00`, it always calls the recent-score API (three-day lookback).
+At minutes `15`, `30`, and `45`, it first checks the database and calls the API
+only if an NCAAF game kicked off within the preceding six hours, inclusive,
+and has no score marked completed. This includes games with missing or null
+completion status. Future games, completed games, and unfinished games older
+than six hours do not enable fast polling. This is a kickoff-based heuristic,
+not an authoritative live-game status: delayed or postponed games may cause
+extra polls, and unusually long games revert to hourly collection after six
+hours. No API call is made for a skipped quarter-hour; the database check still
+runs. Database/API errors fail the command rather than silently skipping work.
+
+On a Compute Engine Linux VM, configure a host `systemd` timer with
+`OnCalendar=*-*-* *:00/15:00 UTC` and `AccuracySec=1s`. Its `Type=oneshot`
+service should run the command above with the VM's database networking and
+runtime secrets configured. Do not enable randomized delay or off-quarter-hour
+catch-up for this wall-clock gate; use the next scheduled tick after downtime.
+The command rejects triggers outside quarter-hour minutes. Use one service
+instance to prevent overlapping runs and alert on failures; it checks the
+current database state anew each tick, with no local polling-state file.
+New kickoffs in the database are detected on the next quarter-hour tick even
+while the previous state was idle. API-only games absent from the database
+are discovered by the hourly poll.
+
+The polling command does not run a persistent loop. Keep `score-ingestion
+--source odds-api --days-from 3` available for manual runs at any time.
+No VM timer is installed by building or running this image.
+
+These are one-shot jobs; schedule them on the host rather than running cron
+inside the image. The `host.docker.internal` example above targets local Docker
+Desktop development; a Compute Engine Linux VM needs its own explicitly
+configured container-to-proxy network.
+
+A CFBD score backfill can be
 run with:
 
 ```sh

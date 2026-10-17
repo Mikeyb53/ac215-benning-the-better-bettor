@@ -21,4 +21,4 @@ USER app
 RUN uv sync --locked --no-dev
 
 ENTRYPOINT ["uv", "run", "--no-sync"]
-CMD ["python", "-m", "odds_pipeline.ingest_2026", "--dry-run"]
+CMD ["python", "-m", "odds_pipeline.ingest_daily", "--dry-run"]
