@@ -1,8 +1,12 @@
 [project]
 name = "cfb-etl-worker"
 version = "0.1.0"
+description = "Fetches CFBD stats and odds and builds documents for the RAG pipeline"
+requires-python = ">=3.11"
 dependencies = [
-    "requests>=2.31.0",
-    "chromadb>=0.5.0",
-    "pandas>=2.2.0"
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "requests>=2.31",
+    "pandas>=2.2",
+    "openpyxl>=3.1",
 ]
