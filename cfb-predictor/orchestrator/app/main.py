@@ -1,0 +1,69 @@
+import logging
+from anthropic import AsyncAnthropic
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+import httpx
+import asyncio
+
+from . import clients, config, vectorstore
+from .betting import analyze, guidance_topics
+from .betting_guidance import ingest_guidance
+from .prompt import SYSTEM, build_prompt
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("orchestrator")
+app = FastAPI(title="CFB Predictor Orchestrator")
+llm = AsyncAnthropic()  # reads ANTHROPIC_API_KEY from env
+
+
+class PredictRequest(BaseModel):
+    home_team: str
+    away_team: str
+    season: int = 2026
+    refresh: bool = False   # re-run ETL before predicting
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post("/predict")
+async def predict(req: PredictRequest):
+    h, a, s = req.home_team, req.away_team, req.season
+    try:
+        if req.refresh:
+            docs = await clients.etl_ingest([h, a], s)
+            n = await asyncio.to_thread(vectorstore.upsert_documents, docs)
+            # n = vectorstore.upsert_documents(docs)
+            ingest_guidance()
+            log.info("ingested %d documents", n)
+
+        pred = await clients.regression_predict(h, a, s)
+        odds = await clients.etl_odds(h, a, s)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Upstream service error: {e}")
+
+    analysis = analyze(h, a, pred, odds)
+    topics = guidance_topics(analysis)
+    guidance = vectorstore.get_guidance(topics)
+    q = "offense defense scoring efficiency recent form strength of schedule"
+    home_ctx = await asyncio.to_thread(vectorstore.search_team, h, s, q)
+    # home_ctx = vectorstore.search_team(h, s, q)
+    away_ctx = vectorstore.search_team(a, s, q)
+
+    msg = await llm.messages.create(
+        model=config.ANTHROPIC_MODEL,
+        max_tokens=4000,
+        system=SYSTEM,
+        messages=[{"role": "user", "content": build_prompt(h, a, s, pred, odds, analysis, home_ctx, away_ctx)}],
+    )
+    narrative = "".join(b.text for b in msg.content if b.type == "text")
+    return {
+        "predicted_score": {h: pred["home_score"], a: pred["away_score"]},
+        "odds": odds,
+        "betting_analysis": analysis,
+        "narrative": narrative,
+        "coach_topics": topics, 
+        "plot_png_base64": pred.get("plot_png_base64"),
+    }

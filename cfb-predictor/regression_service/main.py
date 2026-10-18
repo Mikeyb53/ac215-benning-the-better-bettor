@@ -1,0 +1,85 @@
+"""HTTP wrapper around the regression code.  Actual regression code is in predictor.py"""
+import base64
+import io
+import logging
+import os
+import threading
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+
+from predictor import build_matchup_distributions   # your existing code
+
+logging.basicConfig(level=logging.INFO)
+class _HideHealth(logging.Filter):
+    def filter(self, record):
+        return "/health" not in record.getMessage()
+
+logging.getLogger("uvicorn.access").addFilter(_HideHealth())
+log = logging.getLogger("regression")
+app = FastAPI(title="Regression Service")
+
+DATA_PATH = os.getenv("DATA_PATH", "/app/data/complete_df.csv")
+_lock = threading.Lock()                 # matplotlib's pyplot isn't thread-safe
+_cache = {"mtime": None, "df": None}
+
+
+class PredictRequest(BaseModel):
+    home_team: str
+    away_team: str
+    season: int = 2026
+    include_plot: bool = True
+
+
+def _load_df() -> pd.DataFrame:
+    """Reload the CSV only when the ETL has rewritten it."""
+    if not os.path.exists(DATA_PATH):
+        raise HTTPException(
+            503, f"No season data at {DATA_PATH} yet. Run the ETL first "
+                 "(call the orchestrator's /predict with refresh=true).")
+    mtime = os.path.getmtime(DATA_PATH)
+    if _cache["mtime"] != mtime:
+        _cache["df"] = pd.read_csv(DATA_PATH)
+        _cache["mtime"] = mtime
+        log.info("loaded %d rows from %s", len(_cache["df"]), DATA_PATH)
+    return _cache["df"]
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post("/predict")
+def predict(req: PredictRequest):
+    df = _load_df()
+    if not (df["Season"] == req.season).any():
+        raise HTTPException(400, f"Season {req.season} not in data (have {sorted(df['Season'].unique().tolist())})")
+    known = set(df["Team"].unique())
+    missing = [t for t in (req.home_team, req.away_team) if t not in known]
+    if missing:
+        raise HTTPException(404, f"Teams not found: {missing}. Names must match CFBD, e.g. 'Ohio State'.")
+
+    # Lock mitigates the risk of producing multiple plots with matplotlib (a known issue)
+    with _lock:
+        preds_h, preds_a, fig = build_matchup_distributions(df, req.home_team, req.away_team)
+        plot_b64 = None
+        if req.include_plot:
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=150)
+            plot_b64 = base64.b64encode(buf.getvalue()).decode()
+        plt.close(fig)
+
+    q = lambda a, p: float(np.quantile(a, p))
+    return {
+        "home_team": req.home_team,
+        "away_team": req.away_team,
+        "home_score": float(np.median(preds_h)),
+        "away_score": float(np.median(preds_a)),
+        "home_range_50": [q(preds_h, 0.25), q(preds_h, 0.75)],
+        "away_range_50": [q(preds_a, 0.25), q(preds_a, 0.75)],
+        "plot_png_base64": plot_b64,
+    }

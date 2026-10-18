@@ -1,0 +1,53 @@
+services:
+  vector-db:
+    build: ./vector_db
+    volumes:
+      - qdrant_data:/qdrant/storage
+    ports:
+      - "6333:6333"   # optional: dashboard at http://localhost:6333/dashboard
+
+  etl-worker:
+    build: ./etl_worker
+    environment:
+      - CFBD_API_KEY=${CFBD_API_KEY}
+    volumes:
+      - cfb_data:/app/data          # ETL writes complete_df.csv here
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  regression-service:
+    build: ./regression_service
+    environment:
+      - DATA_PATH=/app/data/complete_df.csv
+    volumes:
+      - cfb_data:/app/data:ro       # regression reads the same CSV
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  orchestrator:
+    build: ./orchestrator
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-5-5}
+      - QDRANT_URL=http://vector-db:6333
+      - ETL_URL=http://etl-worker:8001
+      - REGRESSION_URL=http://regression-service:8002
+    ports:
+      - "8000:8000"
+    depends_on:
+      vector-db:
+        condition: service_started
+      etl-worker:
+        condition: service_healthy
+      regression-service:
+        condition: service_healthy
+
+volumes:
+  qdrant_data:
+  cfb_data:
