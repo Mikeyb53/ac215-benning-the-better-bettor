@@ -1,0 +1,112 @@
+etl-worker-1          | 2026-10-18T22:14:04.041683909Z INFO:     Started server process [1]
+etl-worker-1          | 2026-10-18T22:14:04.041706485Z INFO:     Waiting for application startup.
+etl-worker-1          | 2026-10-18T22:14:04.043407635Z INFO:     Application startup complete.
+regression-service-1  | 2026-10-18T21:42:07.391671143Z INFO:     Started server process [1]
+regression-service-1  | 2026-10-18T21:42:07.391695783Z INFO:     Waiting for application startup.
+regression-service-1  | 2026-10-18T21:42:07.393204982Z INFO:     Application startup complete.
+regression-service-1  | 2026-10-18T21:42:07.399369836Z INFO:     Uvicorn running on http://0.0.0.0:8002 (Press CTRL+C to quit)
+regression-service-1  | 2026-10-18T21:43:31.726488457Z INFO:regression:loaded 898 rows from /app/data/complete_df.csv
+regression-service-1  | 2026-10-18T21:43:32.247519993Z Gradient Boosted Model Loaded Successfully...
+etl-worker-1          | 2026-10-18T22:14:04.044129002Z INFO:     Uvicorn running on http://0.0.0.0:8001 (Press CTRL+C to quit)
+etl-worker-1          | 2026-10-18T22:14:33.855546034Z CFBD Table 1 Successfully Downloaded
+etl-worker-1          | 2026-10-18T22:14:34.605032316Z CFBD Table 2 Successfully Downloaded
+vector-db-1           | 2026-10-18T21:42:03.414217540Z            _                 _    
+vector-db-1           | 2026-10-18T21:42:03.414242389Z   __ _  __| |_ __ __ _ _ __ | |_  
+orchestrator-1        | 2026-10-19T00:40:46.587230583Z Fetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]Fetching 5 files: 100%|██████████| 5/5 [00:00<00:00, 2485.66it/s]
+regression-service-1  | 2026-10-18T21:43:32.249884804Z Prediction Distribution Generated: Ohio State
+regression-service-1  | 2026-10-18T21:43:32.280251519Z Gradient Boosted Model Loaded Successfully...
+regression-service-1  | 2026-10-18T21:43:32.282563405Z Prediction Distribution Generated: Michigan
+etl-worker-1          | 2026-10-18T22:14:36.320917827Z CFBD Table 3 Successfully Downloaded
+etl-worker-1          | 2026-10-18T22:14:36.336403256Z DataFrames Successfully Merged
+etl-worker-1          | 2026-10-18T22:14:36.376587525Z ETL sync completed and written to /app/data/complete_df.csv.
+regression-service-1  | 2026-10-18T21:43:32.607037159Z INFO:     172.20.0.5:44338 - "POST /predict HTTP/1.1" 200 OK
+vector-db-1           | 2026-10-18T21:42:03.414244201Z  / _` |/ _` | '__/ _` | '_ \| __| 
+vector-db-1           | 2026-10-18T21:42:03.414245342Z | (_| | (_| | | | (_| | | | | |_  
+vector-db-1           | 2026-10-18T21:42:03.414246067Z  \__, |\__,_|_|  \__,_|_| |_|\__| 
+orchestrator-1        | 2026-10-19T00:40:46.854197629Z INFO:     Started server process [1]
+etl-worker-1          | 2026-10-18T22:14:36.417637601Z INFO:etl_worker:data version cfbd-2026-298ba7f0 (898 rows)
+etl-worker-1          | 2026-10-18T22:14:36.419474470Z INFO:     172.20.0.5:50586 - "POST /ingest HTTP/1.1" 200 OK
+etl-worker-1          | 2026-10-18T22:14:37.904450376Z INFO:     172.20.0.5:48944 - "GET /odds?home=Ohio+State&away=Michigan&season=2026 HTTP/1.1" 200 OK
+orchestrator-1        | 2026-10-19T00:40:46.854351811Z INFO:     Waiting for application startup.
+orchestrator-1        | 2026-10-19T00:40:46.854558199Z INFO:     Application startup complete.
+orchestrator-1        | 2026-10-19T00:40:46.857229768Z INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+orchestrator-1        | 2026-10-19T00:41:06.347216925Z INFO:     172.20.0.1:51982 - "GET /health HTTP/1.1" 200 OK
+orchestrator-1        | 2026-10-19T00:41:26.817655245Z INFO:     172.20.0.1:46324 - "GET / HTTP/1.1" 200 OK
+orchestrator-1        | 2026-10-19T13:58:33.355267598Z INFO:httpx:HTTP Request: POST http://etl-worker:8001/ingest "HTTP/1.1 200 OK"
+regression-service-1  | 2026-10-18T22:14:37.168006590Z INFO:regression:loaded 898 rows from /app/data/complete_df.csv
+regression-service-1  | 2026-10-18T22:14:37.234671408Z Gradient Boosted Model Loaded Successfully...
+vector-db-1           | 2026-10-18T21:42:03.414246919Z     |_|                           
+vector-db-1           | 2026-10-18T21:42:03.414247617Z 
+vector-db-1           | 2026-10-18T21:42:03.414248276Z Version: 1.12.4, build: 5b578c4f
+regression-service-1  | 2026-10-18T22:14:37.239214829Z Prediction Distribution Generated: Ohio State
+regression-service-1  | 2026-10-18T22:14:37.297927858Z Gradient Boosted Model Loaded Successfully...
+regression-service-1  | 2026-10-18T22:14:37.300561051Z Prediction Distribution Generated: Michigan
+regression-service-1  | 2026-10-18T22:14:37.633920629Z INFO:     172.20.0.5:39154 - "POST /predict HTTP/1.1" 200 OK
+orchestrator-1        | 2026-10-19T13:58:33.396497482Z INFO:httpx:HTTP Request: GET http://vector-db:6333/collections/cfb_stats "HTTP/1.1 200 OK"
+orchestrator-1        | 2026-10-19T13:58:34.282056222Z INFO:httpx:HTTP Request: PUT http://vector-db:6333/collections/cfb_stats/points?wait=true "HTTP/1.1 200 OK"
+orchestrator-1        | 2026-10-19T13:58:34.284557341Z INFO:httpx:HTTP Request: GET http://vector-db:6333/collections/cfb_stats "HTTP/1.1 200 OK"
+vector-db-1           | 2026-10-18T21:42:03.414248949Z Access web UI at http://localhost:6333/dashboard
+vector-db-1           | 2026-10-18T21:42:03.414249627Z 
+regression-service-1  | 2026-10-19T13:58:34.889316778Z INFO:regression:loaded 898 rows from /app/data/complete_df.csv
+regression-service-1  | 2026-10-19T13:58:34.968394249Z Gradient Boosted Model Loaded Successfully...
+regression-service-1  | 2026-10-19T13:58:34.983142975Z Prediction Distribution Generated: Ohio State
+etl-worker-1          | 2026-10-19T13:58:26.416227996Z CFBD Table 1 Successfully Downloaded
+etl-worker-1          | 2026-10-19T13:58:27.502655466Z CFBD Table 2 Successfully Downloaded
+etl-worker-1          | 2026-10-19T13:58:33.198450596Z CFBD Table 3 Successfully Downloaded
+etl-worker-1          | 2026-10-19T13:58:33.228310103Z DataFrames Successfully Merged
+vector-db-1           | 2026-10-18T21:42:03.414250320Z 2026-10-18T21:42:03.414015Z  INFO storage::content_manager::consensus::persistent: Loading raft state from ./storage/raft_state.json    
+vector-db-1           | 2026-10-18T21:42:03.417210056Z 2026-10-18T21:42:03.417093Z  INFO qdrant: Distributed mode disabled    
+regression-service-1  | 2026-10-19T13:58:35.028866358Z Gradient Boosted Model Loaded Successfully...
+regression-service-1  | 2026-10-19T13:58:35.033052619Z Prediction Distribution Generated: Michigan
+regression-service-1  | 2026-10-19T13:58:35.459000033Z INFO:     172.20.0.5:45516 - "POST /predict HTTP/1.1" 200 OK
+vector-db-1           | 2026-10-18T21:42:03.417229648Z 2026-10-18T21:42:03.417130Z  INFO qdrant: Telemetry reporting enabled, id: f0379a8d-6acf-4a4f-9275-a24a93b74dec    
+etl-worker-1          | 2026-10-19T13:58:33.282137245Z ETL sync completed and written to /app/data/complete_df.csv.
+etl-worker-1          | 2026-10-19T13:58:33.333395052Z INFO:etl_worker:data version cfbd-2026-298ba7f0 (898 rows)
+vector-db-1           | 2026-10-18T21:42:03.417401896Z 2026-10-18T21:42:03.417212Z  INFO qdrant: Inference service is not configured.    
+vector-db-1           | 2026-10-18T21:42:03.418727260Z 2026-10-18T21:42:03.418553Z  INFO qdrant::actix: TLS disabled for REST API    
+vector-db-1           | 2026-10-18T21:42:03.418758800Z 2026-10-18T21:42:03.418602Z  INFO qdrant::actix: Qdrant HTTP listening on 6333    
+vector-db-1           | 2026-10-18T21:42:03.418760826Z 2026-10-18T21:42:03.418611Z  INFO actix_server::builder: Starting 7 workers
+vector-db-1           | 2026-10-18T21:42:03.418761938Z 2026-10-18T21:42:03.418615Z  INFO actix_server::server: Actix runtime found; starting in Actix runtime
+vector-db-1           | 2026-10-18T21:42:03.421684622Z 2026-10-18T21:42:03.421408Z  INFO qdrant::tonic: Qdrant gRPC listening on 6334    
+vector-db-1           | 2026-10-18T21:42:03.421706806Z 2026-10-18T21:42:03.421424Z  INFO qdrant::tonic: TLS disabled for gRPC API    
+orchestrator-1        | 2026-10-19T13:58:34.783950501Z INFO:httpx:HTTP Request: PUT http://vector-db:6333/collections/cfb_stats/points?wait=true "HTTP/1.1 200 OK"
+vector-db-1           | 2026-10-18T21:43:30.840459669Z 2026-10-18T21:43:30.840282Z  INFO actix_web::middleware::logger: 172.20.0.5 "GET /collections/cfb_stats HTTP/1.1" 404 105 "-" "python-httpx/0.28.1" 0.002657    
+orchestrator-1        | 2026-10-19T13:58:34.783962915Z INFO:orchestrator:ingested 8 documents
+orchestrator-1        | 2026-10-19T13:58:35.459575710Z INFO:httpx:HTTP Request: POST http://regression-service:8002/predict "HTTP/1.1 200 OK"
+etl-worker-1          | 2026-10-19T13:58:33.335095859Z INFO:     172.20.0.5:53286 - "POST /ingest HTTP/1.1" 200 OK
+orchestrator-1        | 2026-10-19T13:58:35.896479171Z INFO:httpx:HTTP Request: GET http://etl-worker:8001/odds?home=Ohio+State&away=Michigan&season=2026 "HTTP/1.1 200 OK"
+vector-db-1           | 2026-10-18T21:43:30.843275448Z 2026-10-18T21:43:30.843107Z  INFO storage::content_manager::toc::collection_meta_ops: Creating collection cfb_stats    
+vector-db-1           | 2026-10-18T21:43:30.977663903Z 2026-10-18T21:43:30.977483Z  INFO actix_web::middleware::logger: 172.20.0.5 "PUT /collections/cfb_stats HTTP/1.1" 200 71 "-" "python-httpx/0.28.1" 0.134637    
+vector-db-1           | 2026-10-18T21:43:30.979435476Z 2026-10-18T21:43:30.979301Z  INFO actix_web::middleware::logger: 172.20.0.5 "GET /collections/cfb_stats HTTP/1.1" 200 459 "-" "python-httpx/0.28.1" 0.000335    
+vector-db-1           | 2026-10-18T21:43:31.270224216Z 2026-10-18T21:43:31.268805Z  INFO actix_web::middleware::logger: 172.20.0.5 "PUT /collections/cfb_stats/points?wait=true HTTP/1.1" 200 92 "-" "python-httpx/0.28.1" 0.008850    
+vector-db-1           | 2026-10-18T21:43:31.272750084Z 2026-10-18T21:43:31.272539Z  INFO actix_web::middleware::logger: 172.20.0.5 "GET /collections/cfb_stats HTTP/1.1" 200 458 "-" "python-httpx/0.28.1" 0.000269    
+orchestrator-1        | 2026-10-19T13:58:35.925626823Z INFO:httpx:HTTP Request: POST http://vector-db:6333/collections/cfb_stats/points/scroll "HTTP/1.1 200 OK"
+orchestrator-1        | 2026-10-19T13:58:35.966203338Z INFO:httpx:HTTP Request: POST http://vector-db:6333/collections/cfb_stats/points/search "HTTP/1.1 200 OK"
+orchestrator-1        | 2026-10-19T13:58:36.035482143Z INFO:httpx:HTTP Request: POST http://vector-db:6333/collections/cfb_stats/points/search "HTTP/1.1 200 OK"
+orchestrator-1        | 2026-10-19T13:58:49.833520602Z INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+orchestrator-1        | 2026-10-19T13:58:49.928645297Z INFO:     172.20.0.1:43344 - "POST /predict HTTP/1.1" 200 OK
+vector-db-1           | 2026-10-18T21:43:31.702936889Z 2026-10-18T21:43:31.702791Z  INFO actix_web::middleware::logger: 172.20.0.5 "PUT /collections/cfb_stats/points?wait=true HTTP/1.1" 200 91 "-" "python-httpx/0.28.1" 0.012150    
+vector-db-1           | 2026-10-18T21:43:32.977347777Z 2026-10-18T21:43:32.977213Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/scroll HTTP/1.1" 200 2727 "-" "python-httpx/0.28.1" 0.006270    
+vector-db-1           | 2026-10-18T21:43:32.999641174Z 2026-10-18T21:43:32.994922Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/search HTTP/1.1" 200 756 "-" "python-httpx/0.28.1" 0.004525    
+vector-db-1           | 2026-10-18T21:43:33.025858591Z 2026-10-18T21:43:33.025758Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/search HTTP/1.1" 200 754 "-" "python-httpx/0.28.1" 0.000617    
+etl-worker-1          | 2026-10-19T13:58:35.896069358Z INFO:     172.20.0.5:45692 - "GET /odds?home=Ohio+State&away=Michigan&season=2026 HTTP/1.1" 200 OK
+vector-db-1           | 2026-10-18T21:44:16.717237771Z 2026-10-18T21:44:16.714954Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/search HTTP/1.1" 200 757 "-" "python-httpx/0.28.1" 0.006153    
+vector-db-1           | 2026-10-18T21:44:16.717261590Z 2026-10-18T21:44:16.716468Z  INFO actix_web::middleware::logger: 172.20.0.5 "GET /collections/cfb_stats HTTP/1.1" 200 461 "-" "python-httpx/0.28.1" 0.000232    
+vector-db-1           | 2026-10-18T21:44:17.169000649Z 2026-10-18T21:44:17.168853Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/search HTTP/1.1" 200 756 "-" "python-httpx/0.28.1" 0.001965    
+vector-db-1           | 2026-10-18T22:14:36.428243186Z 2026-10-18T22:14:36.428011Z  INFO actix_web::middleware::logger: 172.20.0.5 "GET /collections/cfb_stats HTTP/1.1" 200 461 "-" "python-httpx/0.28.1" 0.001727    
+vector-db-1           | 2026-10-18T22:14:36.727529189Z 2026-10-18T22:14:36.727269Z  INFO actix_web::middleware::logger: 172.20.0.5 "PUT /collections/cfb_stats/points?wait=true HTTP/1.1" 200 91 "-" "python-httpx/0.28.1" 0.022180    
+vector-db-1           | 2026-10-18T22:14:36.732030649Z 2026-10-18T22:14:36.731942Z  INFO actix_web::middleware::logger: 172.20.0.5 "GET /collections/cfb_stats HTTP/1.1" 200 460 "-" "python-httpx/0.28.1" 0.002948    
+vector-db-1           | 2026-10-18T22:14:37.128733854Z 2026-10-18T22:14:37.128583Z  INFO actix_web::middleware::logger: 172.20.0.5 "PUT /collections/cfb_stats/points?wait=true HTTP/1.1" 200 91 "-" "python-httpx/0.28.1" 0.009712    
+vector-db-1           | 2026-10-18T22:14:37.912143399Z 2026-10-18T22:14:37.912002Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/scroll HTTP/1.1" 200 2727 "-" "python-httpx/0.28.1" 0.002585    
+vector-db-1           | 2026-10-18T22:14:37.931880573Z 2026-10-18T22:14:37.931575Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/search HTTP/1.1" 200 794 "-" "python-httpx/0.28.1" 0.008254    
+vector-db-1           | 2026-10-18T22:14:38.007688708Z 2026-10-18T22:14:38.007525Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/search HTTP/1.1" 200 793 "-" "python-httpx/0.28.1" 0.001030    
+vector-db-1           | 2026-10-18T22:20:36.234152452Z 2026-10-18T22:20:36.233895Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/search HTTP/1.1" 200 795 "-" "python-httpx/0.28.1" 0.007448    
+vector-db-1           | 2026-10-18T22:20:36.243626966Z 2026-10-18T22:20:36.243448Z  INFO actix_web::middleware::logger: 172.20.0.5 "GET /collections/cfb_stats HTTP/1.1" 200 461 "-" "python-httpx/0.28.1" 0.000348    
+vector-db-1           | 2026-10-18T22:20:36.598046063Z 2026-10-18T22:20:36.597884Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/search HTTP/1.1" 200 794 "-" "python-httpx/0.28.1" 0.000999    
+vector-db-1           | 2026-10-19T13:58:33.395533692Z 2026-10-19T13:58:33.394888Z  INFO actix_web::middleware::logger: 172.20.0.5 "GET /collections/cfb_stats HTTP/1.1" 200 462 "-" "python-httpx/0.28.1" 0.007960    
+vector-db-1           | 2026-10-19T13:58:34.280139653Z 2026-10-19T13:58:34.279939Z  INFO actix_web::middleware::logger: 172.20.0.5 "PUT /collections/cfb_stats/points?wait=true HTTP/1.1" 200 91 "-" "python-httpx/0.28.1" 0.032028    
+vector-db-1           | 2026-10-19T13:58:34.284114653Z 2026-10-19T13:58:34.283984Z  INFO actix_web::middleware::logger: 172.20.0.5 "GET /collections/cfb_stats HTTP/1.1" 200 460 "-" "python-httpx/0.28.1" 0.000943    
+vector-db-1           | 2026-10-19T13:58:34.783760805Z 2026-10-19T13:58:34.780907Z  INFO actix_web::middleware::logger: 172.20.0.5 "PUT /collections/cfb_stats/points?wait=true HTTP/1.1" 200 91 "-" "python-httpx/0.28.1" 0.015683    
+vector-db-1           | 2026-10-19T13:58:35.925525867Z 2026-10-19T13:58:35.925381Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/scroll HTTP/1.1" 200 2728 "-" "python-httpx/0.28.1" 0.006840    
+vector-db-1           | 2026-10-19T13:58:35.965778440Z 2026-10-19T13:58:35.965678Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/search HTTP/1.1" 200 794 "-" "python-httpx/0.28.1" 0.009147    
+vector-db-1           | 2026-10-19T13:58:36.035449349Z 2026-10-19T13:58:36.035043Z  INFO actix_web::middleware::logger: 172.20.0.5 "POST /collections/cfb_stats/points/search HTTP/1.1" 200 794 "-" "python-httpx/0.28.1" 0.001407    

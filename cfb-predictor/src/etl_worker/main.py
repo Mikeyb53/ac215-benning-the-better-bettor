@@ -2,6 +2,10 @@
 
 import logging
 import threading
+import datetime
+import hashlib
+import json
+import os
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
@@ -9,6 +13,21 @@ from pydantic import BaseModel
 import etl                              # your existing scraping code
 from documents import build_documents
 from odds import fetch_odds
+
+MANIFEST_PATH = os.getenv("DATA_MANIFEST_PATH", "/app/data/data_manifest.jsonl")
+LATEST_PATH = os.path.join(os.path.dirname(MANIFEST_PATH), "data_version.json")
+
+def make_data_version(df, season: int) -> dict:
+    """Fingerprint of the scraped dataset: identical data gives an identical id."""
+    digest = hashlib.sha256(df.to_csv(index=False).encode()).hexdigest()
+    return {
+        "id": f"cfbd-{season}-{digest[:8]}",
+        "season": season,
+        "rows": len(df),
+        "columns": len(df.columns),
+        "sha256": digest,
+        "scraped_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    }
 
 logging.basicConfig(level=logging.INFO)
 class _HideHealth(logging.Filter):
@@ -50,7 +69,19 @@ def ingest(req: IngestRequest):
             "unknown_teams": unknown,   # maps each bad name to close matches
             "hint": "Use CFBD team names, e.g. 'Ohio State'",
         })
-    return {"documents": docs, "rows": len(df)}
+    version = make_data_version(df, req.season)
+    for d in docs:
+        d.setdefault("metadata", {})["data_version"] = version["id"]
+    log.info("data version %s (%d rows)", version["id"], len(df))
+    try:
+        with open(MANIFEST_PATH, "a") as f:          # full history of scrapes
+            f.write(json.dumps(version) + "\n")
+        with open(LATEST_PATH, "w") as f:            # the version currently in complete_df.csv
+            json.dump(version, f)
+    except OSError:
+        log.warning("could not write data manifest")
+    return {"documents": docs, "rows": len(df), "data_version": version}
+    # return {"documents": docs, "rows": len(df)}
 
 
 @app.get("/odds")
