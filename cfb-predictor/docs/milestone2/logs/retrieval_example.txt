@@ -1,0 +1,32 @@
+=== RETRIEVAL DEMO ===
+
+INPUT
+  query:  offense defense scoring efficiency recent form strength of schedule
+  filter: team=Ohio State, season=2026
+  top-k:  5
+
+VECTOR DATABASE
+  collection:      cfb_stats
+  points stored:   23
+  embedding model: BAAI/bge-small-en-v1.5
+
+QUERY EMBEDDING
+  {'dimensions': 384, 'first_5_values': [-0.0632, -0.0429, 0.0361, -0.0517, 0.0388]}
+
+OUTPUT: RETRIEVED CONTEXT (4 chunks)
+  [1] score=0.7685  metadata={'document': 'Week 5, Ohio State vs Iowa: scored 31, allowed 14. Offense: PPA 0.20, success rate 48.6%, explosiveness 1.21. Defense allowed: PPA -0.09, success rate 40.7%, explosiveness 1.10.', 'team': 'Ohio State', 'season': 2026, 'week': 5, 'type': 'game'}
+      Week 5, Ohio State vs Iowa: scored 31, allowed 14. Offense: PPA 0.20, success rate 48.6%, explosiveness 1.21. Defense allowed: PPA -0.09, success rate 40.7%, explosiveness 1.10.
+  [2] score=0.7674  metadata={'document': 'Week 7, Ohio State vs Indiana: scored 19, allowed 15. Offense: PPA 0.05, success rate 37.7%, explosiveness 1.41. Defense allowed: PPA 0.01, success rate 36.6%, explosiveness 1.33.', 'team': 'Ohio State', 'season': 2026, 'week': 7, 'type': 'game'}
+      Week 7, Ohio State vs Indiana: scored 19, allowed 15. Offense: PPA 0.05, success rate 37.7%, explosiveness 1.41. Defense allowed: PPA 0.01, success rate 36.6%, explosiveness 1.33.
+  [3] score=0.766  metadata={'document': '2026 season-to-date for Ohio State (7 games played): offensive PPA per play 0.27 (rank 19 of 138); offensive success rate 49.1% (rank 18 of 138); offensive explosiveness 1.31 (rank 35 of 138); rushing PPA per play 0.09 (rank 69 of 138); passing PPA per play 0.50 (rank 12 of 138); defensive PPA allowed per play -0.11 (rank 9 of 138); opponent success rate allowed 33.6% (rank 14 of 138); explosiveness allowed 1.14 (rank 30 of 138); points scored per game 39.3 (rank 12 of 138); points allowed per game 13.4 (rank 4 of 138). Rank 1 is best; for defensive metrics, lower values are better. PPA = predicted points added.', 'team': 'Ohio State', 'season': 2026, 'type': 'season_summary'}
+      2026 season-to-date for Ohio State (7 games played): offensive PPA per play 0.27 (rank 19 of 138); offensive success rate 49.1% (rank 18 of 138); offensive explosiveness 1.31 (rank 35 of 138); rushing PPA per play 0.09 (rank 69 of 138); passing PPA per play 0.50 (rank 12 of 138); defensive PPA allowed per play -0.11 (rank 9 of 138); opponent success rate allowed 33.6% (rank 14 of 138); explosivene ...
+  [4] score=0.7657  metadata={'document': 'Week 6, Ohio State vs Maryland: scored 45, allowed 16. Offense: PPA 0.12, success rate 48.6%, explosiveness 1.17. Defense allowed: PPA -0.24, success rate 23.2%, explosiveness 0.86.', 'team': 'Ohio State', 'season': 2026, 'week': 6, 'type': 'game'}
+      Week 6, Ohio State vs Maryland: scored 45, allowed 16. Offense: PPA 0.12, success rate 48.6%, explosiveness 1.17. Defense allowed: PPA -0.24, success rate 23.2%, explosiveness 0.86.
+
+CONTEXT AS INSERTED INTO THE LLM PROMPT
+- Week 5, Ohio State vs Iowa: scored 31, allowed 14. Offense: PPA 0.20, success rate 48.6%, explosiveness 1.21. Defense allowed: PPA -0.09, success rate 40.7%, explosiveness 1.10.
+- Week 7, Ohio State vs Indiana: scored 19, allowed 15. Offense: PPA 0.05, success rate 37.7%, explosiveness 1.41. Defense allowed: PPA 0.01, success rate 36.6%, explosiveness 1.33.
+- 2026 season-to-date for Ohio State (7 games played): offensive PPA per play 0.27 (rank 19 of 138); offensive success rate 49.1% (rank 18 of 138); offensive explosiveness 1.31 (rank 35 of 138); rushing PPA per play 0.09 (rank 69 of 138); passing PPA per play 0.50 (rank 12 of 138); defensive PPA allowed per play -0.11 (rank 9 of 138); opponent success rate allowed 33.6% (rank 14 of 138); explosiveness allowed 1.14 (rank 30 of 138); points scored per game 39.3 (rank 12 of 138); points allowed per game 13.4 (rank 4 of 138). Rank 1 is best; for defensive metrics, lower values are better. PPA = predicted points added.
+- Week 6, Ohio State vs Maryland: scored 45, allowed 16. Offense: PPA 0.12, success rate 48.6%, explosiveness 1.17. Defense allowed: PPA -0.24, success rate 23.2%, explosiveness 0.86.
+
+CHECK: identical to what /predict retrieves via search_team(): True
