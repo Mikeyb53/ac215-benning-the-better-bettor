@@ -1,6 +1,8 @@
 import logging
+from pathlib import Path
 from anthropic import AsyncAnthropic
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 import httpx
 import asyncio
@@ -16,16 +18,22 @@ app = FastAPI(title="CFB Predictor Orchestrator")
 llm = AsyncAnthropic()  # reads ANTHROPIC_API_KEY from env
 
 
+@app.get("/", include_in_schema=False)
+def ui():
+    return FileResponse(STATIC_DIR / "index.html")
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+STATIC_DIR = Path(__file__).parent / "static"
+
 class PredictRequest(BaseModel):
     home_team: str
     away_team: str
     season: int = 2026
     refresh: bool = False   # re-run ETL before predicting
-
-
-@app.get("/health")
-def health():
-    return {"status": "ok"}
 
 
 @app.post("/predict")
