@@ -1,0 +1,16 @@
+[Unit]
+Description=Bettor %i ingestion container
+Requires=bettor-proxy.service
+After=bettor-proxy.service
+OnFailure=bettor-failure@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/bettor-ingestion
+ExecStart=/usr/bin/python3 /opt/bettor-ingestion/deploy/host-observer.py %i
+ExecStopPost=-/usr/bin/docker rm -f bettor-%i
+TimeoutStartSec=10min
+TimeoutStopSec=30
+StandardOutput=journal
+StandardError=journal
+UMask=0077

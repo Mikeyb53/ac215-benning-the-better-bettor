@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg2
 import requests
 from psycopg2.extras import execute_values
+from .observability import record_metrics, record_response
 
 from .odds_ingestion import (
     REQUEST_TIMEOUT_SECONDS,
@@ -51,6 +52,7 @@ def fetch_and_store_scores(days_from: int = DEFAULT_DAYS_FROM) -> None:
         )
     except requests.RequestException:
         raise RuntimeError("The Odds API request failed before receiving a response.") from None
+    record_response(response)
     if not response.ok:
         detail = _api_error_detail(response, api_key)
         raise RuntimeError(
@@ -60,6 +62,10 @@ def fetch_and_store_scores(days_from: int = DEFAULT_DAYS_FROM) -> None:
     games_data = response.json()
     if not isinstance(games_data, list):
         raise ValueError("The Odds API scores response must be a list.")
+    record_metrics(
+        records_received=len(games_data), days_from=days_from,
+        api_fetched_at=datetime.now(timezone.utc).isoformat(),
+    )
 
     game_records = []
     score_records = []
@@ -110,6 +116,7 @@ def fetch_and_store_scores(days_from: int = DEFAULT_DAYS_FROM) -> None:
             )
         )
 
+    games_written = scores_written = 0
     with closing(psycopg2.connect(database_url)) as connection:
         with connection:
             with connection.cursor() as cursor:
@@ -122,7 +129,7 @@ def fetch_and_store_scores(days_from: int = DEFAULT_DAYS_FROM) -> None:
                     (SPORT, SPORT_GROUP, SPORT_TITLE),
                 )
                 if game_records:
-                    execute_values(
+                    games_written = len(execute_values(
                         cursor,
                         """
                         INSERT INTO game_tracker.games (
@@ -130,7 +137,7 @@ def fetch_and_store_scores(days_from: int = DEFAULT_DAYS_FROM) -> None:
                         )
                         SELECT incoming.game_id, incoming.sport_key,
                                incoming.home_team, incoming.away_team,
-                               incoming.commence_time
+                               incoming.commence_time::timestamptz
                         FROM (VALUES %s) AS incoming(
                             game_id, sport_key, home_team, away_team, commence_time
                         )
@@ -142,12 +149,13 @@ def fetch_and_store_scores(days_from: int = DEFAULT_DAYS_FROM) -> None:
                               AND existing.away_team = incoming.away_team
                               AND existing.commence_time = incoming.commence_time::timestamptz
                         )
-                        ON CONFLICT (game_id) DO NOTHING;
+                        ON CONFLICT (game_id) DO NOTHING RETURNING game_id;
                         """,
                         game_records,
-                    )
+                        fetch=True,
+                    ))
                 if score_records:
-                    execute_values(
+                    scores_written = len(execute_values(
                         cursor,
                         """
                         INSERT INTO game_tracker.scores (
@@ -172,11 +180,17 @@ def fetch_and_store_scores(days_from: int = DEFAULT_DAYS_FROM) -> None:
                             last_update = EXCLUDED.last_update
                         WHERE EXCLUDED.last_update IS NULL
                            OR game_tracker.scores.last_update IS NULL
-                           OR EXCLUDED.last_update >= game_tracker.scores.last_update;
+                           OR EXCLUDED.last_update >= game_tracker.scores.last_update
+                        RETURNING game_id;
                         """,
                         score_records,
-                    )
+                        fetch=True,
+                    ))
 
+    record_metrics(
+        games_written=games_written, scores_written=scores_written,
+        write_committed_at=datetime.now(timezone.utc).isoformat(),
+    )
     logger.info(
         "Processed %d NCAAF games and stored scores for %d games from the last %d days.",
         len(game_records),

@@ -11,6 +11,7 @@ from urllib.parse import quote, quote_plus
 import psycopg2
 import requests
 from psycopg2.extras import execute_values
+from .observability import record_metrics, record_response
 
 API_URL = "https://api.the-odds-api.com/v4/historical/sports/americanfootball_ncaaf/odds"
 SPORT = "americanfootball_ncaaf"
@@ -98,6 +99,7 @@ def fetch_and_store_historical_odds(iso_timestamp: str) -> None:
         response = requests.get(API_URL, params=params, timeout=REQUEST_TIMEOUT_SECONDS)
     except requests.RequestException:
         raise RuntimeError("The Odds API request failed before receiving a response.") from None
+    record_response(response)
     if not response.ok:
         detail = _api_error_detail(response, api_key)
         raise RuntimeError(
@@ -111,6 +113,12 @@ def fetch_and_store_historical_odds(iso_timestamp: str) -> None:
         raise ValueError("The Odds API response did not include a snapshot timestamp.")
     if not isinstance(games_data, list):
         raise ValueError("The Odds API response field 'data' must be a list.")
+    record_metrics(
+        records_received=len(games_data),
+        requested_snapshot=params["date"],
+        returned_snapshot=snapshot_time,
+        api_fetched_at=datetime.now(timezone.utc).isoformat(),
+    )
 
     games_records = []
     snapshot_records = []
@@ -167,6 +175,7 @@ def fetch_and_store_historical_odds(iso_timestamp: str) -> None:
                 )
             )
 
+    games_written = snapshots_written = 0
     with closing(psycopg2.connect(database_url)) as connection:
         with connection:
             with connection.cursor() as cursor:
@@ -190,18 +199,19 @@ def fetch_and_store_historical_odds(iso_timestamp: str) -> None:
                         list(bookmaker_records.items()),
                     )
                 if games_records:
-                    execute_values(
+                    games_written = len(execute_values(
                         cursor,
                         """
                         INSERT INTO game_tracker.games (
                             game_id, sport_key, home_team, away_team, commence_time
                         ) VALUES %s
-                        ON CONFLICT (game_id) DO NOTHING;
+                        ON CONFLICT (game_id) DO NOTHING RETURNING game_id;
                         """,
                         games_records,
-                    )
+                        fetch=True,
+                    ))
                 if snapshot_records:
-                    execute_values(
+                    snapshots_written = len(execute_values(
                         cursor,
                         """
                         INSERT INTO game_tracker.market_snapshots (
@@ -209,11 +219,16 @@ def fetch_and_store_historical_odds(iso_timestamp: str) -> None:
                             home_spread, home_spread_price, away_spread,
                             away_spread_price, home_h2h_price, away_h2h_price
                         ) VALUES %s
-                        ON CONFLICT DO NOTHING;
+                        ON CONFLICT DO NOTHING RETURNING snapshot_id;
                         """,
                         snapshot_records,
-                    )
+                        fetch=True,
+                    ))
 
+    record_metrics(
+        games_written=games_written, snapshots_written=snapshots_written,
+        write_committed_at=datetime.now(timezone.utc).isoformat(),
+    )
     logger.info(
         "Ingested %d odds rows for snapshot %s.",
         len(snapshot_records),

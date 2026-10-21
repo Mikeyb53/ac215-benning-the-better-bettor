@@ -141,3 +141,86 @@ migration has been applied to the existing `bettor_db` database after
 confirming `game_tracker.games` was present. The runtime does not apply
 migrations automatically. Cloud resource provisioning, runtime IAM, quotas,
 and real model/RAG calls have not been provisioned or tested by the unit suite.
+
+## Read-only pipeline monitoring
+
+The **Pipelines** tab uses the same Google ID-token verification and team
+allowlist as the analyst endpoints. It has no ingestion, retry, timer, service,
+or deployment controls. The authenticated API is:
+
+* `GET /api/v1/pipelines/summary`
+* `GET /api/v1/pipelines/runs?pipeline=odds&status=skipped&start_date=2026-10-01&end_date=2026-10-16&limit=25&offset=0`
+* `GET /api/v1/pipelines/runs/{run_id}` (UUID; missing runs return 404)
+
+Pipeline and status filters are enums; UTC dates filter run start times, with
+an inclusive end date. History defaults to the last 30 days (or the 30 days
+before an explicit end date), pages are limited to 100 rows, and offsets to
+10,000. Responses expose `has_more`; narrow dates to browse deeper history.
+The repository is independently injectable as `create_app(pipeline_repository=...)`.
+It uses the existing `Database` connection factory, read-only transactions,
+five-second statement timeouts, parameterized queries, and a 15-second
+in-process summary cache. Explicit response models are included in OpenAPI;
+invalid repository output also returns a safe 503. Authentication is checked on **every** request,
+including cache hits; HTTP responses use `Cache-Control: no-store`.
+Missing schema/grants and database failures return a generic 503, never a DSN,
+raw provider error, collector error, or exception message.
+
+Schedule health and fetch freshness are independent. Odds evaluate daily at
+12:15 UTC with grace through 12:30; the target is the latest elapsed noon.
+Scores evaluate every quarter hour and become overdue when the last evaluated
+slot is more than 20 minutes old. Their successful API
+fetch cadence is 15 minutes with active games, otherwise 60 minutes, plus five
+minutes of fetch grace. Active means commenced within the past six hours,
+not in the future, and `completed IS NOT TRUE` (including missing scores).
+Older unresolved games and future games have separate coverage counts.
+Runs still marked running after ten minutes display `interrupted_unknown`;
+monitoring never rewrites their database status.
+
+Latest attempts/skips are separate from successful fetches and positive
+committed writes. Fetches require an `api_fetched_at` metric, even when a later
+database write fails; a successful response is not proof of committed data.
+Write times prefer `write_committed_at`; older run telemetry falls back to
+recorded finish/start times. Last writes require a successful run and positive actual
+`games_written`, `snapshots_written`, or `scores_written` counts. Existing
+historical game/snapshot rows are **not** evidence of a pipeline fetch or write.
+Coverage shows the latest snapshot and distinct games/bookmakers at that
+snapshot, scoped to NCAAF like the live-game gate. Quota is the latest global observation across both pipelines
+(shared provider key), with observation time; absent values remain unknown,
+not zero. No host observation means unknown, not disabled; systemctl timer
+and service string states are preserved. Host observations older than five
+minutes are labeled stale, and collection-error presence is explicit.
+
+The dashboard automatically refreshes every 60 seconds only while the
+Pipelines tab and browser document are visible, with a manual refresh button.
+Failed refreshes retain clearly labeled last-known data. Expired/rejected
+tokens clear monitoring data, hide the workspace, and stop refreshes.
+All telemetry rendering uses text nodes, not HTML interpolation.
+
+### Migration and permissions deployment order
+
+1. A database administrator applies
+   [`../Sql/pipeline_ops/001_observability.sql`](../Sql/pipeline_ops/001_observability.sql)
+   to the existing database. The web service does not apply migrations.
+2. Grant the monitoring runtime database identity membership in
+   `pipeline_ops_reader` (a NOLOGIN role). It needs schema USAGE and SELECT
+   on `pipeline_ops.runs`, `pipeline_ops.host_observations`, and existing
+   `game_tracker.games`, `game_tracker.scores`, and
+   `game_tracker.market_snapshots`. The migration grants the reader those
+   table privileges. Do not grant the web identity the writer role for this
+   feature; existing analyst permissions remain separate.
+3. Deploy instrumented ingestion with its separate `pipeline_ops_writer`
+   permissions, then the host observation collector. Until installed,
+   run/fetch/host evidence is unknown. The collector should emit only the
+   documented timer/service states and sanitized error categories.
+4. Deploy this dashboard/API after the schema and reader membership are in
+   place. No production migration or deployment is performed by tests.
+
+Run the focused offline checks with
+`uv run pytest tests/test_pipeline_observability.py tests/test_pipeline_dashboard.py tests/test_api.py`.
+Real PostgreSQL coverage is opt-in: apply the game and telemetry schemas to
+a disposable empty database, set `PIPELINE_TEST_DATABASE_URL`, and run
+`uv run pytest tests/test_pipeline_postgres.py`. These tests seed and remove
+fixture rows and exercise the `pipeline_ops_reader` role. Never point that
+variable at a production database. Browser smoke validation uses fake local
+identity verification; production Google login/IAM and VM state require
+deployment checks.

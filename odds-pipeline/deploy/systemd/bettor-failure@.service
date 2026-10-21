@@ -1,0 +1,8 @@
+[Unit]
+Description=Record ingestion infrastructure failure for %i
+
+[Service]
+Type=oneshot
+Environment=FAILED_UNIT=%i
+ExecStart=/usr/bin/python3 /opt/bettor-ingestion/deploy/host-observer.py dependency-failure
+UMask=0077
