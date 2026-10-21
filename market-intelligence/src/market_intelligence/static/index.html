@@ -44,6 +44,7 @@
       <button data-panel="submit">Submit report</button>
       <button data-panel="questions">Ask reports</button>
       <button data-panel="sources">Evaluate a source</button>
+      <button data-panel="pipelines">Pipelines</button>
     </nav>
     <section id="reports-panel">
       <h2>Reports and injury signals</h2>
@@ -106,21 +107,62 @@
       <div id="source-result"></div>
       <h3>Previous evaluations</h3><div id="evaluations"></div>
     </section>
+    <section id="pipelines-panel" class="hidden">
+      <h2>Pipelines · read-only monitoring</h2>
+      <p class="muted">Schedule evaluations, successful provider fetches, and actual writes are separate signals. Unknown does not mean zero. All times are UTC.</p>
+      <button id="pipeline-refresh" type="button">Refresh monitoring</button>
+      <p id="pipeline-notice" role="status" class="muted">Not loaded. Refreshes every 60 seconds while this tab is visible.</p>
+      <div id="pipeline-summary"></div>
+      <h3>Run history</h3>
+      <form id="pipeline-filters" class="row">
+        <label>Pipeline <select id="pipeline-filter"><option value="">All</option><option>odds</option><option>scores</option></select></label>
+        <label>Status <select id="pipeline-status"><option value="">All</option><option>running</option><option>succeeded</option><option>skipped</option><option>failed</option></select></label>
+        <label>From (UTC) <input id="pipeline-start" type="date"></label>
+        <label>Through (UTC) <input id="pipeline-end" type="date"></label>
+        <button>Apply filters</button>
+      </form>
+      <p class="muted">Defaults to runs started in the last 30 days. Each page contains up to 25 runs.</p>
+      <div id="pipeline-runs"></div>
+      <button id="pipeline-previous" type="button" disabled>Previous</button>
+      <span id="pipeline-page"></span>
+      <button id="pipeline-next" type="button" disabled>Next</button>
+      <h3>Run detail</h3><p id="pipeline-detail-notice" role="status"></p><pre id="pipeline-detail"></pre>
+    </section>
   </main>
   <script>
     let idToken = "";
+    let pipelineTimer = null;
+    let tokenTimer = null;
+    let pipelineOffset = 0;
+    let pipelineBusy = false;
+    let pipelineGeneration = 0;
     const notice = document.querySelector("#notice");
     const workspace = document.querySelector("#workspace");
     const setNotice = (message, error = false) => {
       notice.textContent = message;
       notice.className = error ? "error" : "muted";
     };
+    function endSession() {
+      idToken = "";
+      pipelineGeneration++;
+      clearInterval(pipelineTimer);
+      clearTimeout(tokenTimer);
+      pipelineTimer = tokenTimer = null;
+      workspace.classList.add("hidden");
+      for (const id of ["pipeline-summary", "pipeline-runs", "pipeline-detail", "pipeline-detail-notice", "pipeline-page"]) {
+        document.getElementById(id).replaceChildren();
+      }
+      document.querySelector("#pipeline-notice").textContent = "Sign in to load monitoring.";
+      setNotice("Your session expired or access was denied. Sign in again.", true);
+    }
     async function api(path, options = {}) {
+      const requestToken = idToken;
       const response = await fetch(path, {
         ...options,
         headers: { Authorization: `Bearer ${idToken}`, ...(options.headers || {}) }
       });
       const body = await response.json().catch(() => ({}));
+      if ((response.status === 401 || response.status === 403) && requestToken === idToken) endSession();
       if (!response.ok) throw new Error(body.detail || `Request failed (${response.status})`);
       return body;
     }
@@ -132,10 +174,19 @@
     }
     async function signIn(response) {
       idToken = response.credential;
+      pipelineGeneration++;
+      clearTimeout(tokenTimer);
+      try {
+        const claims = JSON.parse(atob(idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+        if (claims.exp) tokenTimer = setTimeout(endSession, Math.max(0, claims.exp * 1000 - Date.now()));
+      } catch (_) { /* The server still verifies every request. */ }
       workspace.classList.remove("hidden");
       setNotice("Signed in. Loading the analyst workspace…");
       await Promise.allSettled([loadSignals(), loadReports(), loadEvaluations()]);
-      setNotice("Signed in. Pipeline changes are not performed by this workspace.");
+      if (idToken) {
+        setNotice("Signed in. Pipeline changes are not performed by this workspace.");
+        syncPipelineRefresh(true);
+      }
     }
     async function initialize() {
       try {
@@ -214,6 +265,7 @@
     document.querySelectorAll("nav button").forEach(button => button.addEventListener("click", () => {
       document.querySelectorAll("main section").forEach(panel => panel.classList.add("hidden"));
       document.querySelector(`#${button.dataset.panel}-panel`).classList.remove("hidden");
+      syncPipelineRefresh(true);
     }));
     document.querySelector("#refresh").addEventListener("click", async () => {
       try { await Promise.all([loadSignals(), loadReports()]); }
@@ -307,6 +359,143 @@
         await loadEvaluations();
       } catch (error) { setNotice(error.message, true); }
     });
+    function pipelineVisible() {
+      return !!idToken && !document.hidden && !document.querySelector("#pipelines-panel").classList.contains("hidden");
+    }
+    function syncPipelineRefresh(load = false) {
+      clearInterval(pipelineTimer);
+      pipelineTimer = null;
+      if (!pipelineVisible()) return;
+      if (load) loadPipelines();
+      pipelineTimer = setInterval(loadPipelines, 60000);
+    }
+    const known = value => value === null || value === undefined ? "unknown" : String(value);
+    function pipelineField(card, label, value) {
+      card.append(element("p", `${label}: ${known(value)}`));
+    }
+    function runTime(run) {
+      return run ? `${known(run.finished_at || run.started_at)} (${run.status})` : "unknown";
+    }
+    function metricTime(run, key) {
+      return run ? `${known(run.metrics?.[key] || run.finished_at || run.started_at)} (${run.status})` : "unknown";
+    }
+    function renderPipelineSummary(data) {
+      const target = document.querySelector("#pipeline-summary");
+      target.replaceChildren();
+      for (const name of ["odds", "scores"]) {
+        const item = data.pipelines[name];
+        const card = element("article");
+        card.append(element("h3", name === "odds" ? "Odds" : "Scores"));
+        pipelineField(card, "Schedule health", item.schedule_health);
+        pipelineField(card, "Fetch freshness", item.fetch_freshness);
+        pipelineField(card, "Current noon target", item.current_target);
+        pipelineField(card, "Latest scheduled slot / grace deadline", `${known(item.latest_due)} / ${known(item.evaluation_deadline)}`);
+        pipelineField(card, "Fetch cadence (minutes)", item.fetch_cadence_minutes);
+        pipelineField(card, "Next expected scheduler tick", item.next_expected_tick);
+        pipelineField(card, "Latest attempt", runTime(item.latest_attempt));
+        pipelineField(card, "Latest skip reason", item.latest_attempt?.skip_reason);
+        pipelineField(card, "Last successful fetch", metricTime(item.last_successful_fetch, "api_fetched_at"));
+        pipelineField(card, "Last positive write (successful run only)", metricTime(item.last_write, "write_committed_at"));
+        if (item.last_write) pipelineField(card, "Actual write counts", JSON.stringify(item.last_write.metrics));
+        target.append(card);
+      }
+      const coverage = element("article");
+      coverage.append(element("h3", "Data coverage (not proof of a successful pipeline fetch)"));
+      for (const [key, value] of Object.entries(data.coverage)) pipelineField(coverage, key.replaceAll("_", " "), value);
+      target.append(coverage);
+      const quota = element("article");
+      quota.append(element("h3", "Provider quota · shared key, latest global observation"));
+      for (const [key, value] of Object.entries(data.quota)) pipelineField(quota, key.replaceAll("_", " "), value);
+      target.append(quota);
+      const host = element("article");
+      host.append(element("h3", "Host observations"));
+      pipelineField(host, "State", data.host.state);
+      pipelineField(host, "Observed at", data.host.observed_at);
+      pipelineField(host, "Collection error", data.host.collection_error);
+      host.append(element("pre", JSON.stringify({ timers: data.host.timers, services: data.host.services }, null, 2)));
+      target.append(host);
+    }
+    async function showPipelineRun(runId) {
+      const generation = pipelineGeneration;
+      const note = document.querySelector("#pipeline-detail-notice");
+      try {
+        const data = await api(`/api/v1/pipelines/runs/${encodeURIComponent(runId)}`);
+        if (!idToken || generation !== pipelineGeneration) return;
+        document.querySelector("#pipeline-detail").textContent = JSON.stringify(data, null, 2);
+        note.textContent = `Run detail loaded at ${new Date().toISOString()}`;
+        note.className = "muted";
+      } catch (_) {
+        if (!idToken || generation !== pipelineGeneration) return;
+        note.textContent = "Run detail unavailable; any displayed detail is last-known data.";
+        note.className = "error";
+      }
+    }
+    async function loadPipelines() {
+      if (!idToken || pipelineBusy) return;
+      pipelineBusy = true;
+      const generation = pipelineGeneration;
+      const offset = pipelineOffset;
+      const note = document.querySelector("#pipeline-notice");
+      const query = new URLSearchParams({ limit: "25", offset: String(offset) });
+      for (const [id, key] of [["pipeline-filter", "pipeline"], ["pipeline-status", "status"], ["pipeline-start", "start_date"], ["pipeline-end", "end_date"]]) {
+        const value = document.getElementById(id).value;
+        if (value) query.set(key, value);
+      }
+      note.textContent = "Refreshing monitoring…";
+      const results = await Promise.allSettled([
+        api("/api/v1/pipelines/summary"), api(`/api/v1/pipelines/runs?${query}`)
+      ]);
+      pipelineBusy = false;
+      if (!idToken || generation !== pipelineGeneration) return;
+      const [summary, runs] = results;
+      if (summary.status === "fulfilled") renderPipelineSummary(summary.value);
+      if (runs.status === "fulfilled") {
+        const target = document.querySelector("#pipeline-runs");
+        target.replaceChildren();
+        if (!runs.value.items.length) target.append(element("p", "No matching runs.", "muted"));
+        for (const run of runs.value.items) {
+          const card = element("article");
+          const detail = element("button", `${run.pipeline} · ${run.status} · ${run.started_at}`);
+          detail.type = "button";
+          detail.addEventListener("click", () => showPipelineRun(run.run_id));
+          card.append(detail);
+          pipelineField(card, "Run ID", run.run_id);
+          pipelineField(card, "Scheduled slot / trigger", `${known(run.scheduled_for)} / ${known(run.trigger)}`);
+          pipelineField(card, "Finished at", run.finished_at);
+          const duration = run.finished_at && run.started_at
+            ? (new Date(run.finished_at) - new Date(run.started_at)) / 1000 : null;
+          pipelineField(card, "Duration (seconds)", duration);
+          for (const key of ["records_received", "games_written", "snapshots_written", "scores_written"]) {
+            pipelineField(card, key.replaceAll("_", " "), run.metrics?.[key]);
+          }
+          pipelineField(card, "Skip / error category", `${known(run.skip_reason)} / ${known(run.error_category)}`);
+          target.append(card);
+        }
+        document.querySelector("#pipeline-previous").disabled = offset === 0;
+        document.querySelector("#pipeline-next").disabled = !runs.value.has_more || offset >= 10000;
+        document.querySelector("#pipeline-page").textContent = `Page ${offset / 25 + 1}`;
+      }
+      const failed = results.some(result => result.status === "rejected");
+      note.textContent = failed
+        ? "Refresh failed for some monitoring data. Retained panels are LAST-KNOWN, not current; filters/page may not match. Retry refresh."
+        : `Monitoring as of ${summary.value.generated_at}. Refreshed ${new Date().toISOString()}; automatic refresh every 60 seconds while visible.`;
+      note.className = failed ? "error" : "muted";
+    }
+    document.querySelector("#pipeline-refresh").addEventListener("click", loadPipelines);
+    document.querySelector("#pipeline-filters").addEventListener("submit", event => {
+      event.preventDefault();
+      if (pipelineBusy) return;
+      pipelineOffset = 0;
+      loadPipelines();
+    });
+    for (const [id, step] of [["pipeline-previous", -25], ["pipeline-next", 25]]) {
+      document.getElementById(id).addEventListener("click", () => {
+        if (pipelineBusy) return;
+        pipelineOffset = Math.max(0, Math.min(10000, pipelineOffset + step));
+        loadPipelines();
+      });
+    }
+    document.addEventListener("visibilitychange", () => syncPipelineRefresh(true));
     window.addEventListener("load", () => {
       const wait = setInterval(() => {
         if (window.google?.accounts?.id) { clearInterval(wait); initialize(); }

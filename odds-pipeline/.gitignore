@@ -2,6 +2,10 @@
 .DS_Store
 /secrets
 .env
+.env.*
+!.env.example
+deploy/compose.env
+deploy/pipeline.env
 __pycache__/
 *.py[cod]
 .venv/

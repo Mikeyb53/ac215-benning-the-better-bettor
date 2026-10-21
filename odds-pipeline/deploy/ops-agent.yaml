@@ -1,0 +1,14 @@
+# Merge into the host's existing Ops Agent configuration; do not overwrite it.
+logging:
+  receivers:
+    bettor_events:
+      type: files
+      include_paths: [/var/log/bettor-ingestion/events.jsonl]
+  processors:
+    bettor_json:
+      type: parse_json
+  service:
+    pipelines:
+      bettor_events:
+        receivers: [bettor_events]
+        processors: [bettor_json]

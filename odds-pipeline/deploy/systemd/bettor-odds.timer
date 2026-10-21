@@ -1,0 +1,12 @@
+[Unit]
+Description=Collect daily NCAAF odds at 12:15 UTC
+
+[Timer]
+OnCalendar=*-*-* 12:15:00 UTC
+AccuracySec=1s
+RandomizedDelaySec=0
+Persistent=true
+Unit=bettor-ingestion@odds.service
+
+[Install]
+WantedBy=timers.target
