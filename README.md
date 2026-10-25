@@ -31,7 +31,7 @@ Continued development will add not only incremental data (e.g., real-time player
 
 The schematic below visually identifies the pipeline's four containers and presents the `.yml` file.
 
-![alt text](image-1.png)
+![alt text](cfb-predictor/docs/milestone2/image-1.png)
 
 The aforementioned *orchestrator* service calls the *etl-worker* to scrape and parse the historical and betting data required, and passes that information to the *regression-service* to execute a Monte Carlo simulation and probabalistic prediction and produce plots visually illustrating the range and frequency of likely outcomes.
 
@@ -49,18 +49,18 @@ with `uv`, installed with `uv sync --frozen`). `vector_db` has no Python code, s
 
 The image below identifies the individual code scripts executed by the four individual containers and provides a short summary of functionality.
 
-![alt text](image-2.png)
+![alt text](cfb-predictor/docs/milestone2/image-2.png)
 
 ## 2. Virtual Environment Setup (Google Cloud VM)
 
 As the screenshots below indicate, the pipeline was successfully tested and run using a Google cloud virtual machine instance.
 
-- Compute Engine instance: e2-standard-2 (2 vCPUs, 8 GB Memory), Ubuntu 2204, 30 GB disk: ![gcp VM](./images/gcp_vm_snap.png)
+- Compute Engine instance: e2-standard-2 (2 vCPUs, 8 GB Memory), Ubuntu 2204, 30 GB disk: ![gcp VM](cfb-predictor/docs/milestone2/images/gcp_vm_snap.png)
 - Install Docker: `curl -fsSL https://get.docker.com | sudo sh`, then `sudo usermod -aG docker $USER`
   and reconnect
 - Firewall: no public ports opened; the app is reached through an SSH tunnel
   (`gcloud compute ssh VM_NAME -- -L 8000:localhost:8000`)
-- Screenshot of the running instance: ![Running VM](./images/Picture1.png)
+- Screenshot of the running instance: ![Running VM](cfb-predictor/docs/milestone2/images/Picture1.png)
 
 
 ## 3. Pipeline Run Instructions
@@ -132,7 +132,7 @@ stored in Qdrant.
 
 Snapshot of *data_manifest.json*: 
 
-![Data version](./images/data_version_snap.png)
+![Data version](cfb-predictor/docs/milestone2/images/data_version_snap.png)
 
 **Second, the "static" data** - specifically the regression model artifact itself, the code (Jupyter notebook) and the training data.  These items are revision-controlled via git.
 
@@ -317,10 +317,10 @@ The screenshots below capture images of the functional mock-up.
   comparison, Monte Carlo plot, narrative, and betting coach topics.
 - UI screenshots with a finished prediction: `milestone2/logs/*.png`
 
-![UI output1](./images/ui_output_snap1.png)
-![UI output2](./images/ui_output_monte_carlo.png)
-![UI output3](./images/ui_output_snap2.png)
-![UI output4](./images/ui_output_snap3.png)
+![UI output1](cfb-predictor/docs/milestone2/images/ui_output_snap1.png)
+![UI output2](cfb-predictor/docs/milestone2/images/ui_output_monte_carlo.png)
+![UI output3](cfb-predictor/docs/milestone2/images/ui_output_snap2.png)
+![UI output4](cfb-predictor/docs/milestone2/images/ui_output_snap3.png)
 
 
 ## 9. Notes & Limitations

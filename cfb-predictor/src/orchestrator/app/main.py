@@ -64,7 +64,7 @@ async def predict(req: PredictRequest):
         model=config.ANTHROPIC_MODEL,
         max_tokens=4000,
         system=SYSTEM,
-        messages=[{"role": "user", "content": build_prompt(h, a, s, pred, odds, analysis, home_ctx, away_ctx)}],
+        messages=[{"role": "user", "content": build_prompt(h, a, s, pred, odds, analysis, home_ctx, away_ctx, guidance)}],
     )
     narrative = "".join(b.text for b in msg.content if b.type == "text")
     return {
