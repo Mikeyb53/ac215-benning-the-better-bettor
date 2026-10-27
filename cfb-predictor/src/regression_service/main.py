@@ -11,7 +11,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from predictor import build_matchup_distributions   # your existing code
+from predictor import build_matchup_distributions, predict_matchup
 
 logging.basicConfig(level=logging.INFO)
 class _HideHealth(logging.Filter):
@@ -34,6 +34,16 @@ class PredictRequest(BaseModel):
     include_plot: bool = True
 
 
+class Matchup(BaseModel):
+    home_team: str
+    away_team: str
+
+
+class BatchRequest(BaseModel):
+    season: int = 2026
+    games: list[Matchup]
+
+
 def _load_df() -> pd.DataFrame:
     """Reload the CSV only when the ETL has rewritten it."""
     if not os.path.exists(DATA_PATH):
@@ -52,12 +62,30 @@ def _load_df() -> pd.DataFrame:
 def health():
     return {"status": "ok"}
 
+# Helpers:
+def _check_season(df: pd.DataFrame, season: int):
+    if not (df["Season"] == season).any():
+        raise HTTPException(400, f"Season {season} not in data (have {sorted(df['Season'].unique().tolist())})")
+
+
+def _summary(home: str, away: str, preds_h, preds_a) -> dict:
+    q = lambda a, p: float(np.quantile(a, p))
+    return {
+        "home_team": home,
+        "away_team": away,
+        "home_score": float(np.median(preds_h)),
+        "away_score": float(np.median(preds_a)),
+        "home_range_50": [q(preds_h, 0.25), q(preds_h, 0.75)],
+        "away_range_50": [q(preds_a, 0.25), q(preds_a, 0.75)],
+    }
+
 
 @app.post("/predict")
 def predict(req: PredictRequest):
     df = _load_df()
-    if not (df["Season"] == req.season).any():
-        raise HTTPException(400, f"Season {req.season} not in data (have {sorted(df['Season'].unique().tolist())})")
+    _check_season(df, req.season)
+    # if not (df["Season"] == req.season).any():
+    #     raise HTTPException(400, f"Season {req.season} not in data (have {sorted(df['Season'].unique().tolist())})")
     known = set(df["Team"].unique())
     missing = [t for t in (req.home_team, req.away_team) if t not in known]
     if missing:
@@ -72,14 +100,33 @@ def predict(req: PredictRequest):
             fig.savefig(buf, format="png", dpi=150)
             plot_b64 = base64.b64encode(buf.getvalue()).decode()
         plt.close(fig)
+    return {**_summary(req.home_team, req.away_team, preds_h, preds_a), "plot_png_base64": plot_b64}
 
-    q = lambda a, p: float(np.quantile(a, p))
-    return {
-        "home_team": req.home_team,
-        "away_team": req.away_team,
-        "home_score": float(np.median(preds_h)),
-        "away_score": float(np.median(preds_a)),
-        "home_range_50": [q(preds_h, 0.25), q(preds_h, 0.75)],
-        "away_range_50": [q(preds_a, 0.25), q(preds_a, 0.75)],
-        "plot_png_base64": plot_b64,
-    }
+    # q = lambda a, p: float(np.quantile(a, p))
+    # return {
+    #     "home_team": req.home_team,
+    #     "away_team": req.away_team,
+    #     "home_score": float(np.median(preds_h)),
+    #     "away_score": float(np.median(preds_a)),
+    #     "home_range_50": [q(preds_h, 0.25), q(preds_h, 0.75)],
+    #     "away_range_50": [q(preds_a, 0.25), q(preds_a, 0.75)],
+    #     "plot_png_base64": plot_b64,
+    # }
+
+@app.post("/predict_batch")
+def predict_batch(req: BatchRequest):
+    """Predict many matchups at once (no plots). A game whose team has no stats yet
+    is listed under "skipped" instead of failing the whole batch."""
+    df = _load_df()
+    _check_season(df, req.season)
+    known = set(df["Team"].unique())
+    predictions, skipped = [], []
+    for g in req.games:
+        missing = [t for t in (g.home_team, g.away_team) if t not in known]
+        if missing:
+            skipped.append({"home_team": g.home_team, "away_team": g.away_team,
+                            "reason": f"No stats for {missing}"})
+            continue
+        preds_h, preds_a = predict_matchup(df, g.home_team, g.away_team)
+        predictions.append(_summary(g.home_team, g.away_team, preds_h, preds_a))
+    return {"predictions": predictions, "skipped": skipped}

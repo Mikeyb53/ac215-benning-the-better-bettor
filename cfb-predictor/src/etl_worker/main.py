@@ -12,7 +12,8 @@ from pydantic import BaseModel
 
 import etl                              # your existing scraping code
 from documents import build_documents
-from odds import fetch_odds
+from odds import current_week, fetch_odds, fetch_slate
+
 
 MANIFEST_PATH = os.getenv("DATA_MANIFEST_PATH", "/app/data/data_manifest.jsonl")
 LATEST_PATH = os.path.join(os.path.dirname(MANIFEST_PATH), "data_version.json")
@@ -50,28 +51,21 @@ def health():
     return {"status": "ok"}
 
 
-@app.post("/ingest")
-def ingest(req: IngestRequest):
-    """Re-scrape CFBD (refreshing complete_df.csv for the regression service)
-    and return text documents for the requested teams."""
+def _scrape(season: int):
+    """Re-scrape CFBD, rewriting complete_df.csv for the regression service."""
     with _scrape_lock:
         try:
-            df = etl.scrape_me_some_data(req.season)
+            df = etl.scrape_me_some_data(season)
         except Exception as e:
             log.exception("scrape failed")
             raise HTTPException(502, f"CFBD scrape failed: {e}")
     if df is None or df.empty:
         raise HTTPException(502, "CFBD returned no data")
+    return df
 
-    docs, unknown = build_documents(df, req.teams, req.season)
-    if unknown:
-        raise HTTPException(404, {
-            "unknown_teams": unknown,   # maps each bad name to close matches
-            "hint": "Use CFBD team names, e.g. 'Ohio State'",
-        })
-    version = make_data_version(df, req.season)
-    for d in docs:
-        d.setdefault("metadata", {})["data_version"] = version["id"]
+
+def _record_version(df, season: int) -> dict:
+    version = make_data_version(df, season)
     log.info("data version %s (%d rows)", version["id"], len(df))
     try:
         with open(MANIFEST_PATH, "a") as f:          # full history of scrapes
@@ -80,8 +74,35 @@ def ingest(req: IngestRequest):
             json.dump(version, f)
     except OSError:
         log.warning("could not write data manifest")
+    return version
+
+
+@app.post("/ingest")
+def ingest(req: IngestRequest):
+    """Re-scrape CFBD (refreshing complete_df.csv for the regression service)
+    and return text documents for the requested teams."""
+    df = _scrape(req.season)
+    docs, unknown = build_documents(df, req.teams, req.season)
+    if unknown:
+        raise HTTPException(404, {
+            "unknown_teams": unknown,   # maps each bad name to close matches
+            "hint": "Use CFBD team names, e.g. 'Ohio State'",
+        })
+    version = _record_version(df, req.season)
+    for d in docs:
+        d.setdefault("metadata", {})["data_version"] = version["id"]
     return {"documents": docs, "rows": len(df), "data_version": version}
-    # return {"documents": docs, "rows": len(df)}
+
+
+class RefreshRequest(BaseModel):
+    season: int = 2026
+
+
+@app.post("/refresh")
+def refresh(req: RefreshRequest):
+    """Re-scrape CFBD for every team without building documents (used by the weekly slate)."""
+    df = _scrape(req.season)
+    return {"rows": len(df), "data_version": _record_version(df, req.season)}
 
 
 @app.get("/odds")
@@ -94,3 +115,19 @@ def odds(home: str, away: str, season: int = 2026):
     if result is None:
         raise HTTPException(404, f"No betting lines found for {away} at {home} in {season}")
     return result
+
+@app.get("/slate")
+def slate(season: int = 2026, week: int | None = None):
+    """FBS-vs-FBS games and lines for one week; defaults to the upcoming week."""
+    try:
+        if week is None:
+            week = current_week(season)
+            if week is None:
+                raise HTTPException(404, f"No remaining regular-season weeks in {season}")
+        games = fetch_slate(season, week)
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.exception("slate failed")
+        raise HTTPException(502, f"CFBD games/lines request failed: {e}")
+    return {"season": season, "week": week, "games": games}

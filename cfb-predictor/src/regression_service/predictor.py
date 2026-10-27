@@ -59,11 +59,22 @@ def team_prediction_builder(df: pd.DataFrame, team: str, opponent: str, n_sample
 
     return preds
 
-def build_matchup_distributions(df: pd.DataFrame, team_a: str, team_b: str, n_samples: int = 500):
+def predict_matchup(df: pd.DataFrame, team_a: str, team_b: str):
+    """Simulated score distributions for both teams, without building a plot."""
     preds_1 = team_prediction_builder(df, team = team_a, opponent = team_b)
     print(f'Prediction Distribution Generated: {team_a}')
     preds_2 = team_prediction_builder(df, team = team_b, opponent = team_a)
     print(f'Prediction Distribution Generated: {team_b}')
+    return preds_1, preds_2
+
+def build_matchup_distributions(df: pd.DataFrame, team_a: str, team_b: str, n_samples: int = 500):
+    preds_1, preds_2 = predict_matchup(df, team_a, team_b)
+
+# def build_matchup_distributions(df: pd.DataFrame, team_a: str, team_b: str, n_samples: int = 500):
+    # preds_1 = team_prediction_builder(df, team = team_a, opponent = team_b)
+    # print(f'Prediction Distribution Generated: {team_a}')
+    # preds_2 = team_prediction_builder(df, team = team_b, opponent = team_a)
+    # print(f'Prediction Distribution Generated: {team_b}')
 
     # Create Plot:
     fig, axes = plt.subplots(1, 2, figsize = (12, 6))

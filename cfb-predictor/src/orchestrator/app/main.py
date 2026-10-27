@@ -3,14 +3,22 @@ from pathlib import Path
 from anthropic import AsyncAnthropic
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+# from pydantic import BaseModel
 import httpx
 import asyncio
 
-from . import clients, config, vectorstore
-from .betting import analyze, guidance_topics
+import datetime as dt
+import json
+
+# from . import clients, config, vectorstore
+# from .betting import analyze, guidance_topics
 from .betting_guidance import ingest_guidance
 from .prompt import SYSTEM, build_prompt
+from .betting import analyze, guidance_topics, rank_opportunities
+from pydantic import BaseModel, Field
+# from . import clients, config, portfolio, vectorstore
+
+from . import clients, config, portfolio, storage, tracking, vectorstore
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("orchestrator")
@@ -75,3 +83,141 @@ async def predict(req: PredictRequest):
         "coach_topics": topics, 
         "plot_png_base64": pred.get("plot_png_base64"),
     }
+
+class WeekRequest(BaseModel):
+    season: int = 2026
+    week: int | None = None   # None = the upcoming week
+    refresh: bool = False     # re-scrape CFBD stats before predicting
+
+
+@app.post("/week")
+async def predict_week(req: WeekRequest):
+    """Predict every FBS-vs-FBS game in a week and run the betting math on each."""
+    try:
+        if req.refresh:
+            await clients.etl_refresh(req.season)
+        slate = await clients.etl_slate(req.season, req.week)
+        batch = await clients.regression_predict_batch(
+            [{"home_team": g["home_team"], "away_team": g["away_team"]} for g in slate["games"]],
+            req.season,
+        )
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Upstream service error: {e}")
+
+    preds = {(p["home_team"], p["away_team"]): p for p in batch["predictions"]}
+    games = []
+    for g in slate["games"]:
+        h, a = g["home_team"], g["away_team"]
+        pred = preds.get((h, a))
+        if pred is None:          # regression skipped it (no stats for a team)
+            continue
+        games.append({
+            **g,
+            "predicted_score": {h: pred["home_score"], a: pred["away_score"]},
+            "predicted_range_50": {h: pred["home_range_50"], a: pred["away_range_50"]},
+            # "betting_analysis": analyze(h, a, pred, g["odds"]) if g["odds"] else None,
+            "betting_analysis": analyze(h, a, pred, g["odds"], g.get("neutral_site", False)) if g["odds"] else None,
+        })
+    log.info("week %s: predicted %d games, skipped %d", slate["week"], len(games), len(batch["skipped"]))
+    # return {"season": slate["season"], "week": slate["week"], "games": games, "skipped": batch["skipped"]}
+    return {
+        "season": slate["season"],
+        "week": slate["week"],
+        "opportunities": rank_opportunities(games),
+        "games": games,
+        "skipped": batch["skipped"],
+    }
+
+
+class AllocateRequest(BaseModel):
+    bankroll: float = Field(gt=0)
+    opportunities: list[dict]                            # the "opportunities" list from /week
+    kelly_multiplier: float = Field(0.25, gt=0, le=1)    # 0.25 = quarter Kelly
+    max_bet_pct: float = Field(0.03, gt=0, le=1)         # cap on any single bet
+    max_total_pct: float = Field(0.15, gt=0, le=1)       # cap on the whole week
+    include_caution: bool = False                        # stake caution-flagged games too
+
+
+@app.post("/allocate")
+def allocate(req: AllocateRequest):
+    """Suggest how to spread a bankroll across the week's opportunities."""
+    return portfolio.allocate(req.opportunities, req.bankroll, req.kelly_multiplier,
+                              req.max_bet_pct, req.max_total_pct, req.include_caution)
+
+
+def _data_version() -> dict | None:
+    """The ETL's fingerprint of the stats file currently feeding the model, if any."""
+    try:
+        with open(Path(config.DATA_DIR) / "data_version.json") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+class LockRequest(BaseModel):
+    week: dict          # the /week response the plan was built from
+    allocation: dict    # the /allocate response being locked
+
+
+@app.post("/lock")
+def lock_plan(req: LockRequest):
+    """Save the week's predictions, lines and stakes before kickoff. A week can be locked once."""
+    plan = tracking.build_plan(req.week, req.allocation, dt.datetime.now(dt.timezone.utc), _data_version())
+    path = f"{tracking.week_dir(plan['season'], plan['week'])}/plan.json"
+    try:
+        storage.write_json(path, plan)
+    except FileExistsError:
+        raise HTTPException(409, f"Week {plan['week']} is already locked; a locked plan can't be changed.")
+    except Exception as e:
+        log.exception("saving plan failed")
+        raise HTTPException(502, f"Could not save the plan: {e}")
+
+    if plan["data_version"]:     # keep the stats behind the plan, once per data version
+        try:
+            storage.write_file(f"stats/{plan['data_version']['id']}.csv",
+                               str(Path(config.DATA_DIR) / "complete_df.csv"), "text/csv")
+        except FileExistsError:
+            pass
+        except Exception:
+            log.warning("could not save the stats snapshot", exc_info=True)
+    return {"path": path, "bets": len(plan["bets"]), "total_staked": plan["total_staked"],
+            "excluded_started": plan["excluded_started"]}
+
+
+class GradeRequest(BaseModel):
+    season: int = 2026
+
+
+@app.post("/grade")
+async def grade_weeks(req: GradeRequest):
+    """Score every locked week that isn't fully graded yet, then return the season record."""
+    now = dt.datetime.now(dt.timezone.utc)
+    try:
+        for week in tracking.locked_weeks(storage.list_paths(f"weeks/{req.season}/")):
+            folder = tracking.week_dir(req.season, week)
+            old = storage.read_json(f"{folder}/results.json")
+            if old and old["complete"]:
+                continue
+            final = await clients.etl_slate(req.season, week)
+            results = tracking.grade(storage.read_json(f"{folder}/plan.json"), final["games"], now)
+            storage.write_json(f"{folder}/results.json", results, overwrite=True)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Upstream service error: {e}")
+    return performance(req.season)
+
+
+@app.get("/performance")
+def performance(season: int = 2026):
+    """The season's record from the stored plans and results (reads only)."""
+    try:
+        paths = storage.list_paths(f"weeks/{season}/")
+        plans, results = {}, {}
+        for week in tracking.locked_weeks(paths):
+            folder = tracking.week_dir(season, week)
+            plans[week] = storage.read_json(f"{folder}/plan.json")
+            if f"{folder}/results.json" in paths:
+                results[week] = storage.read_json(f"{folder}/results.json")
+    except Exception as e:
+        log.exception("reading plans failed")
+        raise HTTPException(502, f"Could not read saved plans: {e}")
+    return tracking.season_summary(season, plans, results)

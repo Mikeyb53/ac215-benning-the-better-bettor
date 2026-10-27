@@ -55,6 +55,22 @@ class RegressionServiceTests(unittest.TestCase):
                 main.predict(self.request)
         self.assertEqual(raised.exception.status_code, 503)
 
+    def test_predict_batch_skips_games_with_unknown_teams(self):
+        request = main.BatchRequest(season=2026, games=[
+            {"home_team": "Ohio State", "away_team": "Michigan"},
+            {"home_team": "Ohio State", "away_team": "Unknown U"},
+        ])
+        with (
+            patch.object(main, "_load_df", return_value=self.frame),
+            patch.object(main, "predict_matchup", return_value=(np.array([20, 30]), np.array([10, 16]))) as predict,
+        ):
+            result = main.predict_batch(request)
+
+        predict.assert_called_once()
+        self.assertEqual(result["predictions"][0]["home_score"], 25.0)
+        self.assertNotIn("plot_png_base64", result["predictions"][0])
+        self.assertEqual(result["skipped"][0]["away_team"], "Unknown U")
+
 
 if __name__ == "__main__":
     unittest.main()

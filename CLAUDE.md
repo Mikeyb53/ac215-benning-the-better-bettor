@@ -1,0 +1,99 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+"The Better Bettor" — AC215/E115 (Fall 2026) course project. Predicts college football scores, compares
+them with sportsbook lines, retrieves supporting stats and betting guidance from a vector DB, and has an
+LLM write an analysis with a "betting coach" section. The root `README.md` is the milestone write-up
+(currently Milestone 2); milestone evidence lives under `cfb-predictor/docs/milestone<N>/`.
+
+## Repository layout
+
+Three independent sub-projects, each with its own `pyproject.toml` + `uv.lock` (Python ≥3.11, managed with `uv`).
+They do not import each other.
+
+- **`cfb-predictor/`** — the main app: four Docker Compose services (below). This is what the milestone README documents.
+- **`odds-pipeline/`** — scheduled ingestion of NCAAF odds (The Odds API) and scores into Cloud SQL Postgres.
+  Runs on a GCE VM as one-shot containers launched by host systemd timers (`deploy/systemd/`); Compose
+  only defines the `cloud-sql-proxy` plus `jobs`-profile services. Deployment details: `odds-pipeline/deploy/README.md`.
+- **`market-intelligence/`** — separate Cloud Run service for injury-news intake: Gemini on Vertex AI extracts
+  injury signals, Vertex AI RAG Engine for cited Q&A, Cloud Tasks for async processing, Google Identity
+  allowlisted dashboard. Design doc: `docs/market-intelligence-mvp.md`.
+- **`Sql/`** — Postgres schemas/migrations for the odds DB (`market_intel/`, `pipeline_ops/` observability tables).
+- `READMEMVP++.md`, `Betting101.md` — longer-term vision (multi-agent system) and domain background.
+
+## cfb-predictor architecture
+
+Deterministic workflow driven by the orchestrator (not yet agentic):
+
+| Compose service | Folder | Port | Role |
+|---|---|---|---|
+| orchestrator | `src/orchestrator/` | 8000 | FastAPI + static UI (`app/static/index.html`); runs `/predict` |
+| etl-worker | `src/etl_worker/` | 8001 | Scrapes CFBD API → `complete_df.csv`, builds text chunks (`documents.py`), fetches odds (`odds.py`) |
+| regression-service | `src/regression_service/` | 8002 | Loads `models/gradient_boosting_model.joblib`, predicts scores + Monte Carlo plot (base64 PNG) |
+| vector-db | `src/vector_db/` | 6333 | Stock Qdrant `v1.12.4` image, no Python; data in `qdrant_data` volume |
+
+`POST /predict` flow (`src/orchestrator/app/main.py`), calls go through `app/clients.py`:
+1. If `refresh: true`: etl-worker `/ingest` → chunks embedded in-process with fastembed
+   (`BAAI/bge-small-en-v1.5`, baked into the image) and upserted to Qdrant (`app/vectorstore.py`); betting guidance ingested too.
+2. regression-service predict + etl-worker odds.
+3. `app/betting.py` `analyze()` computes edge vs. the line; `guidance_topics()` picks which betting-guidance docs
+   (`app/betting_guidance.py`, stored in the same collection as `type=betting_guidance`) to retrieve.
+4. `vectorstore.search_team()` retrieves stats chunks filtered by team + season.
+5. Prompt assembled in `app/prompt.py`; Anthropic Messages API call (model from `ANTHROPIC_MODEL`, default set in `docker-compose.yml`).
+
+Key details:
+- etl-worker and regression-service share the `cfb_data` volume: ETL writes `complete_df.csv`, regression reads it (`DATA_PATH`).
+- Chunk IDs are deterministic (`season:team:summary`, `season:team:game:<id>`) so re-ingestion overwrites rather than duplicates.
+- Qdrant collection name: `COLLECTION` in `src/orchestrator/app/config.py`. Keep `qdrant-client` on the 1.12.x series to match the server image.
+- `cfb-predictor/training/` holds the offline training code/data for the regression model; its static `complete_df` is not the pipeline's runtime CSV.
+- Team names must match CFBD spelling exactly.
+
+## Commands
+
+### cfb-predictor (run from `cfb-predictor/`)
+```bash
+cp .env.example .env              # set ANTHROPIC_API_KEY and CFBD_API_KEY
+docker compose up --build -d
+# First run (empty Qdrant) needs refresh=true:
+curl -s -X POST localhost:8000/predict -H "Content-Type: application/json" \
+  -d '{"home_team": "Ohio State", "away_team": "Michigan", "season": 2026, "refresh": true}'
+docker compose exec -T orchestrator python -m app.retrieval_demo --team "Ohio State" --season 2026
+docker compose down -v            # -v wipes the Qdrant and CSV volumes
+```
+UI at http://localhost:8000/, Qdrant dashboard at http://localhost:6333/dashboard.
+
+Tests (unittest; external APIs, model, vector search and LLM are mocked) — from each of
+`src/etl_worker`, `src/orchestrator`, `src/regression_service`:
+```bash
+uv run --frozen python -m unittest discover -s tests
+uv run --frozen python -m unittest tests.test_service.OrchestratorServiceTests.test_health   # single test
+```
+Qdrant smoke test (PowerShell, from `cfb-predictor/`): `./src/vector_db/tests/smoke.ps1`.
+
+### market-intelligence (run from `market-intelligence/`)
+```bash
+uv sync --extra test
+uv run pytest
+uv run pytest tests/test_qa.py::test_name     # single test
+uv run uvicorn market_intelligence.main:app --reload
+```
+Tests use fakes for all Google Cloud services. Use ADC for credentials; never bake keys or `.env` into images.
+
+### odds-pipeline (run from `odds-pipeline/`)
+```bash
+uv run python -m unittest discover -s tests
+uv run python -m unittest tests.test_odds_ingestion     # single module
+```
+
+Postgres integration tests in both `odds-pipeline` and `market-intelligence` (`test_pipeline_postgres.py`) are
+skipped unless `PIPELINE_TEST_DATABASE_URL` points at a disposable PostgreSQL database.
+
+## Environment notes
+
+- Primary dev machine is Windows; the app runs in Docker and was deployed on a GCE Ubuntu VM reached via SSH tunnel
+  (`gcloud compute ssh VM_NAME -- -L 8000:localhost:8000`), no public ports.
+- Remotes: `origin` is Michael's fork (`Mikeyb53/...`); `team` is the shared team repo (`leewaylee365/...`)
+  where milestone branches (e.g. `team/milestone2`) live.
