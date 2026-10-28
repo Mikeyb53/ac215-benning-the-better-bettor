@@ -44,11 +44,32 @@ Deterministic workflow driven by the orchestrator (not yet agentic):
 4. `vectorstore.search_team()` retrieves stats chunks filtered by team + season.
 5. Prompt assembled in `app/prompt.py`; Anthropic Messages API call (model from `ANTHROPIC_MODEL`, default set in `docker-compose.yml`).
 
+Weekly workflow (no LLM call), driven from the UI's top cards:
+1. `POST /week` — etl-worker `/slate` (FBS-vs-FBS games + best line per game for the upcoming or given week),
+   regression-service `/predict_batch` (no plots), `analyze()` per game, then `rank_opportunities()` (one best bet
+   per game, EV ≥ `MIN_EV`, moneylines beyond ±`ML_PRICE_LIMIT` skipped, "caution" games sorted last).
+2. `POST /allocate` — `app/portfolio.py`: fractional Kelly stakes with per-bet and weekly caps, plus a seeded
+   Monte Carlo summary of the week. Stateless; takes the `opportunities` list from `/week`.
+3. `POST /lock` — `app/tracking.py` `build_plan()` snapshots every game's prediction/line plus the stakes
+   (games already kicked off are dropped) and `app/storage.py` writes `weeks/<season>/week-NN/plan.json` write-once.
+4. `POST /grade` / `GET /performance` — re-fetch `/slate` (final scores + closing lines), grade bets, closing-line
+   value and model-vs-market error into `results.json`; season summary over all locked weeks.
+
+`app/storage.py` uses the GCS bucket in `GCS_BUCKET` (VM) or the local `plans_data` volume when it's empty (laptop).
+Calibration knobs live in `app/config.py`: `MARGIN_SD`, `HOME_FIELD_PTS` (the regression has no home/away feature),
+`MODEL_WEIGHT` (blend with the no-vig market probability), `SPREAD_PRICE`.
+
 Key details:
 - etl-worker and regression-service share the `cfb_data` volume: ETL writes `complete_df.csv`, regression reads it (`DATA_PATH`).
 - Chunk IDs are deterministic (`season:team:summary`, `season:team:game:<id>`) so re-ingestion overwrites rather than duplicates.
 - Qdrant collection name: `COLLECTION` in `src/orchestrator/app/config.py`. Keep `qdrant-client` on the 1.12.x series to match the server image.
-- `cfb-predictor/training/` holds the offline training code/data for the regression model; its static `complete_df` is not the pipeline's runtime CSV.
+- `cfb-predictor/training/` holds the original training notebook and the static 2018–2025 `complete_df.csv`
+  (12,257 team-games); that CSV is training data, not the pipeline's runtime CSV.
+- `src/model_training/` is the reproducible trainer (Milestone 3): `train.py` logs to W&B (project `better-bettor`)
+  and writes `model.joblib` + `feature_columns.json` + `metrics.json`; `scripts/setup_gcp.sh` (one-time) and
+  `scripts/train_vertex.sh` run it as a Vertex AI custom job (bucket `gs://bettor-project-ml`, service account
+  `bettor-trainer`, W&B key in Secret Manager `wandb-api-key`). Its `EXCLUDE_COLS` and scikit-learn 1.6.1 pin must
+  stay in sync with `src/regression_service/predictor.py`. Not part of Docker Compose.
 - Team names must match CFBD spelling exactly.
 
 ## Commands
@@ -73,6 +94,12 @@ uv run --frozen python -m unittest tests.test_service.OrchestratorServiceTests.t
 ```
 Qdrant smoke test (PowerShell, from `cfb-predictor/`): `./src/vector_db/tests/smoke.ps1`.
 
+Trainer (from `src/model_training`; same unittest command for its tests):
+```bash
+uv run --frozen python train.py --data-uri ../../training/complete_df.csv --output-dir outputs --wandb-mode disabled
+bash scripts/train_vertex.sh --model rf --n-estimators 200     # Vertex AI run; extra args go to train.py
+```
+
 ### market-intelligence (run from `market-intelligence/`)
 ```bash
 uv sync --extra test
@@ -93,7 +120,15 @@ skipped unless `PIPELINE_TEST_DATABASE_URL` points at a disposable PostgreSQL da
 
 ## Environment notes
 
-- Primary dev machine is Windows; the app runs in Docker and was deployed on a GCE Ubuntu VM reached via SSH tunnel
-  (`gcloud compute ssh VM_NAME -- -L 8000:localhost:8000`), no public ports.
+- Primary dev machine is Windows; the app runs in Docker and is deployed on GCE VM `bettor-vm`
+  (project `bettor-project`, zone `us-central1-a`, Ubuntu 22.04), reached via SSH tunnel with no public ports.
+  Run the tunnel from Windows, not from the VM; PowerShell strips a bare `--`, so use
+  `gcloud compute ssh bettor-vm --zone=us-central1-a --project=bettor-project --ssh-flag="-L 8000:localhost:8000"`.
+- On the VM, gcloud runs as service account `bettor-vm@bettor-project.iam.gserviceaccount.com`, which only has
+  `roles/storage.objectAdmin` on bucket `gs://bettor-project-weekly-plans` (it can't list VMs or projects).
+  The VM pulls code from the fork with a read-only GitHub deploy key. Set `GCS_BUCKET` only in the VM's `.env`.
+- On Windows, the regression and orchestrator tests need `uv run --python 3.12 --frozen ...` (scikit-learn 1.6.1
+  has no wheels for newer Pythons). In Git Bash, prefix container paths with `MSYS_NO_PATHCONV=1` (or use `//app/...`)
+  in `docker compose exec` commands, or Git Bash rewrites `/app/...` into a Windows path.
 - Remotes: `origin` is Michael's fork (`Mikeyb53/...`); `team` is the shared team repo (`leewaylee365/...`)
   where milestone branches (e.g. `team/milestone2`) live.
