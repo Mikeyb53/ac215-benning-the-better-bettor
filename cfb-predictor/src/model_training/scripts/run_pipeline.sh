@@ -23,5 +23,6 @@ fi
 docker build --build-arg GIT_SHA="$TAG" -t "$IMAGE" .
 docker push "$IMAGE"
 
-uv run --frozen --group pipeline python pipeline.py --image "$IMAGE" \
+# Python 3.12: uv would otherwise pick the newest Python, and scikit-learn 1.6.1 has no wheels for it
+uv run --python 3.12 --frozen --group pipeline python pipeline.py --image "$IMAGE" \
   --project "$PROJECT_ID" --region "$REGION" --bucket "$ML_BUCKET" "$@"
