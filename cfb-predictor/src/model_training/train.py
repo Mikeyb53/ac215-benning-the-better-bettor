@@ -60,14 +60,17 @@ def _split_gs(uri: str) -> tuple[str, str]:
     return bucket, path.rstrip("/")
 
 
-def read_data(uri: str) -> tuple[pd.DataFrame, str]:
-    """The dataset plus its sha256, so every run records exactly which data it saw."""
+def read_bytes(uri: str) -> bytes:
     if uri.startswith("gs://"):
         from google.cloud import storage
         bucket, path = _split_gs(uri)
-        data = storage.Client().bucket(bucket).blob(path).download_as_bytes()
-    else:
-        data = Path(uri).read_bytes()
+        return storage.Client().bucket(bucket).blob(path).download_as_bytes()
+    return Path(uri).read_bytes()
+
+
+def read_data(uri: str) -> tuple[pd.DataFrame, str]:
+    """The dataset plus its sha256, so every run records exactly which data it saw."""
+    data = read_bytes(uri)
     return pd.read_csv(io.BytesIO(data)), hashlib.sha256(data).hexdigest()
 
 
@@ -85,12 +88,17 @@ def save_outputs(files: dict[str, bytes], output_dir: str):
             (out / name).write_bytes(data)
 
 
-def load_wandb_key(secret: str | None):
-    """On Vertex AI the key comes from Secret Manager, so it never appears in the job's settings."""
-    if secret and not os.getenv("WANDB_API_KEY"):
+def load_secret(env_var: str, secret: str | None):
+    """On Vertex AI keys come from Secret Manager, so they never appear in the job's settings.
+    A key already in the environment (a laptop run) wins."""
+    if secret and not os.getenv(env_var):
         from google.cloud import secretmanager
         version = secretmanager.SecretManagerServiceClient().access_secret_version(name=secret)
-        os.environ["WANDB_API_KEY"] = version.payload.data.decode().strip()
+        os.environ[env_var] = version.payload.data.decode().strip()
+
+
+def load_wandb_key(secret: str | None):
+    load_secret("WANDB_API_KEY", secret)
 
 
 def feature_columns(df: pd.DataFrame) -> list[str]:

@@ -65,11 +65,18 @@ Key details:
 - Qdrant collection name: `COLLECTION` in `src/orchestrator/app/config.py`. Keep `qdrant-client` on the 1.12.x series to match the server image.
 - `cfb-predictor/training/` holds the original training notebook and the static 2018–2025 `complete_df.csv`
   (12,257 team-games); that CSV is training data, not the pipeline's runtime CSV.
-- `src/model_training/` is the reproducible trainer (Milestone 3): `train.py` logs to W&B (project `better-bettor`)
-  and writes `model.joblib` + `feature_columns.json` + `metrics.json`; `scripts/setup_gcp.sh` (one-time) and
-  `scripts/train_vertex.sh` run it as a Vertex AI custom job (bucket `gs://bettor-project-ml`, service account
-  `bettor-trainer`, W&B key in Secret Manager `wandb-api-key`). Its `EXCLUDE_COLS` and scikit-learn 1.6.1 pin must
-  stay in sync with `src/regression_service/predictor.py`. Not part of Docker Compose.
+- `src/model_training/` is the reproducible trainer and Vertex AI Pipeline (Milestone 3), not part of Docker Compose.
+  Steps, each a script run from one image: `prepare.py` (validate training CSV, fetch the backtest season's games
+  and lines from CFBD) → `train.py` (W&B project `better-bettor`) → `backtest.py` (replays a held-out season with
+  only earlier weeks' stats, calibrates `HOME_FIELD_PTS`/`MARGIN_SD`/`MODEL_WEIGHT` into `calibration.json`) →
+  `evaluate.py` (promotes to `gs://bettor-project-ml/production/` if checks pass, archiving the old files).
+  `pipeline.py` (KFP, `pipeline` dependency group) defines and submits it; `scripts/run_pipeline.sh` builds the
+  image and submits, `scripts/train_vertex.sh` runs training alone as a custom job, `scripts/setup_gcp.sh` is the
+  rerunnable setup (service account `bettor-trainer`, secrets `wandb-api-key` and `cfbd-api-key`).
+  Keep in sync (tests check where they can): `EXCLUDE_COLS`, the scikit-learn 1.6.1 pin and the sampling in
+  `backtest.sample_inputs` with `src/regression_service/predictor.py`; `backtest.CURRENT` and the betting
+  constants with `orchestrator/app/config.py` and `betting.py`; the line choice with `etl_worker/odds.py`.
+  The 2025 backtest found no edge over the closing line (calibrated model weight 0).
 - Team names must match CFBD spelling exactly.
 
 ## Commands
@@ -94,11 +101,17 @@ uv run --frozen python -m unittest tests.test_service.OrchestratorServiceTests.t
 ```
 Qdrant smoke test (PowerShell, from `cfb-predictor/`): `./src/vector_db/tests/smoke.ps1`.
 
-Trainer (from `src/model_training`; same unittest command for its tests):
+Trainer and pipeline (from `src/model_training`; `--group pipeline` adds the KFP tests):
 ```bash
+uv run --frozen --group pipeline python -m unittest discover -s tests
 uv run --frozen python train.py --data-uri ../../training/complete_df.csv --output-dir outputs --wandb-mode disabled
-bash scripts/train_vertex.sh --model rf --n-estimators 200     # Vertex AI run; extra args go to train.py
+CFBD_API_KEY=... uv run --frozen python prepare.py --team-games-uri ../../training/complete_df.csv --output-dir prepared
+uv run --frozen python backtest.py --team-games-uri prepared/team_games.csv --games-uri prepared/games.csv \
+  --model-dir outputs --output-dir backtest --wandb-mode disabled      # ~90 s
+bash scripts/run_pipeline.sh --no-promote      # full Vertex AI Pipeline as a dry run
+bash scripts/train_vertex.sh --model rf --n-estimators 200     # training alone as a custom job
 ```
+On Windows, deep paths can break the venv (missing sklearn modules); set `UV_PROJECT_ENVIRONMENT` to a short path.
 
 ### market-intelligence (run from `market-intelligence/`)
 ```bash

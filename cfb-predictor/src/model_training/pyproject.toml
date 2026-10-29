@@ -11,4 +11,12 @@ dependencies = [
     "wandb>=0.18",
     "google-cloud-storage>=2.18",
     "google-cloud-secret-manager>=2.20",
+    "scipy>=1.13",
+    "requests>=2.31",
+]
+
+[dependency-groups]
+pipeline = [
+    "google-cloud-aiplatform>=1.70",
+    "kfp>=2.9",
 ]

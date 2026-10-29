@@ -1,7 +1,17 @@
 # model_training
 
 Trains the points-scored model that `src/regression_service` serves, with every run tracked in
-Weights & Biases (W&B). The same container runs on a laptop or as a Vertex AI custom job.
+Weights & Biases (W&B), and backtests it against a season of real betting lines. The same
+container runs on a laptop, as a Vertex AI custom job (training alone), or as the four steps
+of a Vertex AI Pipeline.
+
+| Script | Pipeline step | What it does |
+|---|---|---|
+| `prepare.py` | 1 | Validates the training data; fetches the backtest season's games, scores and lines from CFBD |
+| `train.py` | 2 | Trains the model on the seasons before the backtest season |
+| `backtest.py` | 3 | Replays that season week by week as the app would have; calibrates the betting settings |
+| `evaluate.py` | 4 | Promotes the model and calibration to `production/` if they pass the checks |
+| `pipeline.py` | — | Defines the pipeline (Kubeflow Pipelines SDK) and submits it to Vertex AI |
 
 **What the model learns.** Each training row is one team in one game (12,257 rows, 2018–2025).
 The model predicts that team's points from how it played: success rate, explosiveness, PPA and
@@ -36,8 +46,9 @@ Tests: `uv run --frozen python -m unittest discover -s tests`
 ## Run on Vertex AI
 
 One-time setup (APIs, the `bettor-project-ml` bucket, Artifact Registry, the `bettor-trainer`
-service account, the W&B key in Secret Manager, and the data upload). Run as yourself, for
-example on the VM after `gcloud auth login`, or in Cloud Shell:
+service account and its roles, the W&B and CFBD keys in Secret Manager, and the data upload).
+Run as yourself, for example on the VM after `gcloud auth login`, or in Cloud Shell. It is
+safe to rerun: steps that are already done are skipped.
 
 ```bash
 bash scripts/setup_gcp.sh
@@ -57,6 +68,69 @@ appears in the job's settings. Results:
 - W&B: project `better-bettor` (runs, metrics, charts, artifacts)
 - GCS: `gs://bettor-project-ml/models/<run id>/`
 - Console: Vertex AI > Training > Custom jobs (job logs are in Cloud Logging)
+
+## The pipeline (Vertex AI Pipelines)
+
+```
+prepare ──► train ──► backtest ──► evaluate
+```
+
+```bash
+bash scripts/run_pipeline.sh                    # build the image, then compile and submit the pipeline
+bash scripts/run_pipeline.sh --no-promote       # a dry run: evaluate, but leave production alone
+bash scripts/run_pipeline.sh --model rf --n-estimators 200
+```
+
+The script builds and pushes the trainer image (tagged with the git commit), compiles
+`pipeline.py` to `pipeline.yaml`, and submits it to run as `bettor-trainer`. It needs `uv` on
+the machine you run it from (the Kubeflow and Vertex AI SDKs are in the `pipeline` dependency
+group, not in the image). Each step passes its output folder to the next through the pipeline
+root, `gs://bettor-project-ml/pipeline-root/`. Follow a run under Vertex AI > Pipelines; each
+step's logs are in Cloud Logging, and train, backtest and evaluate each log a run to W&B.
+
+**What each step writes**
+
+| Step | Files |
+|---|---|
+| prepare | `team_games.csv` (validated), `games.csv` (the season's FBS games, scores, one line each), `data_report.json` |
+| train | `model.joblib`, `feature_columns.json`, `metrics.json` |
+| backtest | `calibration.json`, `backtest_report.json`, `backtest_games.csv` (every prediction and bet) |
+| evaluate | `decision.json`; on promotion, the model and backtest files plus `promotion.json` in `gs://bettor-project-ml/production/` |
+
+**The backtest.** For each game of the held-out season, from week 4 on (teams need three
+earlier games), it predicts both scores the way the regression service does: Monte Carlo
+samples of each team's earlier games that season, so nothing from the future leaks in. It
+refuses a model that trained on that season. It then estimates:
+
+| Setting | How |
+|---|---|
+| `home_field_pts` | the average gap between the actual and predicted margin at non-neutral sites |
+| `margin_sd` | the standard deviation of the actual margin around the prediction |
+| `model_weight` | the model/market blend with the lowest log loss on who won |
+
+and replays the app's betting rules (one best bet per game, `MIN_EV`, the ±250 moneyline limit)
+under the app's current settings and the calibrated ones, grading each bet at $1. `MIN_EV` and
+the price limit are reported on, not tuned: one season is too little data to tune them honestly.
+
+**The promotion checks.** The calibration must be in a plausible range (catching a broken run),
+and the model's test MAE and backtest margin MAE may be no more than 0.05 points worse than
+production's when both held out the same season. The first run is promoted on the range check
+alone. Before replacing production, the old files are copied to
+`gs://bettor-project-ml/production-archive/<time>/`, so a promotion can be rolled back.
+
+**2025 backtest results** (gradient boosting trained on 2018–2024; 601 games, weeks 4–16):
+
+| | Model | Market (closing line) |
+|---|---|---|
+| Mean absolute error of the final margin | 13.5 points | 11.8 points |
+| Against the spread, picking every game | 49.6% | — |
+
+With the app's settings it would have made 461 bets, going 214–244–3 for +0.6% ROI against an
+expected +15.4%: break-even, and far less than the model's edges suggested. Calibration gave
+home field 3.65 points (the app uses 3.0), margin SD 17.05 (the app uses 15) and a model
+weight of 0: blending in any of the model's win probability predicted winners worse than the
+market alone, so the calibrated app places no bets. The model, not the strategy settings, is
+what needs to improve; the backtest is the yardstick for trying.
 
 ## Reproducing a run
 
