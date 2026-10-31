@@ -36,6 +36,10 @@ Each Python service has its own `Dockerfile`, `pyproject.toml`, and `uv.lock` (d
 with `uv`, installed with `uv sync --frozen`). `vector_db` has no Python code, so it has no
 `pyproject.toml`; its only dependency is the pinned Docker image.
 
+The orchestrator image installs `build-essential` to compile Fastembed's
+`pystemmer` dependency on platforms without a compatible wheel, including
+Linux ARM64. No host compiler installation is required.
+
 ## 2. Virtual environment setup (Google Cloud VM)
 
 - Compute Engine instance: e2-standard-2 (2 vCPUs, 8 GB Memory), Ubuntu 2204, 30 GB disk: ![gcp VM](./images/gcp_vm_snap.png)
@@ -88,6 +92,11 @@ Latest snapshot used for the sample outputs: ![Data version](./images/data_versi
 
 **Data collection.** `src/etl_worker/etl.py` scrapes current season stats from the [CFBD API](www.collegefootballdata.com) merges, and parses them
 into `complete_df.csv`.
+
+CFBD downloads use a 5-second connection timeout and a 30-second read timeout.
+A failed download stops ingestion before merging or replacing the dataset;
+it is not treated as an empty table. If the first refresh times out, retry
+with "Refresh data first" selected after checking the ETL worker logs.
 
 **Chunking** (`src/etl_worker/documents.py`). The data is tabular, so each team's rows are converted
 into short, self-contained text chunks using templates. Per team and season: one season summary

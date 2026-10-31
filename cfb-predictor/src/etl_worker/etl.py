@@ -11,6 +11,7 @@ if not CFBD_API_KEY:
     raise ValueError("CRITICAL: CFBD_API_KEY environmental variable is missing!")
 
 CURRENT_SEASON = 2026
+REQUEST_TIMEOUT = (5, 30)
 
 # Pull Table 1: Advanced Team Stats Aggregated by Game
 def get_season_advanced_stats_api(year: int = 2026):
@@ -27,7 +28,7 @@ def get_season_advanced_stats_api(year: int = 2026):
             url, 
             headers = headers, 
             params = params, 
-            timeout = 15
+            timeout = REQUEST_TIMEOUT
             )
         if response.status_code == 200:
             print('CFBD Table 1 Successfully Downloaded')
@@ -76,11 +77,11 @@ def get_season_advanced_stats_api(year: int = 2026):
 
             return df_table_1
         else:
-            print(f'CFBD API Error (Table 1): Received status code {response.status_code} - {response.text}')
-            return pd.DataFrame()
-    except Exception as e:
-        print(f'Failed to fetch data from CFBD: {str(e)}')
-        return pd.DataFrame()
+            raise RuntimeError(f'CFBD Table 1 request failed with HTTP {response.status_code}.')
+    except requests.Timeout as e:
+        raise RuntimeError('CFBD Table 1 request timed out (5s connect / 30s read).') from e
+    except requests.RequestException as e:
+        raise RuntimeError('CFBD Table 1 request failed before data could be downloaded.') from e
 
 # Pull Table 2: Historical Game Data:
 def get_historical_game_data_api(year: int = 2026):
@@ -97,7 +98,7 @@ def get_historical_game_data_api(year: int = 2026):
             url, 
             headers = headers, 
             params = params, 
-            timeout = 15
+            timeout = REQUEST_TIMEOUT
             )
         if response.status_code == 200:
             print('CFBD Table 2 Successfully Downloaded')
@@ -122,11 +123,11 @@ def get_historical_game_data_api(year: int = 2026):
 
             return df_table_2
         else:
-            print(f'CFBD API Error (Table 2): Received status code {response.status_code} - {response.text}')
-            return pd.DataFrame()
-    except Exception as e:
-        print(f'Failed to fetch data from CFBD: {str(e)}')
-        return pd.DataFrame()
+            raise RuntimeError(f'CFBD Table 2 request failed with HTTP {response.status_code}.')
+    except requests.Timeout as e:
+        raise RuntimeError('CFBD Table 2 request timed out (5s connect / 30s read).') from e
+    except requests.RequestException as e:
+        raise RuntimeError('CFBD Table 2 request failed before data could be downloaded.') from e
 
 # Pull Table 3: Team Predicted Points Added by Game
 def get_ppa_game_data_api(year: int = 2026):
@@ -143,7 +144,7 @@ def get_ppa_game_data_api(year: int = 2026):
             url, 
             headers = headers, 
             params = params, 
-            timeout = 15
+            timeout = REQUEST_TIMEOUT
             )
         if response.status_code == 200:
             print('CFBD Table 3 Successfully Downloaded')
@@ -170,11 +171,11 @@ def get_ppa_game_data_api(year: int = 2026):
             return df_table_3
 
         else:
-            print(f'CFBD API Error (Table 3): Received status code {response.status_code} - {response.text}')
-            return pd.DataFrame()
-    except Exception as e:
-        print(f'Failed to fetch data from CFBD: {str(e)}')
-        return pd.DataFrame()
+            raise RuntimeError(f'CFBD Table 3 request failed with HTTP {response.status_code}.')
+    except requests.Timeout as e:
+        raise RuntimeError('CFBD Table 3 request timed out (5s connect / 30s read).') from e
+    except requests.RequestException as e:
+        raise RuntimeError('CFBD Table 3 request failed before data could be downloaded.') from e
 
 def scrape_me_some_data(year: int = 2026):
     df_table_1 = get_season_advanced_stats_api(year)
