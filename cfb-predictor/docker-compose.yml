@@ -40,7 +40,7 @@ services:
       - ETL_URL=http://etl-worker:8001
       - REGRESSION_URL=http://regression-service:8002
     ports:
-      - "8000:8000"
+      - "8003:8000"
     depends_on:
       vector-db:
         condition: service_started

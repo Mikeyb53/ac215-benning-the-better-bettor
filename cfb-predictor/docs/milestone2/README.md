@@ -47,6 +47,10 @@ Each Python service has its own `Dockerfile`, `pyproject.toml`, and `uv.lock` (d
 with `uv`, installed with `uv sync --frozen`). `vector_db` has no Python code, so it has no
 `pyproject.toml`; its only dependency is the pinned Docker image.
 
+The orchestrator image installs `build-essential` to compile Fastembed's
+`pystemmer` dependency on platforms without a compatible wheel, including
+Linux ARM64. No host compiler installation is required.
+
 The image below identifies the individual code scripts executed by the four individual containers and provides a short summary of functionality.
 
 ![alt text](image-2.png)
@@ -65,7 +69,7 @@ As the screenshots below indicate, the pipeline was successfully tested and run 
 
 ## 3. Pipeline Run Instructions
 
-Running the application requires three elements: 
+Running the application requires three elements:
 - Docker with Compose
 - *collegefootballdata.com* API key
 - Anthropic API key
@@ -98,7 +102,7 @@ docker compose up --build -d \
 Note, the `compose up` command returns immediately following completion and does not wait for the containers to be ready.  The `retry` additions address this issue.  Note also that spelling matters here too - the `\` slash must be the final character in the line of code with no trailing spaces.
 
 Of course, the commands above return output in the terminal (see Section 7 below).  A much more user-friendly interface can be engaged by opening `http://localhost:8000/`.  As highlighted above, subsequent runs do not need `"refresh": true` as the
-Qdrant data persists in a Docker volume (`docker compose down -v` will 
+Qdrant data persists in a Docker volume (`docker compose down -v` will
 erase the database).
 
 
@@ -130,7 +134,7 @@ stored in Qdrant.
 | vector-db | Stats chunks and 15 betting-guidance documents | `data_version` in each stats chunk; guidance versioned in git (`betting_guidance.py`) |
 | orchestrator | Embedding model and LLM | `BAAI/bge-small-en-v1.5`; LLM: *claude-sonnet-5-5* |
 
-Snapshot of *data_manifest.json*: 
+Snapshot of *data_manifest.json*:
 
 ![Data version](./images/data_version_snap.png)
 
@@ -140,9 +144,14 @@ Snapshot of *data_manifest.json*:
 ## 5. RAG Pipeline
 
 **Data collection.** As described above, `src/etl_worker/etl.py` scrapes current season stats from the [CFBD API](www.collegefootballdata.com) and merges and parses them
-into `complete_df.csv`.  NOTE: For clarity, two `complete_df.csv` files exist.  The *etl-worker* creates `complete_df` as described here.  A second, "static" `complete_df` described above was created an used to train the regression model (this is referenced above as the *trained model input file*).  This static, trained model input file is not used in the pipeline. 
+into `complete_df.csv`.  NOTE: For clarity, two `complete_df.csv` files exist.  The *etl-worker* creates `complete_df` as described here.  A second, "static" `complete_df` described above was created an used to train the regression model (this is referenced above as the *trained model input file*).  This static, trained model input file is not used in the pipeline.
 
-**Chunking** (`src/etl_worker/documents.py`). Of course, the retrieved data is tabular, so each team's rows are converted
+CFBD downloads use a 5-second connection timeout and a 30-second read timeout.
+A failed download stops ingestion before merging or replacing the dataset;
+it is not treated as an empty table. If the first refresh times out, retry
+with "Refresh data first" selected after checking the ETL worker logs.
+
+**Chunking** (`src/etl_worker/documents.py`). The data is tabular, so each team's rows are converted
 into short, self-contained text chunks using templates. Per team and season: one season summary
 (ten offensive and defensive metrics with conference ranks (e.g., Big Ten Conference, Southeastern Conference, etc.)) and one chunk for each of the three most
 recent games. Chunks are a few hundred characters and well under the embedding model's token limit.
