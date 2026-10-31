@@ -33,6 +33,7 @@ img{max-width:100%;height:auto;border-radius:6px}
 .tags span{display:inline-block;margin:0 6px 6px 0;padding:2px 10px;border:1px solid var(--line);border-radius:999px;font-size:.8rem;color:var(--muted)}
 .narr h3{margin:16px 0 4px;font-size:1rem}
 .note{font-size:.85rem;color:var(--muted)}
+a{color:var(--accent)}
 [hidden]{display:none !important}
 @media (max-width:560px){form{grid-template-columns:1fr}}
 </style>
@@ -63,6 +64,8 @@ img{max-width:100%;height:auto;border-radius:6px}
     <div class="card"><h2>Market comparison</h2><table id="analysis"></table></div>
     <div class="card" id="plotcard" hidden><h2>Monte Carlo plot</h2><img id="plot" alt="Monte Carlo simulation of the predicted score"></div>
     <div class="card narr"><h2>Analysis and betting coach</h2><div id="narrative"></div></div>
+    <div class="card" id="newscard" hidden><h2>Recent news</h2><div id="news"></div>
+      <p class="note">Unverified web reports found by Exa. The model's prediction does not account for them.</p></div>
     <div class="card"><h2>Coach topics retrieved</h2><div class="tags" id="topics"></div>
       <p class="note">Concepts pulled from the betting-guidance knowledge base for this game.</p></div>
   </section>
@@ -128,6 +131,12 @@ function render(req, d) {
   else { $("plotcard").hidden = true; }
 
   $("narrative").innerHTML = md(d.narrative || "(no narrative returned)");
+  const link = n => /^https?:\/\//.test(n.url || "") ? '<a href="' + esc(n.url).replace(/"/g, "&quot;") + '" target="_blank" rel="noopener">' + esc(n.title) + "</a>" : esc(n.title);
+  const newsHtml = Object.entries(d.news || {}).filter(([, items]) => items.length).map(([team, items]) =>
+    "<h3>" + esc(team) + "</h3><ul>" + items.map(n => "<li>" + link(n) + ' <span class="note">' + esc(n.date) + "</span><br>" + esc(n.snippet) + "</li>").join("") + "</ul>"
+  ).join("");
+  $("news").innerHTML = newsHtml;
+  $("newscard").hidden = !newsHtml;
   $("topics").innerHTML = (d.coach_topics || []).map(t => "<span>" + esc(t) + "</span>").join("") || "none";
   $("results").hidden = false;
 }

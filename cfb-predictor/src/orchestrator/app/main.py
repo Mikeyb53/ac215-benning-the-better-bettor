@@ -7,7 +7,7 @@ from pydantic import BaseModel
 import httpx
 import asyncio
 
-from . import clients, config, vectorstore
+from . import clients, config, news, vectorstore
 from .betting import analyze, guidance_topics
 from .betting_guidance import ingest_guidance
 from .prompt import SYSTEM, build_prompt
@@ -59,12 +59,14 @@ async def predict(req: PredictRequest):
     home_ctx = await asyncio.to_thread(vectorstore.search_team, h, s, q)
     # home_ctx = vectorstore.search_team(h, s, q)
     away_ctx = vectorstore.search_team(a, s, q)
+    home_news, away_news = await asyncio.gather(news.team_news(h), news.team_news(a))
+    prompt = build_prompt(h, a, s, pred, odds, analysis, home_ctx, away_ctx, guidance, home_news, away_news)
 
     msg = await llm.messages.create(
         model=config.ANTHROPIC_MODEL,
         max_tokens=4000,
         system=SYSTEM,
-        messages=[{"role": "user", "content": build_prompt(h, a, s, pred, odds, analysis, home_ctx, away_ctx, guidance)}],
+        messages=[{"role": "user", "content": prompt}],
     )
     narrative = "".join(b.text for b in msg.content if b.type == "text")
     return {
@@ -73,5 +75,6 @@ async def predict(req: PredictRequest):
         "betting_analysis": analysis,
         "narrative": narrative,
         "coach_topics": topics, 
+        "news": {h: home_news, a: away_news},
         "plot_png_base64": pred.get("plot_png_base64"),
     }

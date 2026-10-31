@@ -69,6 +69,7 @@ Running the application requires three elements:
 - Docker with Compose
 - *collegefootballdata.com* API key
 - Anthropic API key
+- *Optional*: [Exa](https://exa.ai) API key (`EXA_API_KEY`) to add recent team news (injuries, suspensions, weather) to the analysis. Without it, the pipeline runs exactly as before.
 
 Multiple items are worth noting:  First, API keys must be inserted into the *.env* file.  See *.env.example* for guidance.  Second, as noted in the bash command comments below `"refresh": true` scrapes *collegefootballdata.com* for recently published statistical data or to populate the application's database initially.  Of course, this extends the time required for the application to complete execution.  Third, spelling counts.  Team names must be spelled as they appear in *collegefootballdata.com's*, *DraftKings*, and *FanDuel's* databases (fortunately, the three sources are consistent in their spelling convention).  **Ohio State** cannot be **Ohio St**, and the University of Michigan must be **Michigan**, for example.  Finally, the application can predict the outcome of any two football teams in the database: a matchup that is actually scheduled, and matchups that are not scheduled.  Sportsbooks *DraftKings* and *FanDuel* generally do not include non-scheduled matchups.
 
