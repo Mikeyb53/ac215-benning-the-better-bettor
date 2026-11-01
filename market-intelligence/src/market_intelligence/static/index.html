@@ -26,6 +26,8 @@
     .hidden { display: none; }
     .citation { border-left: 3px solid #8798ad; padding-left: .7rem; margin: .6rem 0; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    table { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; }
+    th, td { border: 1px solid #dce2ea; padding: .45rem; text-align: left; vertical-align: top; }
     @media (max-width: 620px) { body { padding: .5rem; } header { align-items: flex-start; flex-direction: column; } }
   </style>
 </head>
@@ -45,6 +47,7 @@
       <button data-panel="questions">Ask reports</button>
       <button data-panel="sources">Evaluate a source</button>
       <button data-panel="pipelines">Pipelines</button>
+      <button data-panel="gameday">Gameday</button>
     </nav>
     <section id="reports-panel">
       <h2>Reports and injury signals</h2>
@@ -128,6 +131,19 @@
       <button id="pipeline-next" type="button" disabled>Next</button>
       <h3>Run detail</h3><p id="pipeline-detail-notice" role="status"></p><pre id="pipeline-detail"></pre>
     </section>
+    <section id="gameday-panel" class="hidden">
+      <h2>Gameday · educational, read-only analysis</h2>
+      <p class="muted">Select an upcoming NCAAF matchup. Model forecasts and bookmaker snapshots are informational only; prices are not executable quotes and this workspace never places orders.</p>
+      <div class="row">
+        <label>Upcoming matchup <select id="gameday-game"><option value="">Loading games…</option></select></label>
+        <label>Hypothetical budget ($)
+          <input id="gameday-budget" type="number" min="0.01" max="100000" step="0.01" value="100">
+        </label>
+        <button id="gameday-refresh" type="button">Refresh matchup</button>
+      </div>
+      <p id="gameday-notice" role="status" class="muted">Choose a game to load its analysis.</p>
+      <div id="gameday-output"></div>
+    </section>
   </main>
   <script>
     let idToken = "";
@@ -136,6 +152,7 @@
     let pipelineOffset = 0;
     let pipelineBusy = false;
     let pipelineGeneration = 0;
+    let gamedayGeneration = 0;
     const notice = document.querySelector("#notice");
     const workspace = document.querySelector("#workspace");
     const setNotice = (message, error = false) => {
@@ -145,6 +162,7 @@
     function endSession() {
       idToken = "";
       pipelineGeneration++;
+      gamedayGeneration++;
       clearInterval(pipelineTimer);
       clearTimeout(tokenTimer);
       pipelineTimer = tokenTimer = null;
@@ -152,6 +170,9 @@
       for (const id of ["pipeline-summary", "pipeline-runs", "pipeline-detail", "pipeline-detail-notice", "pipeline-page"]) {
         document.getElementById(id).replaceChildren();
       }
+      document.querySelector("#gameday-output").replaceChildren();
+      document.querySelector("#gameday-game").replaceChildren();
+      document.querySelector("#gameday-notice").textContent = "Sign in to load Gameday.";
       document.querySelector("#pipeline-notice").textContent = "Sign in to load monitoring.";
       setNotice("Your session expired or access was denied. Sign in again.", true);
     }
@@ -266,6 +287,7 @@
       document.querySelectorAll("main section").forEach(panel => panel.classList.add("hidden"));
       document.querySelector(`#${button.dataset.panel}-panel`).classList.remove("hidden");
       syncPipelineRefresh(true);
+      if (button.dataset.panel === "gameday") loadGamedayGames();
     }));
     document.querySelector("#refresh").addEventListener("click", async () => {
       try { await Promise.all([loadSignals(), loadReports()]); }
@@ -495,6 +517,216 @@
         loadPipelines();
       });
     }
+    function gamedayValue(value) {
+      return value === null || value === undefined || value === "" ? "unknown" : String(value);
+    }
+    function gamedayField(card, label, value) {
+      card.append(element("p", `${label}: ${gamedayValue(value)}`));
+    }
+    async function loadGamedayGames() {
+      if (!idToken) return;
+      const generation = ++gamedayGeneration;
+      const notice = document.querySelector("#gameday-notice");
+      notice.textContent = "Loading upcoming NCAAF matchups…";
+      notice.className = "muted";
+      document.querySelector("#gameday-output").replaceChildren();
+      try {
+        const data = await api("/api/v1/gameday/games?limit=100");
+        if (!idToken || generation !== gamedayGeneration) return;
+        const select = document.querySelector("#gameday-game");
+        const previous = select.value;
+        select.replaceChildren();
+        select.append(new Option(data.items.length ? "Select a matchup" : "No upcoming matchups", ""));
+        for (const game of data.items) {
+          select.append(new Option(
+            `${game.away_team} at ${game.home_team} · ${game.commence_time}`,
+            game.game_id
+          ));
+        }
+        notice.textContent = data.items.length
+          ? `Loaded ${data.items.length} upcoming matchup(s), as of ${data.as_of}.`
+          : `No upcoming NCAAF matchups were returned as of ${data.as_of}.`;
+        if (previous && data.items.some(game => game.game_id === previous)) select.value = previous;
+        else if (data.items.length) select.value = data.items[0].game_id;
+        if (select.value) await loadGamedayGame();
+        else document.querySelector("#gameday-output").replaceChildren();
+      } catch (error) {
+        if (!idToken || generation !== gamedayGeneration) return;
+        notice.textContent = `Gameday unavailable: ${error.message}`;
+        notice.className = "error";
+      }
+    }
+    async function loadGamedayGame() {
+      const gameId = document.querySelector("#gameday-game").value;
+      if (!idToken || !gameId) return;
+      const budget = Number(document.querySelector("#gameday-budget").value);
+      if (!Number.isFinite(budget) || budget <= 0 || budget > 100000) {
+        document.querySelector("#gameday-notice").textContent = "Budget must be finite and between $0.01 and $100,000.";
+        document.querySelector("#gameday-notice").className = "error";
+        return;
+      }
+      const generation = ++gamedayGeneration;
+      const notice = document.querySelector("#gameday-notice");
+      notice.textContent = "Loading selected matchup…";
+      notice.className = "muted";
+      document.querySelector("#gameday-output").replaceChildren();
+      try {
+        const data = await api(`/api/v1/gameday/games/${encodeURIComponent(gameId)}?budget=${encodeURIComponent(budget)}`);
+        if (!idToken || generation !== gamedayGeneration) return;
+        renderGameday(data);
+        notice.textContent = `Analysis as of ${data.as_of}. Refreshing does not guarantee current prices.`;
+        notice.className = "muted";
+      } catch (error) {
+        if (!idToken || generation !== gamedayGeneration) return;
+        document.querySelector("#gameday-output").replaceChildren();
+        notice.textContent = `Gameday unavailable: ${error.message}`;
+        notice.className = "error";
+      }
+    }
+    function renderGameday(data) {
+      const target = document.querySelector("#gameday-output");
+      target.replaceChildren();
+      const game = data.game;
+      const heading = element("article");
+      heading.append(element("h3", `${game.away_team} at ${game.home_team}`));
+      gamedayField(heading, "Game ID", game.game_id);
+      gamedayField(heading, "Kickoff (UTC)", game.commence_time);
+      gamedayField(heading, "Sport", game.sport);
+      target.append(heading);
+
+      const history = element("article");
+      history.append(element("h3", "Recent records and schedule context"));
+      for (const [side, team] of [["Home", data.history.home], ["Away", data.history.away]]) {
+        history.append(element("h4", `${side} · ${side === "Home" ? game.home_team : game.away_team}`));
+        gamedayField(history, "Record in available prior history", team.record);
+        gamedayField(history, "Last five (newest first)", team.last_five?.join(" · ") || "no prior games");
+        gamedayField(history, "Last-five net points", team.last_five_net_points);
+        gamedayField(history, "Schedule-strength proxy · opponents' average historical point margin", team.average_opponent_historical_margin);
+      }
+      gamedayField(history, "Prior completed games available", data.history.prior_games_used);
+      target.append(history);
+
+      const forecast = element("article");
+      forecast.append(element("h3", "Opponent-adjusted forecast"));
+      gamedayField(forecast, "Status", data.forecast.status);
+      gamedayField(forecast, "Method", data.forecast.method);
+      if (data.forecast.prediction) {
+        for (const [key, value] of Object.entries(data.forecast.prediction)) {
+          gamedayField(forecast, key.replaceAll("_", " "), value);
+        }
+        gamedayField(forecast, "Training games strictly before kickoff/as-of", data.forecast.training_games);
+        gamedayField(forecast, "Historical calibration margin error radius (90th percentile)", data.forecast.uncertainty?.margin_abs_error_90);
+        gamedayField(forecast, "Historical calibration score error radius (90th percentile)", data.forecast.uncertainty?.score_abs_error_90);
+        gamedayField(forecast, "Win probability", "not shown; available validation does not establish a calibrated probability");
+      } else {
+        gamedayField(forecast, "Explanation", data.forecast.message);
+      }
+      target.append(forecast);
+
+      const evaluation = element("article");
+      evaluation.append(element("h3", "Chronological held-out evaluation"));
+      gamedayField(evaluation, "Available", data.evaluation.available);
+      if (data.evaluation.available) {
+        gamedayField(evaluation, "Train / held-out game counts", `${data.evaluation.train_games} / ${data.evaluation.heldout_games}`);
+        gamedayField(evaluation, "Held-out period begins (UTC)", data.evaluation.heldout_from_utc_date);
+        for (const key of ["margin", "total_points", "per_team_score"]) {
+          gamedayField(evaluation, key.replaceAll("_", " "), JSON.stringify(data.evaluation[key]));
+        }
+        gamedayField(evaluation, "Held-out uncertainty", JSON.stringify(data.evaluation.heldout_uncertainty));
+        gamedayField(evaluation, "Caveat", data.evaluation.warning);
+      } else gamedayField(evaluation, "Reason", data.evaluation.reason);
+      target.append(evaluation);
+
+      const quotes = element("article");
+      quotes.append(element("h3", "Latest eligible bookmaker snapshots"));
+      quotes.append(element("p", "Observed snapshots are not execution guarantees; odds can move and stale quotes are not actionable.", "muted"));
+      if (!data.quotes.length) quotes.append(element("p", "No odds snapshot was observed by the as-of cutoff.", "muted"));
+      if (data.quotes.length) {
+        const table = document.createElement("table");
+        const head = document.createElement("thead");
+        const headerRow = document.createElement("tr");
+        for (const label of ["Bookmaker", "Observed (UTC)", "Freshness", "Home spread / price", "Away spread / price", "Moneyline home / away", "Model home spread edge (points)", "Market home probability (no vig)", "Execution"]) {
+          headerRow.append(element("th", label));
+        }
+        head.append(headerRow);
+        table.append(head);
+        const body = document.createElement("tbody");
+        for (const quote of data.quotes) {
+          const row = document.createElement("tr");
+          for (const value of [
+            quote.bookmaker_title || quote.bookmaker_key,
+            quote.snapshot_timestamp,
+            quote.freshness,
+            `${gamedayValue(quote.home_spread)} / ${gamedayValue(quote.home_spread_price)}`,
+            `${gamedayValue(quote.away_spread)} / ${gamedayValue(quote.away_spread_price)}`,
+            `${gamedayValue(quote.home_h2h_price)} / ${gamedayValue(quote.away_h2h_price)}`,
+            gamedayValue(quote.model_home_spread_edge_points),
+            gamedayValue(quote.market_home_probability_no_vig),
+            "not executable",
+          ]) row.append(element("td", gamedayValue(value)));
+          body.append(row);
+        }
+        table.append(body);
+        quotes.append(table);
+      }
+      target.append(quotes);
+
+      const candidates = element("article");
+      candidates.append(element("h3", "Cross-book hypothetical arbitrage candidates"));
+      candidates.append(element("p", "Allocations are mathematical illustrations only—not executable offers, wagering advice, or order instructions.", "muted"));
+      if (!data.arbitrage_candidates.length) candidates.append(element("p", "No qualifying cross-book, identical-market candidate at the selected budget.", "muted"));
+      for (const candidate of data.arbitrage_candidates) {
+        const card = element("div", undefined, "citation");
+        card.append(element("strong", `${candidate.market}${candidate.line === null ? "" : ` · home line ${candidate.line}`} · ${candidate.bookmaker_key}`));
+        gamedayField(card, "Hypothetical profit before fees/taxes/settlement risk", candidate.hypothetical_profit);
+        gamedayField(card, "Quote observed at / freshness", `${candidate.quote_timestamp} / ${candidate.freshness}`);
+        for (const leg of candidate.legs) {
+          gamedayField(card, `${leg.side} · ${leg.bookmaker_key} hypothetical allocation at ${leg.american_odds}`, leg.hypothetical_stake);
+          gamedayField(card, `${leg.side} quote observed at`, leg.quote_timestamp);
+        }
+        card.append(element("p", candidate.settlement_warning, "muted"));
+        candidates.append(card);
+      }
+      target.append(candidates);
+
+      const injuries = element("article");
+      injuries.append(element("h3", "Approved injury citations · context only"));
+      injuries.append(element("p", data.injury_temporal_policy, "muted"));
+      if (!data.injuries.length) injuries.append(element("p", "No eligible approved signals were found for the selected matchup.", "muted"));
+      for (const signal of data.injuries) {
+        const card = element("div", undefined, "citation");
+        card.append(element("strong", `${signal.player_name} · ${signal.team_name || "team unknown"} · ${signal.status_normalized}`));
+        gamedayField(card, "Observed at (UTC)", signal.observed_at);
+        gamedayField(card, "Applies to UTC game date", signal.affected_game_date || "undated; bounded to seven-day lookback");
+        gamedayField(card, "Claim / confidence", `${signal.claim_state} / ${signal.confidence}`);
+        card.append(element("blockquote", signal.evidence_quote));
+        card.append(element("p", `${signal.title || signal.publisher || "Report"} · ${signal.source_url || "source URL not recorded"}`));
+        if (signal.source_url) {
+          try {
+            const source = new URL(signal.source_url);
+            if (source.protocol === "https:") {
+              const link = element("a", "Open report");
+              link.href = source.href;
+              link.target = "_blank";
+              link.rel = "noopener noreferrer";
+              card.append(link);
+            }
+          } catch (_) { /* Do not render malformed citation links. */ }
+        }
+        injuries.append(card);
+      }
+      target.append(injuries);
+
+      const warnings = element("article");
+      warnings.append(element("h3", "Recommendation and limitations"));
+      warnings.append(element("p", "Use forecasts only as a comparison aid; no bet is recommended. Review the underlying historical evaluation and quote freshness. Numerical injury adjustments are intentionally deferred.", "muted"));
+      warnings.append(element("p", "Model roadmap: compare this opponent-adjusted ridge baseline with Elo and a boosted-tree model using rolling pre-game features and season-forward validation. Add injury effects only after labeled impact data and an ablation study.", "muted"));
+      warnings.append(element("p", "Quantitative checks: margin/score MAE and RMSE, uncertainty coverage, schedule-strength context, model-versus-spread gap, and no-vig market probabilities. Historical arbitrage candidates require live price, liquidity, and identical settlement verification; line differences alone are not arbitrage.", "muted"));
+      for (const warning of data.warnings) warnings.append(element("p", warning, "muted"));
+      target.append(warnings);
+    }
+    document.querySelector("#gameday-game").addEventListener("change", loadGamedayGame);
+    document.querySelector("#gameday-refresh").addEventListener("click", loadGamedayGame);
     document.addEventListener("visibilitychange", () => syncPipelineRefresh(true));
     window.addEventListener("load", () => {
       const wait = setInterval(() => {

@@ -119,6 +119,8 @@ on the OAuth client.
 | `DATABASE_NAME` | PostgreSQL database name |
 | `DATABASE_USER` | Cloud SQL IAM database user; for the dedicated runtime service account use `market-intel-runtime-648@ac215-l3d-labs.iam` (without `.gserviceaccount.com`) |
 | `DATABASE_URL` | Optional direct PostgreSQL URL for local development |
+| `GAMEDAY_DATABASE_USER` | Optional separate Cloud SQL IAM identity for read-only Gameday queries |
+| `GAMEDAY_DATABASE_URL` | Optional direct read-only PostgreSQL URL for Gameday |
 | `TASKS_LOCATION` | Cloud Tasks queue location |
 | `TASKS_QUEUE` | Cloud Tasks queue name |
 | `TASK_TARGET_URL` | Full Cloud Run worker URL |
@@ -141,6 +143,88 @@ migration has been applied to the existing `bettor_db` database after
 confirming `game_tracker.games` was present. The runtime does not apply
 migrations automatically. Cloud resource provisioning, runtime IAM, quotas,
 and real model/RAG calls have not been provisioned or tested by the unit suite.
+
+## Gameday matchup intelligence
+
+The **Gameday** tab is part of this authenticated market-intelligence dashboard.
+It lists upcoming NCAAF games and loads one selected game's recent records,
+last-five net points, opponent historical margin, an opponent-adjusted
+ridge-regularized team score/margin forecast, bookmaker quotes, approved injury
+citations, and hypothetical cross-book arbitrage allocations. It is advisory
+only; no orders or wagers are sent. Quotes are the latest per bookmaker with
+snapshot timestamps and freshness warnings; a stored observation is not an
+execution guarantee. Arbitrage requires valid nonzero American odds, opposite
+outcomes at distinct bookmakers, and for spreads exactly equal-and-opposite
+lines. Both books' settlement rules must agree. Spreads can push and are
+explicitly caveated. Budget
+must be finite and between $0.01 and $100,000. Quote observations no older
+than fifteen minutes at request time are labeled fresh; older/unknown timestamps are
+stale or unknown and candidates remain non-executable either way.
+
+Authenticated API routes:
+
+* `GET /api/v1/gameday/games?limit=50`
+* `GET /api/v1/gameday/games/{game_id}?budget=100`
+
+Both use the same verified Google identity and allowlist, are `no-store`, and
+return a generic 503 on repository/schema failures. The injectable repository
+uses a single read-only, repeatable-read transaction for each selected game's
+data, parameterized queries, bounded historical result size, and an eight
+second statement timeout. Scores, odds snapshots, and injury citations are
+queried separately: only completed nonnegative scores updated by the exact
+as-of cutoff and games kicked off before that cutoff can enter history. The
+model evaluation groups by UTC kickoff date, fits on the earliest 70% of date
+groups, uses the next 15% for uncertainty calibration, and reports performance
+on the final 15% test period. Missing/incomplete/non-finite/negative scores
+are excluded. Forecasts are marked `insufficient_data` unless there are
+enough training games, team appearances, calibration examples, and test
+examples. Metrics include margin and score/total MAE/RMSE; calibration
+coverage is measured on the later test period. No win probability is claimed.
+Intervals are empirical diagnostics, not guaranteed calibrated coverage.
+Evaluation uses currently stored score revisions; the scores table does not
+retain historical label vintages, so this is not a full point-in-time replay.
+Future work could compare rating-based and boosted-tree models with the same
+strict chronological protocol; the current UI does not claim their results.
+
+Injuries are contextual citations, not numeric model adjustments. Only
+currently active, non-deleted report signals that analysts approved and whose
+team alias is `auto_accepted` are shown. Their observation timestamps must be
+at or before the request cutoff. Explicit `affected_game_date` signals apply
+only to that UTC game date; undated signals are limited to a seven-day
+lookback and labeled. Pending aliases/signals are never silently consumed.
+
+The corrected, standalone
+[`../Sql/market_intel/002_gameday_intel.sql`](../Sql/market_intel/002_gameday_intel.sql)
+migration replaces the legacy Gameday view with a game-label/injury view and a
+separate `gameday_market_quotes` view for the latest per-book snapshots; score
+labels are never repeated across bookmaker rows. Both retain game identity,
+UTC kickoff, and sport, and injury lists are independently aggregated. The old
+view definition was removed from
+`ncaa_entity_embedding.sql` so rerunning the embedding workflow cannot restore
+the unsafe team/date join. The service does not apply the migration; have a
+database administrator review and apply it manually when desired. API queries
+currently read base tables directly and do not depend on the view.
+
+For least privilege, configure `GAMEDAY_DATABASE_USER` or
+`GAMEDAY_DATABASE_URL` for a dedicated read-only identity rather than letting
+Gameday use the analyst application's report-writer identity. A DBA can create
+a `NOLOGIN` `gameday_reader` role, grant it schema `USAGE` on `game_tracker`
+and `market_intel`, and grant column-level `SELECT` only for these fields:
+
+* `game_tracker.games`: `game_id, commence_time, sport_key, home_team, away_team`
+* `game_tracker.scores`: `game_id, home_score, away_score, completed, last_update`
+* `game_tracker.market_snapshots`: `snapshot_id, game_id, bookmaker_key, snapshot_timestamp, home_spread, home_spread_price, away_spread, away_spread_price, home_h2h_price, away_h2h_price`
+* `game_tracker.bookmakers`: `bookmaker_key, title`
+* `market_intel.injury_signals`: `signal_id, document_id, document_version, player_name, team_name, status_normalized, claim_state, confidence, evidence_quote, observed_at, report_published_at, affected_game_date, game_link_status, review_status, reviewed_at`
+* `market_intel.news_documents`: `document_id, version, title, canonical_url, source_url, publisher, is_current, deleted_at, processing_status` (not extracted or permitted text)
+* `market_intel.team_name_lookup`: `signal_team_name, review_status, candidate_rank, game_team_id, refreshed_at`
+* `market_intel.game_team_embeddings`: `team_id, team_name`
+
+Grant `gameday_reader` membership only to the dedicated runtime identity. Do
+not grant write, DDL, or embedding permissions. In local development, if the
+Gameday-specific variables are omitted, it reuses the existing
+`DATABASE_URL`/`DATABASE_USER`; the transaction remains read-only, but that
+fallback is not the recommended production privilege boundary.
 
 ## Read-only pipeline monitoring
 

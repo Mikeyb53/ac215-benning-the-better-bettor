@@ -24,6 +24,8 @@ class Settings:
     task_target_url: str | None
     task_oidc_audience: str | None
     task_service_account: str | None
+    gameday_database_user: str | None = None
+    gameday_database_url: str | None = None
     max_upload_bytes: int = 10 * 1024 * 1024
     max_pdf_pages: int = 50
     excerpt_max_chars: int = 1200
@@ -53,6 +55,8 @@ class Settings:
             task_target_url=_optional_env("TASK_TARGET_URL"),
             task_oidc_audience=_optional_env("TASK_OIDC_AUDIENCE"),
             task_service_account=_optional_env("TASK_SERVICE_ACCOUNT"),
+            gameday_database_user=_optional_env("GAMEDAY_DATABASE_USER"),
+            gameday_database_url=_optional_env("GAMEDAY_DATABASE_URL"),
             max_upload_bytes=_positive_int_env("MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
             max_pdf_pages=_positive_int_env("MAX_PDF_PAGES", 50),
             excerpt_max_chars=_positive_int_env("EXCERPT_MAX_CHARS", 1200),

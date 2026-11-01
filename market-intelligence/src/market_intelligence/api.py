@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import os
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Literal
 from typing import Protocol
@@ -41,6 +43,11 @@ from market_intelligence.deletion import (
     ReportNotFound,
 )
 from market_intelligence.gemini_client import create_gemini_client
+from market_intelligence.gameday import (
+    GamedayRepository,
+    GamedaySqlRepository,
+    build_gameday,
+)
 from market_intelligence.public_sources import (
     PublicSourceError,
     RetryableSourceError,
@@ -200,6 +207,7 @@ def create_app(
     source_evaluator: SourceEvaluationService | None = None,
     content_storage: ContentStorage | None = None,
     pipeline_repository: PipelineRepository | None = None,
+    gameday_repository: GamedayRepository | None = None,
     token_verifier: TokenVerifier = verify_google_id_token,
 ) -> FastAPI:
     runtime_settings = settings or Settings.from_env()
@@ -256,6 +264,9 @@ def create_app(
             database: Database | None = app.state.database
             if database is not None:
                 database.close()
+            gameday_database: Database | None = app.state.gameday_database
+            if gameday_database is not None and gameday_database is not database:
+                gameday_database.close()
 
     app = FastAPI(
         title="Better Bettor Market Intelligence",
@@ -272,12 +283,14 @@ def create_app(
     app.state.source_evaluator = source_evaluator
     app.state.content_storage = content_storage
     app.state.database = None
+    app.state.gameday_database = None
     app.state.pipeline_repository = pipeline_repository
+    app.state.gameday_repository = gameday_repository
 
     @app.middleware("http")
     async def private_pipeline_responses(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith("/api/v1/pipelines/"):
+        if request.url.path.startswith(("/api/v1/pipelines/", "/api/v1/gameday/")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -300,6 +313,73 @@ def create_app(
             raise HTTPException(
                 status_code=503, detail="Pipeline monitoring is temporarily unavailable."
             ) from None
+
+    def gameday_store() -> GamedayRepository:
+        if app.state.gameday_repository is None:
+            separate_identity = bool(
+                runtime_settings.gameday_database_user
+                or runtime_settings.gameday_database_url
+            )
+            if separate_identity:
+                database = app.state.gameday_database
+                if database is None:
+                    database = Database(replace(
+                        runtime_settings,
+                        database_user=(
+                            runtime_settings.gameday_database_user
+                            or runtime_settings.database_user
+                        ),
+                        database_url=runtime_settings.gameday_database_url,
+                    ))
+                    app.state.gameday_database = database
+            else:
+                database = app.state.database
+                if database is None:
+                    database = Database(runtime_settings)
+                    app.state.database = database
+            app.state.gameday_repository = GamedaySqlRepository(database)
+        return app.state.gameday_repository
+
+    def gameday_read(operation):
+        try:
+            return operation(gameday_store())
+        except HTTPException:
+            raise
+        except Exception:
+            logger.warning("Gameday read unavailable")
+            raise HTTPException(
+                status_code=503,
+                detail="Gameday intelligence is temporarily unavailable.",
+            ) from None
+
+    @app.get("/api/v1/gameday/games")
+    def gameday_games(
+        limit: int = Query(default=50, ge=1, le=100),
+        principal: Principal = Depends(require_team_member),
+    ):
+        as_of = datetime.now(timezone.utc)
+        items = gameday_read(lambda store: store.list_upcoming(as_of=as_of, limit=limit))
+        return {"as_of": as_of, "items": items, "limit": limit}
+
+    @app.get("/api/v1/gameday/games/{game_id}")
+    def gameday_game(
+        game_id: str,
+        budget: float = Query(default=100.0, ge=0.01, le=100000),
+        principal: Principal = Depends(require_team_member),
+    ):
+        if not 1 <= len(game_id) <= 64:
+            raise HTTPException(status_code=422, detail="game_id must contain 1 to 64 characters.")
+        if not math.isfinite(budget):
+            raise HTTPException(status_code=422, detail="budget must be finite and positive.")
+        as_of = datetime.now(timezone.utc)
+
+        def load(store: GamedayRepository):
+            raw = store.load_game(game_id, as_of=as_of)
+            if raw is None:
+                raise HTTPException(status_code=404, detail="Upcoming game not found.")
+            return build_gameday(raw, as_of=as_of, budget=budget)
+
+        return gameday_read(load)
 
     @app.get("/api/v1/pipelines/summary", response_model=PipelineSummaryResponse)
     def pipeline_summary(

@@ -184,3 +184,7 @@ JOIN market_intel.game_team_embeddings AS reference
 WHERE lookup.candidate_rank = 1
 ORDER BY lookup.signal_team_name, lookup.candidate_rank;
 
+-- Gameday projection moved to the corrected, independently applicable
+-- Sql/market_intel/002_gameday_intel.sql migration. Do not recreate the old
+-- team/date-based view here: it collapses game identity and multiplies
+-- independent injury joins across bookmaker snapshots.
