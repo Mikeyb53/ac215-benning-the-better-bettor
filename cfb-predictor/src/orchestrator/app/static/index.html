@@ -44,6 +44,7 @@ select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:6p
 .planform{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:12px;align-items:end}
 @media (max-width:560px){.planform{grid-template-columns:1fr 1fr}}
 
+.banner{border:1px solid var(--bad);color:var(--bad);border-radius:6px;padding:10px 14px}
 [hidden]{display:none !important}
 @media (max-width:560px){form{grid-template-columns:1fr}}
 </style>
@@ -52,6 +53,9 @@ select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:6p
 <main>
   <h1>CFB Predictor</h1>
   <p class="sub">Model score prediction compared with sportsbook lines, with a betting coach. Educational class project, not betting or financial advice.</p>
+  <p class="banner" id="paper" hidden></p>
+  <div class="card" id="codecard" hidden><label for="accesscode">Access code (needed to load predictions or save plans)</label>
+    <input id="accesscode" type="password" autocomplete="off"></div>
 
   <section class="card">
     <h2>This week's best bets</h2>
@@ -189,7 +193,8 @@ function render(req, d) {
 }
 
 async function postJSON(url, body) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const headers = { "Content-Type": "application/json", "X-Access-Code": $("accesscode").value };
+  const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
   const data = await r.json().catch(() => null);
   if (!r.ok) {
     const detail = data && data.detail ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : r.status + " " + r.statusText;
@@ -335,6 +340,17 @@ $("planbtn").addEventListener("click", async () => {
     $("planbtn").disabled = false;
   }
 });
+
+async function loadStatus() {
+  const s = await fetch("/status").then(r => r.json()).catch(() => null);
+  if (!s) return;
+  $("codecard").hidden = !s.access_code_required;
+  if (s.paper_mode) {
+    $("paper").textContent = "Paper picks only: the " + s.backtest_season + " backtest found no edge over the market, so treat these as a tracked experiment, not bets to place.";
+    $("paper").hidden = false;
+  }
+}
+loadStatus();
 
 $("weekbtn").addEventListener("click", async () => {
   $("weekbtn").disabled = true; $("board").hidden = true;

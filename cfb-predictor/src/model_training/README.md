@@ -81,6 +81,15 @@ bash scripts/run_pipeline.sh --no-promote       # a dry run: evaluate, but leave
 bash scripts/run_pipeline.sh --model rf --n-estimators 200
 ```
 
+The submit step is Python, which signs in with Application Default Credentials, not your
+`gcloud` login. On a VM those default to the VM's own service account, which can't create
+pipeline jobs, so once per machine first run (and tick every box on Google's consent page):
+
+```bash
+gcloud auth application-default login --no-launch-browser
+gcloud auth application-default set-quota-project bettor-project
+```
+
 The script builds and pushes the trainer image (tagged with the git commit), compiles
 `pipeline.py` to `pipeline.yaml`, and submits it to run as `bettor-trainer`. It needs `uv` on
 the machine you run it from (the Kubeflow and Vertex AI SDKs are in the `pipeline` dependency

@@ -11,7 +11,8 @@ from scipy.stats import norm
 
 # Configure paths (assumes artifacts are loaded locally inside the container)
 MODEL_DIR = os.getenv("MODEL_DIR", "./models/")
-GB_PATH = os.path.join(MODEL_DIR, 'gradient_boosting_model.joblib')
+# On Cloud Run, MODEL_DIR is the pipeline's production folder and MODEL_FILE is model.joblib
+GB_PATH = os.path.join(MODEL_DIR, os.getenv("MODEL_FILE", 'gradient_boosting_model.joblib'))
 
 from functools import lru_cache
 @lru_cache(maxsize=1)

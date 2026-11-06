@@ -1,11 +1,12 @@
 import logging
 from pathlib import Path
 from anthropic import AsyncAnthropic
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 # from pydantic import BaseModel
 import httpx
 import asyncio
+import secrets
 
 import datetime as dt
 import json
@@ -26,6 +27,22 @@ app = FastAPI(title="CFB Predictor Orchestrator")
 llm = AsyncAnthropic()  # reads ANTHROPIC_API_KEY from env
 
 
+def require_code(x_access_code: str = Header(default="")):
+    """Guards the endpoints that spend money or write data. Staff get the code with the URL."""
+    if config.ACCESS_CODE and not secrets.compare_digest(x_access_code.encode(), config.ACCESS_CODE.encode()):
+        raise HTTPException(401, "That access code is not right. Enter the code at the top of the page.")
+
+
+@app.on_event("startup")
+def load_vectors():
+    """With no Qdrant server (Cloud Run), refill the in-memory collection from its snapshot."""
+    if not config.QDRANT_URL:
+        try:
+            log.info("restored %d vector points", vectorstore.load_snapshot())
+        except Exception:
+            log.warning("could not restore the vector snapshot; starting empty", exc_info=True)
+
+
 @app.get("/", include_in_schema=False)
 def ui():
     return FileResponse(STATIC_DIR / "index.html")
@@ -33,6 +50,18 @@ def ui():
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/status")
+def status():
+    """What the UI needs on load: whether to ask for a code, and whether picks are paper picks."""
+    return {
+        "access_code_required": bool(config.ACCESS_CODE),
+        "paper_mode": config.PAPER_MODE,
+        "backtest_season": config.CALIBRATION.get("season"),
+        "settings": {"home_field_pts": config.HOME_FIELD_PTS, "margin_sd": config.MARGIN_SD,
+                     "model_weight": config.MODEL_WEIGHT},
+    }
 
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -44,7 +73,7 @@ class PredictRequest(BaseModel):
     refresh: bool = False   # re-run ETL before predicting
 
 
-@app.post("/predict")
+@app.post("/predict", dependencies=[Depends(require_code)])
 async def predict(req: PredictRequest):
     h, a, s = req.home_team, req.away_team, req.season
     try:
@@ -90,7 +119,7 @@ class WeekRequest(BaseModel):
     refresh: bool = False     # re-scrape CFBD stats before predicting
 
 
-@app.post("/week")
+@app.post("/week", dependencies=[Depends(require_code)])
 async def predict_week(req: WeekRequest):
     """Predict every FBS-vs-FBS game in a week and run the betting math on each."""
     try:
@@ -159,7 +188,7 @@ class LockRequest(BaseModel):
     allocation: dict    # the /allocate response being locked
 
 
-@app.post("/lock")
+@app.post("/lock", dependencies=[Depends(require_code)])
 def lock_plan(req: LockRequest):
     """Save the week's predictions, lines and stakes before kickoff. A week can be locked once."""
     plan = tracking.build_plan(req.week, req.allocation, dt.datetime.now(dt.timezone.utc), _data_version())
@@ -188,7 +217,7 @@ class GradeRequest(BaseModel):
     season: int = 2026
 
 
-@app.post("/grade")
+@app.post("/grade", dependencies=[Depends(require_code)])
 async def grade_weeks(req: GradeRequest):
     """Score every locked week that isn't fully graded yet, then return the season record."""
     now = dt.datetime.now(dt.timezone.utc)

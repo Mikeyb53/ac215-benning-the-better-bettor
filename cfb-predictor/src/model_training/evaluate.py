@@ -13,7 +13,7 @@ model yet, the candidate is promoted on the sanity check alone. Promoting copies
 model, its metadata, the calibration and the backtest report into --production-dir, after
 archiving the previous production files under <production-dir>-archive/<time>/ so a
 promotion can be rolled back. A model weight of 0 still promotes, with a warning: it is
-the honest finding that the app should not bet, and the app reads it that way.
+the honest finding that the model has no edge, and the app shows it as a paper-picks banner.
 
   python evaluate.py --model-dir outputs --backtest-dir backtest --production-dir production \
                      --output-dir evaluation --wandb-mode disabled

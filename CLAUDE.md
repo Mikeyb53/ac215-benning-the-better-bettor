@@ -57,7 +57,16 @@ Weekly workflow (no LLM call), driven from the UI's top cards:
 
 `app/storage.py` uses the GCS bucket in `GCS_BUCKET` (VM) or the local `plans_data` volume when it's empty (laptop).
 Calibration knobs live in `app/config.py`: `MARGIN_SD`, `HOME_FIELD_PTS` (the regression has no home/away feature),
-`MODEL_WEIGHT` (blend with the no-vig market probability), `SPREAD_PRICE`.
+`MODEL_WEIGHT` (blend with the no-vig market probability), `SPREAD_PRICE`. `CALIBRATION_PATH` (Cloud Run) overrides the
+first two from the pipeline's `calibration.json`; `MODEL_WEIGHT` stays 0.5 and a calibrated weight of 0 sets `PAPER_MODE`
+(a UI banner, via `GET /status`), so picks stay on as a tracked experiment.
+
+Cloud Run (`docs/cloud_run_deployment.md`, `scripts/setup_cloud_run.sh`, `scripts/deploy_cloud_run.sh`): services
+`bettor-orchestrator` (public; `ACCESS_CODE` guards `/predict`, `/week`, `/lock`, `/grade`), `bettor-etl` and
+`bettor-regression` (private; `SERVICE_AUTH=true` sends ID tokens). `cfb_data` becomes bucket `bettor-project-app-data`
+mounted at `/app/data`; the regression loads `production/model.joblib` from the ML bucket (`MODEL_DIR`, `MODEL_FILE`).
+An empty `QDRANT_URL` embeds Qdrant in the orchestrator, restored from `vector-store/snapshot.json` in the plans
+store, which is why the orchestrator runs with `--max-instances=1`.
 
 Key details:
 - etl-worker and regression-service share the `cfb_data` volume: ETL writes `complete_df.csv`, regression reads it (`DATA_PATH`).
