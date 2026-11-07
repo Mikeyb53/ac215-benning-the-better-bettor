@@ -113,5 +113,29 @@ class EmbeddedVectorStoreTests(unittest.TestCase):
             self.assertEqual(vectorstore.load_snapshot(), 0)
 
 
+class StructuredLoggingTests(unittest.TestCase):
+    def test_events_become_json_with_severity_and_fields(self):
+        import io
+        import logging
+        from app import cloud_logging
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(cloud_logging.JsonFormatter())
+        log = logging.getLogger("test-structured")
+        log.addHandler(handler)
+        self.addCleanup(log.removeHandler, handler)
+        cloud_logging.event(log, "plan_locked", "locked week 9", logging.WARNING, week=9, bets=3)
+        entry = json.loads(stream.getvalue())
+        self.assertEqual(entry, {"severity": "WARNING", "message": "locked week 9", "logger": "test-structured",
+                                 "event": "plan_locked", "week": 9, "bets": 3})
+
+    def test_an_upstream_failure_is_logged_and_becomes_a_502(self):
+        error = httpx.ConnectError("offline", request=httpx.Request("GET", "https://etl/slate"))
+        with self.assertLogs("orchestrator", "WARNING") as logs:
+            raised = main._upstream_error(error)
+        self.assertEqual(raised.status_code, 502)
+        self.assertEqual(logs.records[0].fields, {"event": "upstream_error", "url": "https://etl/slate"})
+
+
 if __name__ == "__main__":
     unittest.main()

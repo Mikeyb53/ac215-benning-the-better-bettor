@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 import httpx
 import asyncio
 import secrets
+import time
 
 import datetime as dt
 import json
@@ -19,9 +20,9 @@ from .betting import analyze, guidance_topics, rank_opportunities
 from pydantic import BaseModel, Field
 # from . import clients, config, portfolio, vectorstore
 
-from . import clients, config, portfolio, storage, tracking, vectorstore
+from . import clients, cloud_logging, config, portfolio, storage, tracking, vectorstore
 
-logging.basicConfig(level=logging.INFO)
+cloud_logging.setup()
 log = logging.getLogger("orchestrator")
 app = FastAPI(title="CFB Predictor Orchestrator")
 llm = AsyncAnthropic()  # reads ANTHROPIC_API_KEY from env
@@ -31,6 +32,17 @@ def require_code(x_access_code: str = Header(default="")):
     """Guards the endpoints that spend money or write data. Staff get the code with the URL."""
     if config.ACCESS_CODE and not secrets.compare_digest(x_access_code.encode(), config.ACCESS_CODE.encode()):
         raise HTTPException(401, "That access code is not right. Enter the code at the top of the page.")
+
+
+
+def _upstream_error(e: httpx.HTTPError) -> HTTPException:
+    """Log a failed call to another service (an alert counts these) and turn it into a 502."""
+    try:
+        url = str(e.request.url)
+    except RuntimeError:      # httpx raises when the error has no request attached
+        url = None
+    cloud_logging.event(log, "upstream_error", f"upstream service error: {e}", logging.WARNING, url=url)
+    return HTTPException(502, f"Upstream service error: {e}")
 
 
 @app.on_event("startup")
@@ -87,7 +99,7 @@ async def predict(req: PredictRequest):
         pred = await clients.regression_predict(h, a, s)
         odds = await clients.etl_odds(h, a, s)
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Upstream service error: {e}")
+        raise _upstream_error(e)
 
     analysis = analyze(h, a, pred, odds)
     topics = guidance_topics(analysis)
@@ -97,6 +109,7 @@ async def predict(req: PredictRequest):
     # home_ctx = vectorstore.search_team(h, s, q)
     away_ctx = vectorstore.search_team(a, s, q)
 
+    started = time.monotonic()
     msg = await llm.messages.create(
         model=config.ANTHROPIC_MODEL,
         max_tokens=4000,
@@ -104,6 +117,11 @@ async def predict(req: PredictRequest):
         messages=[{"role": "user", "content": build_prompt(h, a, s, pred, odds, analysis, home_ctx, away_ctx, guidance)}],
     )
     narrative = "".join(b.text for b in msg.content if b.type == "text")
+    usage = getattr(msg, "usage", None)
+    cloud_logging.event(log, "llm_call", f"LLM analysis for {a} at {h}", model=config.ANTHROPIC_MODEL,
+                        seconds=round(time.monotonic() - started, 1),
+                        input_tokens=getattr(usage, "input_tokens", None),
+                        output_tokens=getattr(usage, "output_tokens", None))
     return {
         "predicted_score": {h: pred["home_score"], a: pred["away_score"]},
         "odds": odds,
@@ -131,7 +149,7 @@ async def predict_week(req: WeekRequest):
             req.season,
         )
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Upstream service error: {e}")
+        raise _upstream_error(e)
 
     preds = {(p["home_team"], p["away_team"]): p for p in batch["predictions"]}
     games = []
@@ -147,12 +165,14 @@ async def predict_week(req: WeekRequest):
             # "betting_analysis": analyze(h, a, pred, g["odds"]) if g["odds"] else None,
             "betting_analysis": analyze(h, a, pred, g["odds"], g.get("neutral_site", False)) if g["odds"] else None,
         })
-    log.info("week %s: predicted %d games, skipped %d", slate["week"], len(games), len(batch["skipped"]))
-    # return {"season": slate["season"], "week": slate["week"], "games": games, "skipped": batch["skipped"]}
+    opportunities = rank_opportunities(games)
+    cloud_logging.event(log, "week_predicted", f"week {slate['week']}: predicted {len(games)} games, skipped {len(batch['skipped'])}",
+                        season=slate["season"], week=slate["week"], games=len(games),
+                        skipped=len(batch["skipped"]), opportunities=len(opportunities))
     return {
         "season": slate["season"],
         "week": slate["week"],
-        "opportunities": rank_opportunities(games),
+        "opportunities": opportunities,
         "games": games,
         "skipped": batch["skipped"],
     }
@@ -209,6 +229,9 @@ def lock_plan(req: LockRequest):
             pass
         except Exception:
             log.warning("could not save the stats snapshot", exc_info=True)
+    cloud_logging.event(log, "plan_locked", f"locked week {plan['week']}: {len(plan['bets'])} bets",
+                        season=plan["season"], week=plan["week"], bets=len(plan["bets"]),
+                        total_staked=plan["total_staked"])
     return {"path": path, "bets": len(plan["bets"]), "total_staked": plan["total_staked"],
             "excluded_started": plan["excluded_started"]}
 
@@ -230,8 +253,10 @@ async def grade_weeks(req: GradeRequest):
             final = await clients.etl_slate(req.season, week)
             results = tracking.grade(storage.read_json(f"{folder}/plan.json"), final["games"], now)
             storage.write_json(f"{folder}/results.json", results, overwrite=True)
+            cloud_logging.event(log, "week_graded", f"graded week {week}", season=req.season, week=week,
+                                complete=results["complete"])
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"Upstream service error: {e}")
+        raise _upstream_error(e)
     return performance(req.season)
 
 

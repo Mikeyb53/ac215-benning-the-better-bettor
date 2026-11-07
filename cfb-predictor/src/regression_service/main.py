@@ -4,6 +4,7 @@ import io
 import logging
 import os
 import threading
+import time
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -11,9 +12,10 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+import cloud_logging
 from predictor import build_matchup_distributions, predict_matchup
 
-logging.basicConfig(level=logging.INFO)
+cloud_logging.setup()
 class _HideHealth(logging.Filter):
     def filter(self, record):
         return "/health" not in record.getMessage()
@@ -117,6 +119,7 @@ def predict(req: PredictRequest):
 def predict_batch(req: BatchRequest):
     """Predict many matchups at once (no plots). A game whose team has no stats yet
     is listed under "skipped" instead of failing the whole batch."""
+    started = time.monotonic()
     df = _load_df()
     _check_season(df, req.season)
     known = set(df["Team"].unique())
@@ -129,4 +132,7 @@ def predict_batch(req: BatchRequest):
             continue
         preds_h, preds_a = predict_matchup(df, g.home_team, g.away_team)
         predictions.append(_summary(g.home_team, g.away_team, preds_h, preds_a))
+    seconds = round(time.monotonic() - started, 1)
+    cloud_logging.event(log, "batch_predicted", f"predicted {len(predictions)} games in {seconds}s, skipped {len(skipped)}",
+                        season=req.season, games=len(predictions), skipped=len(skipped), seconds=seconds)
     return {"predictions": predictions, "skipped": skipped}

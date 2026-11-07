@@ -10,6 +10,7 @@ import os
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+import cloud_logging
 import etl                              # your existing scraping code
 from documents import build_documents
 from odds import current_week, fetch_odds, fetch_slate
@@ -30,7 +31,7 @@ def make_data_version(df, season: int) -> dict:
         "scraped_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
     }
 
-logging.basicConfig(level=logging.INFO)
+cloud_logging.setup()
 class _HideHealth(logging.Filter):
     def filter(self, record):
         return "/health" not in record.getMessage()
@@ -57,7 +58,8 @@ def _scrape(season: int):
         try:
             df = etl.scrape_me_some_data(season)
         except Exception as e:
-            log.exception("scrape failed")
+            cloud_logging.event(log, "scrape_failed", f"scrape of {season} failed", logging.ERROR,
+                                exc_info=True, season=season)
             raise HTTPException(502, f"CFBD scrape failed: {e}")
     if df is None or df.empty:
         raise HTTPException(502, "CFBD returned no data")
@@ -66,7 +68,8 @@ def _scrape(season: int):
 
 def _record_version(df, season: int) -> dict:
     version = make_data_version(df, season)
-    log.info("data version %s (%d rows)", version["id"], len(df))
+    cloud_logging.event(log, "scrape_completed", f"data version {version['id']} ({len(df)} rows)",
+                        season=season, rows=len(df), data_version=version["id"])
     try:
         with open(MANIFEST_PATH, "a") as f:          # full history of scrapes
             f.write(json.dumps(version) + "\n")
@@ -128,6 +131,7 @@ def slate(season: int = 2026, week: int | None = None):
     except HTTPException:
         raise
     except Exception as e:
-        log.exception("slate failed")
+        cloud_logging.event(log, "slate_failed", f"slate for {season} week {week} failed", logging.ERROR,
+                            exc_info=True, season=season, week=week)
         raise HTTPException(502, f"CFBD games/lines request failed: {e}")
     return {"season": season, "week": week, "games": games}

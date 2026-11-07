@@ -65,6 +65,10 @@ Cloud Run (`docs/cloud_run_deployment.md`, `scripts/setup_cloud_run.sh`, `script
 `bettor-orchestrator` (public; `ACCESS_CODE` guards `/predict`, `/week`, `/lock`, `/grade`), `bettor-etl` and
 `bettor-regression` (private; `SERVICE_AUTH=true` sends ID tokens). `cfb_data` becomes bucket `bettor-project-app-data`
 mounted at `/app/data`; the regression loads `production/model.joblib` from the ML bucket (`MODEL_DIR`, `MODEL_FILE`).
+Monitoring (`docs/monitoring.md`, `scripts/setup_monitoring.sh`, `monitoring/dashboard.json`): with `LOG_FORMAT=json`
+each service's `cloud_logging.py` (one copy per service) writes JSON log lines, and `cloud_logging.event(log, name, ...)`
+adds `jsonPayload.event` plus fields that the log-based metrics and alerts count. Keep event names in sync with the
+metric filters in `setup_monitoring.sh`. All CFBD calls in the ETL go through `cfbd.py` (60 s timeout, retries).
 An empty `QDRANT_URL` embeds Qdrant in the orchestrator, restored from `vector-store/snapshot.json` in the plans
 store, which is why the orchestrator runs with `--max-instances=1`.
 

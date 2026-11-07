@@ -31,6 +31,7 @@ build() {      # service name, source folder
   docker push "$(image "$1")"
 }
 
+# LOG_FORMAT=json makes each service log structured entries (src/*/cloud_logging.py, docs/monitoring.md).
 # The options every service shares. Cloud Storage volumes need the second-generation environment.
 COMMON=(--project="$PROJECT_ID" --region="$REGION" --execution-environment=gen2 --cpu-boost
         --timeout=900 --quiet)
@@ -42,7 +43,7 @@ if wanted bettor-etl; then
   gcloud run deploy bettor-etl "${COMMON[@]}" --image="$(image bettor-etl)" --port=8001 \
     --no-allow-unauthenticated --service-account="$(account bettor-etl)" \
     --memory=1Gi --cpu=1 --max-instances=2 \
-    --set-secrets=CFBD_API_KEY=cfbd-api-key:latest \
+    --set-env-vars=LOG_FORMAT=json --set-secrets=CFBD_API_KEY=cfbd-api-key:latest \
     --add-volume="$DATA_VOLUME" --add-volume-mount=volume=data,mount-path=/app/data
 fi
 
@@ -51,7 +52,7 @@ if wanted bettor-regression; then
   gcloud run deploy bettor-regression "${COMMON[@]}" --image="$(image bettor-regression)" --port=8002 \
     --no-allow-unauthenticated --service-account="$(account bettor-regression)" \
     --memory=2Gi --cpu=2 --max-instances=2 \
-    --set-env-vars=DATA_PATH=/app/data/complete_df.csv,MODEL_DIR=/app/production,MODEL_FILE=model.joblib \
+    --set-env-vars=LOG_FORMAT=json,DATA_PATH=/app/data/complete_df.csv,MODEL_DIR=/app/production,MODEL_FILE=model.joblib \
     --add-volume="${DATA_VOLUME},readonly=true" --add-volume-mount=volume=data,mount-path=/app/data \
     --add-volume="$PRODUCTION_VOLUME" --add-volume-mount=volume=production,mount-path=/app/production
 fi
@@ -69,7 +70,7 @@ if wanted bettor-orchestrator; then
   gcloud run deploy bettor-orchestrator "${COMMON[@]}" --image="$(image bettor-orchestrator)" --port=8000 \
     --allow-unauthenticated --service-account="$(account bettor-orchestrator)" \
     --memory=2Gi --cpu=2 --max-instances=1 \
-    --set-env-vars="QDRANT_URL=,SERVICE_AUTH=true,ETL_URL=${ETL_URL},REGRESSION_URL=${REGRESSION_URL},GCS_BUCKET=${PLANS_BUCKET},ANTHROPIC_MODEL=${ANTHROPIC_MODEL},DATA_DIR=/app/data,CALIBRATION_PATH=/app/production/calibration.json" \
+    --set-env-vars="LOG_FORMAT=json,QDRANT_URL=,SERVICE_AUTH=true,ETL_URL=${ETL_URL},REGRESSION_URL=${REGRESSION_URL},GCS_BUCKET=${PLANS_BUCKET},ANTHROPIC_MODEL=${ANTHROPIC_MODEL},DATA_DIR=/app/data,CALIBRATION_PATH=/app/production/calibration.json" \
     --set-secrets=ANTHROPIC_API_KEY=anthropic-api-key:latest,ACCESS_CODE=app-access-code:latest \
     --add-volume="${DATA_VOLUME},readonly=true" --add-volume-mount=volume=data,mount-path=/app/data \
     --add-volume="$PRODUCTION_VOLUME" --add-volume-mount=volume=production,mount-path=/app/production

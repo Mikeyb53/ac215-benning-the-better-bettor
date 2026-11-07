@@ -42,6 +42,16 @@ class CfbdGetTests(unittest.TestCase):
             self.assertEqual(cfbd.cfbd_get("u", {}, {}).status_code, 503)
 
 
+class RetryLoggingTests(unittest.TestCase):
+    @patch.object(cfbd.time, "sleep")
+    def test_each_retry_is_logged_as_a_cfbd_retry_event(self, sleep):
+        with patch.object(cfbd.requests, "get", side_effect=[response(503), response(200)]), \
+                self.assertLogs("etl_worker", "WARNING") as logs:
+            cfbd.cfbd_get("u", {}, {})
+        self.assertEqual(logs.records[0].fields, {"event": "cfbd_retry", "url": "u", "attempt": 1,
+                                                  "problem": "status code 503"})
+
+
 class OddsTests(unittest.TestCase):
     @patch.object(cfbd.time, "sleep")
     def test_slate_lookups_retry_a_slow_cfbd_too(self, sleep):
