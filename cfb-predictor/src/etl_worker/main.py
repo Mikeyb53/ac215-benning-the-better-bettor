@@ -8,7 +8,7 @@ import json
 import os
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import cloud_logging
 import etl                              # your existing scraping code
@@ -38,16 +38,19 @@ class _HideHealth(logging.Filter):
 
 logging.getLogger("uvicorn.access").addFilter(_HideHealth())
 log = logging.getLogger("etl_worker")
-app = FastAPI(title="ETL Worker")
+app = FastAPI(title="Better Bettor ETL Worker", version="3.0.0", description=(
+    "Scrapes College Football Data (CFBD) stats into `complete_df.csv` for the regression service, "
+    "builds the text chunks the orchestrator embeds, and looks up games and betting lines. "
+    "Private service: on Cloud Run only the orchestrator's service account may call it. To browse these docs there, run `gcloud run services proxy bettor-etl --region=us-central1 --port=8001` and open http://localhost:8001/docs. With docker compose, open http://localhost:8001/docs."))
 _scrape_lock = threading.Lock()         # one scrape/CSV write at a time
 
 
 class IngestRequest(BaseModel):
-    teams: list[str]
-    season: int = 2026
+    teams: list[str] = Field(description="Teams to build documents for, CFBD spelling", examples=[["Ohio State", "Michigan"]])
+    season: int = Field(2026, description="Season to scrape")
 
 
-@app.get("/health")
+@app.get("/health", summary="Liveness check")
 def health():
     return {"status": "ok"}
 
@@ -80,7 +83,7 @@ def _record_version(df, season: int) -> dict:
     return version
 
 
-@app.post("/ingest")
+@app.post("/ingest", summary="Re-scrape CFBD and return documents for some teams")
 def ingest(req: IngestRequest):
     """Re-scrape CFBD (refreshing complete_df.csv for the regression service)
     and return text documents for the requested teams."""
@@ -98,18 +101,19 @@ def ingest(req: IngestRequest):
 
 
 class RefreshRequest(BaseModel):
-    season: int = 2026
+    season: int = Field(2026, description="Season to scrape")
 
 
-@app.post("/refresh")
+@app.post("/refresh", summary="Re-scrape CFBD for every team")
 def refresh(req: RefreshRequest):
     """Re-scrape CFBD for every team without building documents (used by the weekly slate)."""
     df = _scrape(req.season)
     return {"rows": len(df), "data_version": _record_version(df, req.season)}
 
 
-@app.get("/odds")
+@app.get("/odds", summary="Betting lines for one game")
 def odds(home: str, away: str, season: int = 2026):
+    """The consensus spread, total and moneylines for `away` at `home` (CFBD spelling)."""
     try:
         result = fetch_odds(home, away, season)
     except Exception as e:
@@ -119,7 +123,7 @@ def odds(home: str, away: str, season: int = 2026):
         raise HTTPException(404, f"No betting lines found for {away} at {home} in {season}")
     return result
 
-@app.get("/slate")
+@app.get("/slate", summary="A week's games, lines and final scores")
 def slate(season: int = 2026, week: int | None = None):
     """FBS-vs-FBS games and lines for one week; defaults to the upcoming week."""
     try:

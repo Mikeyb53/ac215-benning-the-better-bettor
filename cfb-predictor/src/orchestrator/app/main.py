@@ -1,8 +1,9 @@
 import logging
 from pathlib import Path
 from anthropic import AsyncAnthropic
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query, Security
 from fastapi.responses import FileResponse
+from fastapi.security import APIKeyHeader
 # from pydantic import BaseModel
 import httpx
 import asyncio
@@ -24,12 +25,42 @@ from . import clients, cloud_logging, config, portfolio, storage, tracking, vect
 
 cloud_logging.setup()
 log = logging.getLogger("orchestrator")
-app = FastAPI(title="CFB Predictor Orchestrator")
+API_DESCRIPTION = """
+The public API behind The Better Bettor's web page. It predicts college football scores, compares them
+with sportsbook lines, and tracks a weekly betting plan against the real results.
+
+**Access code.** Endpoints that call the LLM or write data need the `X-Access-Code` header when the
+server has a code set (it does on Cloud Run). On this page, click **Authorize** and enter the code.
+
+**Typical weekly flow:** `POST /week` → `POST /allocate` → `POST /lock` (before kickoff) →
+`POST /grade` (after the games) → `GET /performance`.
+
+Team names must match the CFBD spelling exactly, e.g. `Ohio State`, `Texas A&M`, `Miami`.
+The 2025 backtest found no edge over the closing line, so picks are paper picks (see `GET /status`).
+"""
+
+TAGS = [
+    {"name": "Service", "description": "Health and the settings the web page needs on load."},
+    {"name": "Matchup", "description": "One game: prediction, line comparison and an LLM analysis."},
+    {"name": "Weekly plan", "description": "Every game in a week, suggested stakes, and a locked plan."},
+    {"name": "Tracking", "description": "Grading locked plans against final scores and closing lines."},
+]
+
+GUARDED = {401: {"description": "Missing or wrong `X-Access-Code`"},
+           502: {"description": "The ETL or regression service (or CFBD behind it) failed"}}
+
+app = FastAPI(title="The Better Bettor API", version="3.0.0", description=API_DESCRIPTION,
+              openapi_tags=TAGS)
 llm = AsyncAnthropic()  # reads ANTHROPIC_API_KEY from env
 
 
-def require_code(x_access_code: str = Header(default="")):
+access_code_header = APIKeyHeader(name="X-Access-Code", auto_error=False,
+                                  description="The team's access code (required when the server has one set)")
+
+
+def require_code(x_access_code: str | None = Security(access_code_header)):
     """Guards the endpoints that spend money or write data. Staff get the code with the URL."""
+    x_access_code = x_access_code or ""
     if config.ACCESS_CODE and not secrets.compare_digest(x_access_code.encode(), config.ACCESS_CODE.encode()):
         raise HTTPException(401, "That access code is not right. Enter the code at the top of the page.")
 
@@ -59,14 +90,16 @@ def load_vectors():
 def ui():
     return FileResponse(STATIC_DIR / "index.html")
 
-@app.get("/health")
+@app.get("/health", tags=["Service"], summary="Liveness check")
 def health():
+    """Returns `{"status": "ok"}` when the service is up. The uptime check calls this."""
     return {"status": "ok"}
 
 
-@app.get("/status")
+@app.get("/status", tags=["Service"], summary="App settings and paper mode")
 def status():
-    """What the UI needs on load: whether to ask for a code, and whether picks are paper picks."""
+    """What the web page needs on load: whether to ask for a code, whether picks are paper picks
+    (the backtest's calibrated model weight was 0), and the calibration in use."""
     return {
         "access_code_required": bool(config.ACCESS_CODE),
         "paper_mode": config.PAPER_MODE,
@@ -79,14 +112,22 @@ def status():
 STATIC_DIR = Path(__file__).parent / "static"
 
 class PredictRequest(BaseModel):
-    home_team: str
-    away_team: str
-    season: int = 2026
-    refresh: bool = False   # re-run ETL before predicting
+    home_team: str = Field(description="Home team, CFBD spelling", examples=["Ohio State"])
+    away_team: str = Field(description="Away team, CFBD spelling", examples=["Michigan"])
+    season: int = Field(2026, description="Season whose stats feed the prediction")
+    refresh: bool = Field(False, description="Re-scrape CFBD and re-embed both teams' stats first "
+                                             "(needed once on an empty vector store; takes a few minutes)")
 
 
-@app.post("/predict", dependencies=[Depends(require_code)])
+@app.post("/predict", dependencies=[Depends(require_code)], tags=["Matchup"],
+          summary="Predict one game and write an LLM analysis", responses=GUARDED)
 async def predict(req: PredictRequest):
+    """Predicts both scores (the median of a Monte Carlo simulation), compares them with the betting
+    line, retrieves both teams' stats and betting guidance from the vector store, and asks the LLM
+    for an analysis with a "betting coach" section. One call costs one LLM request.
+
+    Returns `predicted_score`, `odds`, `betting_analysis` (edge, probabilities and expected value per
+    market), `narrative` (Markdown), `coach_topics` and `plot_png_base64` (the score distributions)."""
     h, a, s = req.home_team, req.away_team, req.season
     try:
         if req.refresh:
@@ -132,14 +173,19 @@ async def predict(req: PredictRequest):
     }
 
 class WeekRequest(BaseModel):
-    season: int = 2026
-    week: int | None = None   # None = the upcoming week
-    refresh: bool = False     # re-scrape CFBD stats before predicting
+    season: int = Field(2026, description="Season")
+    week: int | None = Field(None, description="Week number; leave it out for the upcoming week", examples=[10])
+    refresh: bool = Field(False, description="Re-scrape CFBD stats before predicting (a few minutes)")
 
 
-@app.post("/week", dependencies=[Depends(require_code)])
+@app.post("/week", dependencies=[Depends(require_code)], tags=["Weekly plan"],
+          summary="Predict every game in a week and rank the bets", responses=GUARDED)
 async def predict_week(req: WeekRequest):
-    """Predict every FBS-vs-FBS game in a week and run the betting math on each."""
+    """Predicts every FBS-vs-FBS game in a week and runs the betting math on each (no LLM call).
+
+    Returns `games` (prediction, 50% ranges, best line and analysis per game), `opportunities`
+    (at most one bet per game with enough expected value, caution games last; pass this list to
+    `/allocate`) and `skipped` (games with a team that has no stats yet)."""
     try:
         if req.refresh:
             await clients.etl_refresh(req.season)
@@ -179,17 +225,19 @@ async def predict_week(req: WeekRequest):
 
 
 class AllocateRequest(BaseModel):
-    bankroll: float = Field(gt=0)
-    opportunities: list[dict]                            # the "opportunities" list from /week
-    kelly_multiplier: float = Field(0.25, gt=0, le=1)    # 0.25 = quarter Kelly
-    max_bet_pct: float = Field(0.03, gt=0, le=1)         # cap on any single bet
-    max_total_pct: float = Field(0.15, gt=0, le=1)       # cap on the whole week
-    include_caution: bool = False                        # stake caution-flagged games too
+    bankroll: float = Field(gt=0, description="Money set aside for betting, in dollars", examples=[1000])
+    opportunities: list[dict] = Field(description='The "opportunities" list from `/week`')
+    kelly_multiplier: float = Field(0.25, gt=0, le=1, description="Fraction of the Kelly stake (0.25 = quarter Kelly)")
+    max_bet_pct: float = Field(0.03, gt=0, le=1, description="Cap on any single bet, as a fraction of the bankroll")
+    max_total_pct: float = Field(0.15, gt=0, le=1, description="Cap on the whole week, as a fraction of the bankroll")
+    include_caution: bool = Field(False, description="Stake caution-flagged games too")
 
 
-@app.post("/allocate")
+@app.post("/allocate", tags=["Weekly plan"], summary="Suggest stakes for the week's bets")
 def allocate(req: AllocateRequest):
-    """Suggest how to spread a bankroll across the week's opportunities."""
+    """Suggests how to spread a bankroll across the week's opportunities: fractional Kelly stakes
+    with per-bet and weekly caps, plus a seeded Monte Carlo summary of the week's outcomes.
+    Stateless and free: nothing is saved and no other service is called."""
     return portfolio.allocate(req.opportunities, req.bankroll, req.kelly_multiplier,
                               req.max_bet_pct, req.max_total_pct, req.include_caution)
 
@@ -204,13 +252,17 @@ def _data_version() -> dict | None:
 
 
 class LockRequest(BaseModel):
-    week: dict          # the /week response the plan was built from
-    allocation: dict    # the /allocate response being locked
+    week: dict = Field(description="The `/week` response the plan was built from")
+    allocation: dict = Field(description="The `/allocate` response being locked")
 
 
-@app.post("/lock", dependencies=[Depends(require_code)])
+@app.post("/lock", dependencies=[Depends(require_code)], tags=["Weekly plan"],
+          summary="Save the week's plan before kickoff",
+          responses={**GUARDED, 409: {"description": "This week is already locked"}})
 def lock_plan(req: LockRequest):
-    """Save the week's predictions, lines and stakes before kickoff. A week can be locked once."""
+    """Saves every game's prediction and line plus the stakes, write-once, to
+    `weeks/<season>/week-NN/plan.json` in the plans bucket. Games that already kicked off are
+    dropped. A week can be locked once, so the record can't be edited after the fact."""
     plan = tracking.build_plan(req.week, req.allocation, dt.datetime.now(dt.timezone.utc), _data_version())
     path = f"{tracking.week_dir(plan['season'], plan['week'])}/plan.json"
     try:
@@ -237,12 +289,15 @@ def lock_plan(req: LockRequest):
 
 
 class GradeRequest(BaseModel):
-    season: int = 2026
+    season: int = Field(2026, description="Season whose locked weeks to grade")
 
 
-@app.post("/grade", dependencies=[Depends(require_code)])
+@app.post("/grade", dependencies=[Depends(require_code)], tags=["Tracking"],
+          summary="Grade locked weeks against the final scores", responses=GUARDED)
 async def grade_weeks(req: GradeRequest):
-    """Score every locked week that isn't fully graded yet, then return the season record."""
+    """Grades every locked week that isn't fully graded yet: each bet's result and profit,
+    closing-line value, and the model's error next to the market's. Saves `results.json` per week
+    and returns the same season record as `GET /performance`."""
     now = dt.datetime.now(dt.timezone.utc)
     try:
         for week in tracking.locked_weeks(storage.list_paths(f"weeks/{req.season}/")):
@@ -260,9 +315,11 @@ async def grade_weeks(req: GradeRequest):
     return performance(req.season)
 
 
-@app.get("/performance")
-def performance(season: int = 2026):
-    """The season's record from the stored plans and results (reads only)."""
+@app.get("/performance", tags=["Tracking"], summary="Season record so far",
+         responses={502: {"description": "The plans bucket could not be read"}})
+def performance(season: int = Query(2026, description="Season")):
+    """The season's record from the stored plans and results: bets, profit, ROI, closing-line value
+    and model-vs-market error, overall and per week. Reads only."""
     try:
         paths = storage.list_paths(f"weeks/{season}/")
         plans, results = {}, {}

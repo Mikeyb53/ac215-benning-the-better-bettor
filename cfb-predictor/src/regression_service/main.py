@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import cloud_logging
 from predictor import build_matchup_distributions, predict_matchup
@@ -22,7 +22,10 @@ class _HideHealth(logging.Filter):
 
 logging.getLogger("uvicorn.access").addFilter(_HideHealth())
 log = logging.getLogger("regression")
-app = FastAPI(title="Regression Service")
+app = FastAPI(title="Better Bettor Regression Service", version="3.0.0", description=(
+    "Predicts both teams' scores with the promoted gradient-boosting model, by Monte Carlo sampling "
+    "each team's game stats, and returns medians, 50% ranges and an optional distribution plot. "
+    "Private service: on Cloud Run only the orchestrator's service account may call it. To browse these docs there, run `gcloud run services proxy bettor-regression --region=us-central1 --port=8002` and open http://localhost:8002/docs. With docker compose, open http://localhost:8002/docs."))
 
 DATA_PATH = os.getenv("DATA_PATH", "/app/data/complete_df.csv")
 _lock = threading.Lock()                 # matplotlib's pyplot isn't thread-safe
@@ -30,20 +33,20 @@ _cache = {"mtime": None, "df": None}
 
 
 class PredictRequest(BaseModel):
-    home_team: str
-    away_team: str
-    season: int = 2026
-    include_plot: bool = True
+    home_team: str = Field(description="Home team, CFBD spelling", examples=["Ohio State"])
+    away_team: str = Field(description="Away team, CFBD spelling", examples=["Michigan"])
+    season: int = Field(2026, description="Season whose stats are sampled")
+    include_plot: bool = Field(True, description="Also return the score distributions as a base64 PNG")
 
 
 class Matchup(BaseModel):
-    home_team: str
-    away_team: str
+    home_team: str = Field(description="Home team, CFBD spelling")
+    away_team: str = Field(description="Away team, CFBD spelling")
 
 
 class BatchRequest(BaseModel):
-    season: int = 2026
-    games: list[Matchup]
+    season: int = Field(2026, description="Season whose stats are sampled")
+    games: list[Matchup] = Field(description="The matchups to predict")
 
 
 def _load_df() -> pd.DataFrame:
@@ -60,7 +63,7 @@ def _load_df() -> pd.DataFrame:
     return _cache["df"]
 
 
-@app.get("/health")
+@app.get("/health", summary="Liveness check")
 def health():
     return {"status": "ok"}
 
@@ -82,8 +85,10 @@ def _summary(home: str, away: str, preds_h, preds_a) -> dict:
     }
 
 
-@app.post("/predict")
+@app.post("/predict", summary="Predict one game, with a plot")
 def predict(req: PredictRequest):
+    """Median scores and 50% ranges for both teams. 404 for an unknown team, 400 for a season
+    not in the data, 503 before the ETL has written any data."""
     df = _load_df()
     _check_season(df, req.season)
     # if not (df["Season"] == req.season).any():
@@ -115,7 +120,7 @@ def predict(req: PredictRequest):
     #     "plot_png_base64": plot_b64,
     # }
 
-@app.post("/predict_batch")
+@app.post("/predict_batch", summary="Predict many games at once")
 def predict_batch(req: BatchRequest):
     """Predict many matchups at once (no plots). A game whose team has no stats yet
     is listed under "skipped" instead of failing the whole batch."""
