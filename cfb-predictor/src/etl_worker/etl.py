@@ -1,9 +1,11 @@
 """et.py scrapes and merges 3 datatables from collegefootballdata.com
 data is returned as a dataframe named complete_df"""
 
-import requests
 import os
+import time
+
 import pandas as pd
+import requests
 
 # 1. Configuration & External Environment Extraction
 CFBD_API_KEY = os.getenv("CFBD_API_KEY")
@@ -11,6 +13,26 @@ if not CFBD_API_KEY:
     raise ValueError("CRITICAL: CFBD_API_KEY environmental variable is missing!")
 
 CURRENT_SEASON = 2026
+CFBD_TIMEOUT = 60      # seconds; a whole season of game stats can take CFBD a while to send
+CFBD_ATTEMPTS = 3
+
+
+def cfbd_get(url, headers, params):
+    """requests.get with a longer timeout and a few retries, so one slow or failed CFBD
+    response doesn't sink the whole scrape. Returns the last response for the caller to check."""
+    for attempt in range(1, CFBD_ATTEMPTS + 1):
+        try:
+            response = requests.get(url, headers=headers, params=params, timeout=CFBD_TIMEOUT)
+            if response.status_code < 500 or attempt == CFBD_ATTEMPTS:
+                return response
+            problem = f'status code {response.status_code}'
+        except requests.exceptions.RequestException as e:
+            if attempt == CFBD_ATTEMPTS:
+                raise
+            problem = str(e)
+        print(f'CFBD request to {url} failed ({problem}); retrying in {5 * attempt}s '
+              f'(attempt {attempt} of {CFBD_ATTEMPTS})')
+        time.sleep(5 * attempt)
 
 # Pull Table 1: Advanced Team Stats Aggregated by Game
 def get_season_advanced_stats_api(year: int = 2026):
@@ -23,12 +45,7 @@ def get_season_advanced_stats_api(year: int = 2026):
         'year': year
     }
     try:
-        response = requests.get(
-            url, 
-            headers = headers, 
-            params = params, 
-            timeout = 15
-            )
+        response = cfbd_get(url, headers, params)
         if response.status_code == 200:
             print('CFBD Table 1 Successfully Downloaded')
             df_table_1 = pd.DataFrame(response.json())
@@ -93,12 +110,7 @@ def get_historical_game_data_api(year: int = 2026):
         'year': year
     }
     try:
-        response = requests.get(
-            url, 
-            headers = headers, 
-            params = params, 
-            timeout = 15
-            )
+        response = cfbd_get(url, headers, params)
         if response.status_code == 200:
             print('CFBD Table 2 Successfully Downloaded')
 
@@ -139,12 +151,7 @@ def get_ppa_game_data_api(year: int = 2026):
         'year': year
     }
     try:
-        response = requests.get(
-            url, 
-            headers = headers, 
-            params = params, 
-            timeout = 15
-            )
+        response = cfbd_get(url, headers, params)
         if response.status_code == 200:
             print('CFBD Table 3 Successfully Downloaded')
             df_table_3 = pd.DataFrame(response.json())
@@ -180,6 +187,11 @@ def scrape_me_some_data(year: int = 2026):
     df_table_1 = get_season_advanced_stats_api(year)
     df_table_2 = get_historical_game_data_api(year)
     df_table_3 = get_ppa_game_data_api(year)
+
+    # Each download returns an empty table when it fails; stop with a clear reason, not a KeyError
+    for name, table in (('advanced game stats', df_table_1), ('games', df_table_2), ('game PPA', df_table_3)):
+        if table.empty:
+            raise RuntimeError(f'CFBD {name} download failed (the log above says why); try again in a minute')
 
     merged_df = pd.merge(
         df_table_1, df_table_3, 
