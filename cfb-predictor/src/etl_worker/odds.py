@@ -2,7 +2,7 @@
 import datetime as dt
 import os
 
-import requests
+from cfbd import cfbd_get
 
 CFBD_API_KEY = os.getenv("CFBD_API_KEY")
 CFBD_URL = "https://api.collegefootballdata.com"
@@ -10,12 +10,8 @@ PREFERRED = ["DraftKings", "FanDuel"]   # providers to prefer, in order
 
 
 def _get(path: str, **params) -> list[dict]:
-    r = requests.get(
-        f"{CFBD_URL}{path}",
-        headers={"Authorization": f"Bearer {CFBD_API_KEY}", "accept": "application/json"},
-        params=params,
-        timeout=20,
-    )
+    headers = {"Authorization": f"Bearer {CFBD_API_KEY}", "accept": "application/json"}
+    r = cfbd_get(f"{CFBD_URL}{path}", headers, params)
     r.raise_for_status()
     return r.json()
 

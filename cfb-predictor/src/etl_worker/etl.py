@@ -2,10 +2,10 @@
 data is returned as a dataframe named complete_df"""
 
 import os
-import time
 
 import pandas as pd
-import requests
+
+from cfbd import cfbd_get
 
 # 1. Configuration & External Environment Extraction
 CFBD_API_KEY = os.getenv("CFBD_API_KEY")
@@ -13,26 +13,6 @@ if not CFBD_API_KEY:
     raise ValueError("CRITICAL: CFBD_API_KEY environmental variable is missing!")
 
 CURRENT_SEASON = 2026
-CFBD_TIMEOUT = 60      # seconds; a whole season of game stats can take CFBD a while to send
-CFBD_ATTEMPTS = 3
-
-
-def cfbd_get(url, headers, params):
-    """requests.get with a longer timeout and a few retries, so one slow or failed CFBD
-    response doesn't sink the whole scrape. Returns the last response for the caller to check."""
-    for attempt in range(1, CFBD_ATTEMPTS + 1):
-        try:
-            response = requests.get(url, headers=headers, params=params, timeout=CFBD_TIMEOUT)
-            if response.status_code < 500 or attempt == CFBD_ATTEMPTS:
-                return response
-            problem = f'status code {response.status_code}'
-        except requests.exceptions.RequestException as e:
-            if attempt == CFBD_ATTEMPTS:
-                raise
-            problem = str(e)
-        print(f'CFBD request to {url} failed ({problem}); retrying in {5 * attempt}s '
-              f'(attempt {attempt} of {CFBD_ATTEMPTS})')
-        time.sleep(5 * attempt)
 
 # Pull Table 1: Advanced Team Stats Aggregated by Game
 def get_season_advanced_stats_api(year: int = 2026):
