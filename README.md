@@ -1,336 +1,309 @@
 ## The Better Bettor
-# Milestone 2: MLOps Infrastructure
+# Milestone 3: Training, Deployment and Operations in Google Cloud
 
 Course: AC215/E115  |  Fall 2026
 
 Team: Liwei Li   |  Dilzafer Singh  |  Michael Benning
 
-The "Better Bettor" is a containerized pipeline that predicts college football scores using the most recently published statistical data, compares them with real-time online sportsbook
-lines, retrieves the key supporting stats from a vector database, and produces a written analysis with a
-"betting coach" section.
+The "Better Bettor" predicts college football scores using the most recently published statistical data, compares them with online sportsbook lines, retrieves the key supporting stats from a vector database, and produces a written analysis with a "betting coach" section. It also builds a weekly betting plan across every game on the schedule and grades that plan against the real results.
 
 The popularity of wagering on collegiate and professional sports has exploded.  According to the [NCAA](https://www.ncaa.org/media-center-ncaa-releases-sports-wagering-survey-data/), 58% of 18–22-year-olds have engaged in at least one sports betting activity, and on college campuses, over 67% of students are bettors.  In 2024, over [$10 billion](https://www.collegefootballpoll.com/news/why-betting-on-college-football-has-become-more-popular-than-ever-before/) was wagered on college football alone.
 
+**The live app:** https://bettor-orchestrator-541963950064.us-central1.run.app (the access code needed for predictions is shared with course staff separately).
+The Milestone 2 write-up is preserved in [cfb-predictor/docs/milestone2/README.md](cfb-predictor/docs/milestone2/README.md).
+
 ## Contents
 
-- [1. Architecture](#1-architecture)
-- [2. Virtual Environment Setup (Google Cloud VM)](#2-virtual-environment-setup-google-cloud-vm)
-- [3. Pipeline Run Instructions](#3-pipeline-run-instructions)
-- [4. Data and Version Tracking](#4-data-and-version-tracking)
-- [5. RAG Pipeline](#5-rag-pipeline)
-- [6. Service Tests](#6-service-tests)
-- [7. End-to-End Evidence](#7-end-to-end-evidence)
-- [8. Application Mock-up and Skeleton](#8-application-mock-up-and-skeleton)
-- [9. Notes & Limitations](#9-notes--limitations)
+- [1. Milestone 3 at a Glance](#1-milestone-3-at-a-glance)
+- [2. Architecture](#2-architecture)
+- [3. Model Training with Weights & Biases on Vertex AI](#3-model-training-with-weights--biases-on-vertex-ai)
+- [4. Vertex AI Pipeline and the Backtest](#4-vertex-ai-pipeline-and-the-backtest)
+- [5. Serverless Deployment on Cloud Run](#5-serverless-deployment-on-cloud-run)
+- [6. Production Monitoring](#6-production-monitoring)
+- [7. API Documentation and Tests](#7-api-documentation-and-tests)
+- [8. Running the App Locally](#8-running-the-app-locally)
+- [9. Notes, Limitations and Next Steps](#9-notes-limitations-and-next-steps)
 
-## 1. Architecture
+## 1. Milestone 3 at a Glance
 
-The schematics and accompanying table below describe at a high-level, the architecture of the pipeline.  At this stage of development maturity, the application might be best characterized as a deterministic workflow executed by the *orchestrator* service.
+| Objective | What was built | Details |
+|---|---|---|
+| Experiment tracking and cloud training | A reproducible trainer container that logs every run (settings, metrics, charts, dataset and model) to Weights & Biases and runs as a Vertex AI custom job | [Section 3](#3-model-training-with-weights--biases-on-vertex-ai), [model_training/README.md](cfb-predictor/src/model_training/README.md) |
+| Serverless deployment | The three app services on Cloud Run, scaling to zero, with private service-to-service calls, secrets in Secret Manager and data in Cloud Storage | [Section 5](#5-serverless-deployment-on-cloud-run), [cloud_run_deployment.md](cfb-predictor/docs/cloud_run_deployment.md) |
+| ML pipeline | A four-step Vertex AI Pipeline: prepare → train → backtest → evaluate, which promotes a model to production only if it passes its checks | [Section 4](#4-vertex-ai-pipeline-and-the-backtest) |
+| Monitoring | Structured logs, five log-based metrics, an uptime check, three email alerts and a dashboard in Cloud Monitoring | [Section 6](#6-production-monitoring), [monitoring.md](cfb-predictor/docs/monitoring.md) |
+| Documented and tested API | OpenAPI (Swagger) documentation for all three services, 93 automated tests, and GitHub Actions running them on every push | [Section 7](#7-api-documentation-and-tests), [api.md](cfb-predictor/docs/api.md) |
 
-Continued development will add not only incremental data (e.g., real-time player injury reporting), but will focus on enabling **Better Bettors** to consider a *portfolio* of upcoming college football betting opportunities and discern **sharp** betting strategies from **square** strategies.  This level of functionality requires decision-making facilitated by the application's LLM and might be appropriately characterized as *agentic*.
+The app itself also grew since Milestone 2. Besides the single-game analysis, the **weekly workflow** predicts every FBS-vs-FBS game in a week, ranks the betting opportunities, suggests stakes with fractional Kelly sizing, locks the plan before kickoff, and grades it afterwards against final scores and closing lines.
 
-The schematic below visually identifies the pipeline's four containers and presents the `.yml` file.
+## 2. Architecture
 
-![alt text](cfb-predictor/docs/milestone2/image-1.png)
+In Milestone 2, the app ran as four Docker Compose containers on a single VM. In Milestone 3, the same code runs serverless on Cloud Run, and the model it serves now comes from a training pipeline instead of a notebook.
 
-The aforementioned *orchestrator* service calls the *etl-worker* to scrape and parse the historical and betting data required, and passes that information to the *regression-service* to execute a Monte Carlo simulation and probabalistic prediction and produce plots visually illustrating the range and frequency of likely outcomes.
+```mermaid
+flowchart LR
+    user([Browser]) -->|HTTPS| orch
 
+    subgraph run[Cloud Run]
+        orch[bettor-orchestrator<br/>UI + API + in-memory Qdrant]
+        etl[bettor-etl<br/>private]
+        reg[bettor-regression<br/>private]
+    end
 
-| Service (compose name) | Folder | Role | Port |
+    orch -->|ID token| etl
+    orch -->|ID token| reg
+    orch --> llm[Anthropic API]
+    etl --> cfbd[CFBD API]
+
+    subgraph gcs[Cloud Storage]
+        data[(app-data<br/>season stats)]
+        plans[(weekly-plans<br/>plans, results,<br/>vector snapshot)]
+        prod[(ml/production<br/>model + calibration)]
+    end
+
+    etl -->|writes| data
+    reg -->|reads| data
+    reg -->|reads| prod
+    orch -->|reads| prod
+    orch <--> plans
+
+    subgraph vertex[Vertex AI Pipeline]
+        p1[prepare] --> p2[train] --> p3[backtest] --> p4[evaluate]
+    end
+    p2 -.->|runs and artifacts| wandb[Weights & Biases]
+    p4 -->|promotes| prod
+```
+
+| Cloud Run service | Folder | Access | Role |
 |---|---|---|---|
-| orchestrator | `src/orchestrator/` | FastAPI app and UI. Coordinates ETL, regression, retrieval, and the LLM call | 8000 |
-| etl-worker | `src/etl_worker/` | Scrapes CFBD, writes `complete_df.csv`, builds text chunks, fetches betting lines | 8001 |
-| regression-service | `src/regression_service/` | Serves score predictions and the Monte Carlo plot | 8002 |
-| vector-db | `src/vector_db/` | Official Qdrant image (pinned `v1.12.4`), data kept in the `qdrant_data` volume | 6333 |
+| `bettor-orchestrator` | `cfb-predictor/src/orchestrator/` | Public; the costly endpoints need an access code | Web page and API; coordinates the other services, the vector search and the LLM call |
+| `bettor-etl` | `cfb-predictor/src/etl_worker/` | Private | Scrapes CFBD stats, builds text chunks, fetches games and betting lines |
+| `bettor-regression` | `cfb-predictor/src/regression_service/` | Private | Monte Carlo score predictions from the promoted model |
 
-Each Python service has its own `Dockerfile`, `pyproject.toml`, and `uv.lock` (dependencies managed
-with `uv`, installed with `uv sync --frozen`). `vector_db` has no Python code, so it has no
-`pyproject.toml`; its only dependency is the pinned Docker image.
+What changed moving from Compose to Cloud Run:
 
-The image below identifies the individual code scripts executed by the four individual containers and provides a short summary of functionality.
+- **Shared data.** The `cfb_data` Docker volume became the bucket `gs://bettor-project-app-data`, mounted at the same path in each service, so the code did not change.
+- **Vector database.** There is no separate Qdrant server. Qdrant runs in memory inside the orchestrator and is restored at startup from a snapshot in the plans bucket. That is why the orchestrator runs as a single instance.
+- **The model.** The regression service loads whatever the pipeline last promoted to `gs://bettor-project-ml/production/`, rather than a model file baked into the image.
+- **Security.** The ETL and regression services accept calls only from the orchestrator's service account (Google ID tokens). API keys and the access code live in Secret Manager.
 
-![alt text](cfb-predictor/docs/milestone2/image-2.png)
+## 3. Model Training with Weights & Biases on Vertex AI
 
-## 2. Virtual Environment Setup (Google Cloud VM)
+The Milestone 2 model was trained in a Jupyter notebook. For Milestone 3, that notebook became a script, `train.py`, packaged in a container (`cfb-predictor/src/model_training/`) that runs the same way on a laptop, as a Vertex AI custom job, or as a step of the pipeline.
 
-As the screenshots below indicate, the pipeline was successfully tested and run using a Google cloud virtual machine instance.
+**What the model learns.** Each training row is one team in one game (12,257 rows, 2018–2025). A gradient-boosting regressor predicts that team's points from 68 game statistics (success rate, explosiveness, predicted points added and others). At prediction time, the regression service feeds it Monte Carlo samples of each team's games this season.
 
-- Compute Engine instance: e2-standard-2 (2 vCPUs, 8 GB Memory), Ubuntu 2204, 30 GB disk: ![gcp VM](cfb-predictor/docs/milestone2/images/gcp_vm_snap.png)
-- Install Docker: `curl -fsSL https://get.docker.com | sudo sh`, then `sudo usermod -aG docker $USER`
-  and reconnect
-- Firewall: no public ports opened; the app is reached through an SSH tunnel
-  (`gcloud compute ssh VM_NAME -- -L 8000:localhost:8000`)
-- Screenshot of the running instance: ![Running VM](cfb-predictor/docs/milestone2/images/Picture1.png)
+**What every run records in W&B** (project `better-bettor`):
 
+| Where | What |
+|---|---|
+| Run config | Every training argument, the data's sha256 fingerprint, row counts, seasons, the git commit, the scikit-learn version |
+| Metrics | Train and test MAE, RMSE, R², residual standard deviation |
+| Charts | Top 20 feature importances |
+| Artifacts | The dataset it read (`cfb-team-games`) and the model it produced (`points-model-gb`) |
 
-## 3. Pipeline Run Instructions
+The model is tested on a whole held-out season (2025), not a random 20% of rows, so it is judged on games later than anything it trained on.
 
-Running the application requires three elements: 
-- Docker with Compose
-- *collegefootballdata.com* API key
-- Anthropic API key
+| | Test MAE (points) | Test RMSE | Test R² |
+|---|---|---|---|
+| Gradient boosting, 2025 held out | 4.84 | 6.20 | 0.811 |
 
-Multiple items are worth noting:  First, API keys must be inserted into the *.env* file.  See *.env.example* for guidance.  Second, as noted in the bash command comments below `"refresh": true` scrapes *collegefootballdata.com* for recently published statistical data or to populate the application's database initially.  Of course, this extends the time required for the application to complete execution.  Third, spelling counts.  Team names must be spelled as they appear in *collegefootballdata.com's*, *DraftKings*, and *FanDuel's* databases (fortunately, the three sources are consistent in their spelling convention).  **Ohio State** cannot be **Ohio St**, and the University of Michigan must be **Michigan**, for example.  Finally, the application can predict the outcome of any two football teams in the database: a matchup that is actually scheduled, and matchups that are not scheduled.  Sportsbooks *DraftKings* and *FanDuel* generally do not include non-scheduled matchups.
+**Running it on Vertex AI.** `scripts/setup_gcp.sh` (run once) creates the bucket, the Artifact Registry repository and a dedicated `bettor-trainer` service account, and stores the W&B and CFBD keys in Secret Manager. `scripts/train_vertex.sh` builds the image, tags it with the git commit, and submits the custom job. The job reads the W&B key from Secret Manager at startup, so the key never appears in the job's settings.
 
-The instructions immediately following build and start the application's four containers in **two** commands.  Following are instructions to chain the two instructions to run the application in a **single** command.
+```bash
+cd cfb-predictor/src/model_training
+bash scripts/setup_gcp.sh                                    # once
+bash scripts/train_vertex.sh                                 # gradient boosting, 2025 held out
+bash scripts/train_vertex.sh --model rf --n-estimators 200   # another experiment, side by side in W&B
+```
+
+These are scikit-learn tree models on about 12,000 rows; they train in about 30 seconds on one CPU machine, so GPU or distributed training does not apply.
+
+The custom job finished on Vertex AI, with the image tagged by its git commit:
+
+![Vertex AI custom job](cfb-predictor/docs/milestone3/images/wandb_snap8.png)
+
+The job's logs show it signing in to W&B and reporting the test metrics:
+
+![Job logs: W&B sign-in](cfb-predictor/docs/milestone3/images/wandb_snap1.png)
+![Job logs: metrics](cfb-predictor/docs/milestone3/images/wandb_snap2.png)
+
+In W&B, the run's feature importances and test metrics:
+
+![W&B feature importances](cfb-predictor/docs/milestone3/images/wandb_snap3.png)
+![W&B test RMSE and MAE](cfb-predictor/docs/milestone3/images/wandb_snap4.png)
+![W&B test residual SD and R²](cfb-predictor/docs/milestone3/images/wandb_snap5.png)
+
+The training data is versioned as a W&B artifact, with its row count, sha256 and Cloud Storage location:
+
+![W&B dataset artifact](cfb-predictor/docs/milestone3/images/wandb_snap7.png)
+![W&B dataset metadata](cfb-predictor/docs/milestone3/images/wandb_snap6.png)
+
+The model artifact records the full run configuration, including the git commit and data fingerprint, so any run can be reproduced:
+
+![W&B model artifact](cfb-predictor/docs/milestone3/images/wandb_snap10.png)
+
+The training data and each run's model files in Cloud Storage:
+
+![Cloud Storage ML bucket](cfb-predictor/docs/milestone3/images/wandb_snap9.png)
+
+## 4. Vertex AI Pipeline and the Backtest
+
+Training a model is only half the question. The other half is whether it would have made money against the sportsbooks. The pipeline (`pipeline.py`, Kubeflow Pipelines SDK) answers both, every run, in four steps:
+
+| Step | Script | What it does |
+|---|---|---|
+| prepare | `prepare.py` | Validates the training data and fetches the backtest season's games, scores and closing lines from CFBD |
+| train | `train.py` | Trains on the seasons before the backtest season and logs the run to W&B |
+| backtest | `backtest.py` | Replays the held-out season week by week, as the app would have seen it, and calibrates the betting settings |
+| evaluate | `evaluate.py` | Promotes the model and calibration to `production/` only if they pass the checks |
+
+```bash
+bash scripts/run_pipeline.sh                # build the image, compile and submit
+bash scripts/run_pipeline.sh --no-promote   # a dry run that leaves production alone
+```
+
+**The backtest.** For each game of the 2025 season from week 4 on, the backtest predicts both scores using only that season's earlier games, so nothing from the future leaks in. It then calibrates three settings the app uses: home-field advantage, the spread of actual margins around the prediction, and how much weight the model gets against the market's own probability. Finally it replays the app's betting rules and grades every bet.
+
+**The promotion checks.** The calibrated settings must be in a plausible range, and a new model may not be worse than production's on the same held-out season. Before replacing production, the old files are copied to `production-archive/`, so a promotion can be rolled back.
+
+**The 2025 results** (601 games, weeks 4–16):
+
+| | Model | Market (closing line) |
+|---|---|---|
+| Mean absolute error of the final margin | 13.5 points | 11.8 points |
+| Against the spread, picking every game | 49.6% | — |
+
+With the app's settings, the model would have made 461 bets and gone 214–244–3, a +0.6% return against the +15.4% its edges suggested. The calibrated model weight came out at 0: the market alone predicted winners better than any blend with the model. This is an honest and important result. The app now shows the calibration on screen and labels its picks as **paper picks**, a tracked experiment rather than advice, and the backtest is the yardstick for improving the model.
+
+The pipeline completed all four steps:
+
+![Vertex AI pipeline graph](cfb-predictor/docs/milestone3/images/vertex_ai-pipeline1.png)
+![Vertex AI pipeline logs](cfb-predictor/docs/milestone3/images/vertex_ai-pipeline2.png)
+
+The promoted files in `gs://bettor-project-ml/production/`, and the promotion decision with each check and its warning:
+
+![Production folder](cfb-predictor/docs/milestone3/images/vertex_ai-pipeline3.png)
+![promotion.json](cfb-predictor/docs/milestone3/images/promotion-json-output.png)
+
+## 5. Serverless Deployment on Cloud Run
+
+Two scripts in `cfb-predictor/scripts/` do the whole deployment, and both are safe to rerun:
+
+```bash
+cd cfb-predictor
+bash scripts/setup_cloud_run.sh        # once: APIs, buckets, service accounts, secrets
+bash scripts/deploy_cloud_run.sh       # build, push and deploy all three services
+bash scripts/deploy_cloud_run.sh bettor-orchestrator   # redeploy one service
+```
+
+Each deploy tags the images with the git commit and creates a new Cloud Run revision, so rolling back is one command (see [cloud_run_deployment.md](cfb-predictor/docs/cloud_run_deployment.md)). The script finishes by checking `/health` and `/status` on the new revision.
+
+| Service | Memory / CPU | Max instances | Reads / writes |
+|---|---|---|---|
+| `bettor-orchestrator` | 2 GiB / 2 | 1 | Season stats (read), the production calibration, the plans bucket |
+| `bettor-etl` | 1 GiB / 1 | 2 | Season stats (write) |
+| `bettor-regression` | 2 GiB / 2 | 2 | Season stats (read), the production model |
+
+All three scale to zero, so the app costs nothing when idle and the VM no longer needs to run. A first request after a quiet spell takes about 20 seconds while an instance starts.
+
+**Access.** The web page and the read-only endpoints are public. The endpoints that call the LLM, call CFBD or write data (`/predict`, `/week`, `/lock`, `/grade`) need an access code, entered once at the top of the page.
+
+**Problems found and fixed in the cloud.** CFBD sometimes took longer than the ETL's 15-second timeout from Cloud Run, which surfaced as 502 errors in the app. The logs pointed straight to it; all CFBD calls now go through one helper (`cfbd.py`) with a 60-second timeout and three retries.
+
+<!-- TODO: add a screenshot of the Cloud Run services list and one of the live app, e.g.
+![Cloud Run services](cfb-predictor/docs/milestone3/images/cloud_run_services.png)
+![The live app](cfb-predictor/docs/milestone3/images/cloud_run_app.png) -->
+
+## 6. Production Monitoring
+
+`scripts/setup_monitoring.sh` sets up everything below in Cloud Logging and Cloud Monitoring, and is safe to rerun.
+
+- **Structured logs.** On Cloud Run each service writes one JSON object per log line, with named events for the things worth counting: `llm_call` (with seconds and tokens), `week_predicted`, `plan_locked`, `week_graded`, `upstream_error`, `cfbd_retry`, `scrape_failed` and others.
+- **Log-based metrics.** Five counters built from those logs: server errors, CFBD retries, data failures, LLM calls and locked plans.
+- **Uptime check.** `/health` on the public URL every 15 minutes, from several regions.
+- **Alerts by email.** A server error, the app going down, or more than 40 LLM analyses in an hour (a sign that someone other than the team has the access code, which costs money).
+- **Dashboard.** Eight charts and a log panel: requests and latency by service, errors, CFBD retries, LLM calls and plans, memory use, running instances, and recent warnings.
+
+[monitoring.md](cfb-predictor/docs/monitoring.md) lists every event and metric, and the log queries to investigate each alert.
+
+The "Better Bettor" dashboard:
+
+![Monitoring dashboard](cfb-predictor/docs/milestone3/images/monitoring_snap1.png)
+![Requests by service](cfb-predictor/docs/milestone3/images/monitoring_snap2.png)
+![Running instances](cfb-predictor/docs/milestone3/images/monitoring_snap4.png)
+![Warnings and errors panel](cfb-predictor/docs/milestone3/images/monitoring_snap3.png)
+
+The instance count shows the services scaling up for a session and back toward zero afterwards, and the request count shows only successful (2xx) responses:
+
+![Instance count in Metrics Explorer](cfb-predictor/docs/milestone3/images/monitoring_snap5.png)
+![Request count in Metrics Explorer](cfb-predictor/docs/milestone3/images/monitoring_snap6.png)
+
+The three alert policies, and one in detail with its email channel and the documentation sent with the alert:
+
+![Alert policies](cfb-predictor/docs/milestone3/images/alerts_snap1.png)
+![Server errors policy](cfb-predictor/docs/milestone3/images/alerts_snap2.png)
+
+## 7. API Documentation and Tests
+
+**Documentation.** Each service is a FastAPI app, so its OpenAPI documentation is generated from the code and can't drift from what the service actually accepts. The public API's documentation is live at [`/docs`](https://bettor-orchestrator-541963950064.us-central1.run.app/docs) (Swagger UI) and [`/redoc`](https://bettor-orchestrator-541963950064.us-central1.run.app/redoc). Every endpoint has a summary and description, every request field is described with an example, and the possible errors are listed. Clicking **Authorize** and entering the access code lets a reader try the guarded endpoints from the page. [api.md](cfb-predictor/docs/api.md) adds an endpoint table, the error codes, a curl walk-through of the weekly flow, and how to open the two private services' documentation.
+
+| Method and path | Access code | What it does |
+|---|---|---|
+| `GET /health` | No | Liveness check |
+| `GET /status` | No | Whether a code is needed, paper mode, and the calibration in use |
+| `POST /predict` | Yes | One game: prediction, line comparison, retrieved stats and an LLM analysis |
+| `POST /week` | Yes | Every game in a week, with the betting math and ranked opportunities |
+| `POST /allocate` | No | Fractional Kelly stakes for the week's opportunities |
+| `POST /lock` | Yes | Saves the week's plan, write-once, before kickoff |
+| `POST /grade` | Yes | Grades locked weeks against final scores and closing lines |
+| `GET /performance` | No | The season record so far |
+
+![Swagger UI](cfb-predictor/docs/milestone3/images/api_docs_snap1.png)
+![Authorize with the access code](cfb-predictor/docs/milestone3/images/api_docs_snap2.png)
+![The /predict endpoint](cfb-predictor/docs/milestone3/images/api_docs_snap4.png)
+![A live /predict call from the docs page](cfb-predictor/docs/milestone3/images/api_docs_snap5.png)
+
+**Tests.** Every service has a `unittest` suite. External services (CFBD, the Anthropic API, Google Cloud, W&B) are mocked, so the 93 tests run offline in seconds and need no keys.
+
+| Suite | Tests | What they cover |
+|---|---|---|
+| `orchestrator` | 35 | Every endpoint over HTTP, the access code, the published API contract, betting math, Kelly stakes, write-once plans, grading, service sign-in, the vector snapshot, structured logs |
+| `etl_worker` | 16 | Ingest, odds and slate, including error handling, the upcoming-week logic, CFBD retries |
+| `regression_service` | 6 | Single and batch predictions, unknown teams and seasons, missing data |
+| `model_training` | 36 | Data preparation, training, the backtest and calibration, promotion checks, the compiled pipeline |
+
+`tests/test_api_docs.py` tests the documentation itself: every endpoint is listed and described, the guarded endpoints declare the access code and their errors, and the header works the way the docs say.
+
+GitHub Actions ([`.github/workflows/cfb-predictor-tests.yml`](.github/workflows/cfb-predictor-tests.yml)) runs the four suites in parallel on every push and pull request that touches `cfb-predictor/`. To run a suite yourself:
+
+```bash
+cd cfb-predictor/src/orchestrator
+uv run --python 3.12 --frozen python -m unittest discover -s tests -v
+```
+
+<!-- TODO: add a screenshot of a green GitHub Actions run, e.g.
+![GitHub Actions](cfb-predictor/docs/milestone3/images/ci_run.png) -->
+
+## 8. Running the App Locally
+
+Docker Compose still runs the whole app on a laptop or VM, with a Qdrant container instead of the in-memory store. It needs Docker, a [collegefootballdata.com](https://collegefootballdata.com) API key and an Anthropic API key.
 
 ```bash
 git clone https://github.com/leewaylee365/ac215-benning-the-better-bettor.git
 cd ac215-benning-the-better-bettor/cfb-predictor
-cp .env.example .env            # then edit .env and add ANTHROPIC_API_KEY and CFBD_API_KEY
-docker compose up --build -d    # builds and starts all four containers
-
-# First run only: load stats and betting guidance into the empty vector database
-curl -s -X POST localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{"home_team": "Ohio State", "away_team": "Michigan", "season": 2026, "refresh": true}' | head -c 500
-```
-Run instructions with a single command:
-
-```bash
-docker compose up --build -d \
-&& curl -sf --retry 60 --retry-delay 2 --retry-connrefused --retry-all-errors localhost:8000/health > /dev/null \
-&& curl -s -X POST localhost:8000/predict \
-     -H "Content-Type: application/json" \
-     -d '{"home_team": "Ohio State", "away_team": "Michigan", "season": 2026, "refresh": true}' \
-     -o last_response.json
-```
-Note, the `compose up` command returns immediately following completion and does not wait for the containers to be ready.  The `retry` additions address this issue.  Note also that spelling matters here too - the `\` slash must be the final character in the line of code with no trailing spaces.
-
-Of course, the commands above return output in the terminal (see Section 7 below).  A much more user-friendly interface can be engaged by opening `http://localhost:8000/`.  As highlighted above, subsequent runs do not need `"refresh": true` as the
-Qdrant data persists in a Docker volume (`docker compose down -v` will 
-erase the database).
-
-
-## 4. Data and Version Tracking
-
-The project's approach to data and version tracking might be best described as a hybrid: one approach for scraped data and a second approach for "static" data (the regression model artifact, the code used to create it, and the training and test data used as input).
-
-**First, scraped data**.  The project policy with respect to scraped data is *the most recent data is best*.  The CFBD API notes that their data does frequently get updated / refined in the days following played games to improve data accuracy.  The potential impacts of this policy - specifically the inability to return to a previous set of scraped data - are worth noting:
-- **Reproducing a past output**.  While it is technically true that scraping a slightly improved dataset will impact the regression model's features, the impact is likely muted.  While the regression model's predictions are deterministic, the model's inputs are drawn from individual probability distributions specific to each feature (the aforementioned Monte Carlo simulations).  So, even if a particular input dataset could be reproduced, the prediction cannot.
-- **Not all corrections are about accuracy**.  If *collegefootballdata.com* updates their definition of a particular statistic, for example, the inability to recreate past data could present a limitation.
-- **Back-testing**.  One might argue the most impactful limitation to this policy is its impact on betting information.  Development work is ongoing to capture historical betting information and track movements with time.  As of Milestone 2, the opportunity to see back-test model performance relative to historical betting benchmarks is a limitation.
-
-The data versioning approach offers:
-- Detection - the same data always produces the same ID, and any change produces a new one.
-- Lineage - each chunk in Qdrant is stamped with the data_version that produced it, and both the ETL worker and the regression service can show which snapshot they’re using.
- - History of when each snapshot was scraped.
-
-Effectively, the "fingerprints" offer the opportunity to understand when scraped data changes.  The approach does not offer, however, the opportunity to re-create a previous version of the data.
-
-**The details**.  Each `/ingest` call rescrapes regression model features for the current season (merged and parsed as dataframe `complete_df`) and fingerprints the result as `cfbd-<season>-<hash>`.
-The fingerprint is appended to `data_manifest.jsonl`, written to `data_version.json` next to
-`complete_df.csv` on the shared volume `cfb_data`, and stamped as `data_version` on every chunk
-stored in Qdrant.
-
-| Container | Data used | Version identifier |
-|---|---|---|
-| etl-worker | Live CFBD API, current season | `cfbd-<season>-<hash>` (returned by `/ingest`, logged, in the manifest) |
-| regression-service | `complete_df.csv` (read-only volume) and a trained model input file | `data_version.json`; model: `gradient_boosting_model.joblib`, training date: 8 October 2026, scikit-learn 1.6.1 |
-| vector-db | Stats chunks and 15 betting-guidance documents | `data_version` in each stats chunk; guidance versioned in git (`betting_guidance.py`) |
-| orchestrator | Embedding model and LLM | `BAAI/bge-small-en-v1.5`; LLM: *claude-sonnet-5-5* |
-
-Snapshot of *data_manifest.json*: 
-
-![Data version](cfb-predictor/docs/milestone2/images/data_version_snap.png)
-
-**Second, the "static" data** - specifically the regression model artifact itself, the code (Jupyter notebook) and the training data.  These items are revision-controlled via git.
-
-
-## 5. RAG Pipeline
-
-**Data collection.** As described above, `src/etl_worker/etl.py` scrapes current season stats from the [CFBD API](www.collegefootballdata.com) and merges and parses them
-into `complete_df.csv`.  NOTE: For clarity, two `complete_df.csv` files exist.  The *etl-worker* creates `complete_df` as described here.  A second, "static" `complete_df` described above was created an used to train the regression model (this is referenced above as the *trained model input file*).  This static, trained model input file is not used in the pipeline. 
-
-**Chunking** (`src/etl_worker/documents.py`). Of course, the retrieved data is tabular, so each team's rows are converted
-into short, self-contained text chunks using templates. Per team and season: one season summary
-(ten offensive and defensive metrics with conference ranks (e.g., Big Ten Conference, Southeastern Conference, etc.)) and one chunk for each of the three most
-recent games. Chunks are a few hundred characters and well under the embedding model's token limit.
-IDs are deterministic (`season:team:summary`, `season:team:game:<id>`), so re-ingestion overwrites
-instead of duplicating the data. Metadata includes: `team`, `season`, `type`, `week`, `data_version`.
-
-**Vectorization** (`src/orchestrator/app/vectorstore.py`). The text chunks described above are embedded in-process with
-fastembed (`BAAI/bge-small-en-v1.5`, baked into the image at build time).
-
-**Vector database.** Qdrant stores the vectors and metadata. `upsert_documents` writes chunks;
-`search_team` retrieves by semantic similarity filtered on team and season.
-
-**Betting-guidance knowledge base.** 15 short original documents on odds, expected value, bankroll
-management, variance, and responsible gambling (`src/orchestrator/app/betting_guidance.py`), stored
-in the same collection (`type=betting_guidance`). Rules in `guidance_topics()` choose which topics
-to retrieve based on the size of the model's edge.
-
-**Retrieval example.** Run:
-
-```bash
-docker compose exec -T orchestrator python -m app.retrieval_demo --team "Ohio State" --season 2026
+cp .env.example .env            # then add ANTHROPIC_API_KEY and CFBD_API_KEY
+docker compose up --build -d
 ```
 
-Saved output: `logs/retrieval_example.txt`. 
+Open http://localhost:8000/. On the first run, tick **Refresh data first** (or send `"refresh": true` to `/predict`) to load stats into the empty database. Team names must match the CFBD spelling exactly: **Ohio State**, not **Ohio St**. The Milestone 2 README has the full walk-through, data versioning and RAG details.
 
+## 9. Notes, Limitations and Next Steps
 
-```
-INPUT
-  query:  offense defense scoring efficiency recent form strength of schedule
-  filter: team=Ohio State, season=2026
-  top-k:  5
+- **The model has no edge over the market yet.** The backtest says so plainly, and the app says so on screen. The model, not the betting rules, is what needs to improve. Its biggest gaps are things it can't see: injuries, home field (it has no home/away feature) and roster changes between seasons. The backtest now gives every model change an honest yardstick.
+- **One season is a small sample.** 601 games is enough to see that the model trails the closing line, but too few to tune the betting thresholds, so they are reported on rather than tuned.
+- **The orchestrator runs as one instance**, because the vector store lives in its memory. That is plenty for a class project; a larger deployment would move Qdrant back to its own server.
+- **Other team components.** `odds-pipeline/` ingests NCAAF odds and scores on a schedule into Cloud SQL, and `market-intelligence/` is a separate Cloud Run service that uses Gemini on Vertex AI to extract injury signals from news, with a Vertex AI RAG corpus for cited questions. Connecting the injury signals to the predictions is a natural next step.
+- **Milestone 4.** Following our Teaching Assistant's guidance, the focus moves to the user interface: making it as clean and inviting as possible, taking cues from prediction-market sites such as Kalshi and Polymarket.
 
-VECTOR DATABASE
-  collection:      cfb_stats
-  points stored:   23
-  embedding model: BAAI/bge-small-en-v1.5
-
-QUERY EMBEDDING
-  {'dimensions': 384, 'first_5_values': [-0.0632, -0.0429, 0.0361, -0.0517, 0.0388]}
-
-
-OUTPUT: RETRIEVED CONTEXT (4 chunks)
-  [1] score=0.7685  metadata={'document': 'Week 5, Ohio State vs Iowa: scored 31, allowed 14. Offense: PPA 0.20, success rate 48.6%, explosiveness 1.21. Defense allowed: PPA -0.09, success rate 40.7%, explosiveness 1.10.', 'team': 'Ohio State', 'season': 2026, 'week': 5, 'type': 'game'}
-      Week 5, Ohio State vs Iowa: scored 31, allowed 14. Offense: PPA 0.20, success rate 48.6%, explosiveness 1.21. Defense allowed: PPA -0.09, success rate 40.7%, explosiveness 1.10.
-  [2] score=0.7674  metadata={'document': 'Week 7, Ohio State vs Indiana: scored 19, allowed 15. Offense: PPA 0.05, success rate 37.7%, explosiveness 1.41. Defense allowed: PPA 0.01, success rate 36.6%, explosiveness 1.33.', 'team': 'Ohio State', 'season': 2026, 'week': 7, 'type': 'game'}
-      Week 7, Ohio State vs Indiana: scored 19, allowed 15. Offense: PPA 0.05, success rate 37.7%, explosiveness 1.41. Defense allowed: PPA 0.01, success rate 36.6%, explosiveness 1.33.
-  [3] score=0.766  metadata={'document': '2026 season-to-date for Ohio State (7 games played): offensive PPA per play 0.27 (rank 19 of 138); offensive success rate 49.1% (rank 18 of 138); offensive explosiveness 1.31 (rank 35 of 138); rushing PPA per play 0.09 (rank 69 of 138); passing PPA per play 0.50 (rank 12 of 138); defensive PPA allowed per play -0.11 (rank 9 of 138); opponent success rate allowed 33.6% (rank 14 of 138); explosiveness allowed 1.14 (rank 30 of 138); points scored per game 39.3 (rank 12 of 138); points allowed per game 13.4 (rank 4 of 138). Rank 1 is best; for defensive metrics, lower values are better. PPA = predicted points added.', 'team': 'Ohio State', 'season': 2026, 'type': 'season_summary'}
-      2026 season-to-date for Ohio State (7 games played): offensive PPA per play 0.27 (rank 19 of 138); offensive success rate 49.1% (rank 18 of 138); offensive explosiveness 1.31 (rank 35 of 138); rushing PPA per play 0.09 (rank 69 of 138); passing PPA per play 0.50 (rank 12 of 138); defensive PPA allowed per play -0.11 (rank 9 of 138); opponent success rate allowed 33.6% (rank 14 of 138); explosivene ...
-  [4] score=0.7657  metadata={'document': 'Week 6, Ohio State vs Maryland: scored 45, allowed 16. Offense: PPA 0.12, success rate 48.6%, explosiveness 1.17. Defense allowed: PPA -0.24, success rate 23.2%, explosiveness 0.86.', 'team': 'Ohio State', 'season': 2026, 'week': 6, 'type': 'game'}
-      Week 6, Ohio State vs Maryland: scored 45, allowed 16. Offense: PPA 0.12, success rate 48.6%, explosiveness 1.17. Defense allowed: PPA -0.24, success rate 23.2%, explosiveness 0.86.
-
-CONTEXT AS INSERTED INTO THE LLM PROMPT
-- Week 5, Ohio State vs Iowa: scored 31, allowed 14. Offense: PPA 0.20, success rate 48.6%, explosiveness 1.21. Defense allowed: PPA -0.09, success rate 40.7%, explosiveness 1.10.
-- Week 7, Ohio State vs Indiana: scored 19, allowed 15. Offense: PPA 0.05, success rate 37.7%, explosiveness 1.41. Defense allowed: PPA 0.01, success rate 36.6%, explosiveness 1.33.
-- 2026 season-to-date for Ohio State (7 games played): offensive PPA per play 0.27 (rank 19 of 138); offensive success rate 49.1% (rank 18 of 138); offensive explosiveness 1.31 (rank 35 of 138); rushing PPA per play 0.09 (rank 69 of 138); passing PPA per play 0.50 (rank 12 of 138); defensive PPA allowed per play -0.11 (rank 9 of 138); opponent success rate allowed 33.6% (rank 14 of 138); explosiveness allowed 1.14 (rank 30 of 138); points scored per game 39.3 (rank 12 of 138); points allowed per game 13.4 (rank 4 of 138). Rank 1 is best; for defensive metrics, lower values are better. PPA = predicted points added.
-- Week 6, Ohio State vs Maryland: scored 45, allowed 16. Offense: PPA 0.12, success rate 48.6%, explosiveness 1.17. Defense allowed: PPA -0.24, success rate 23.2%, explosiveness 0.86.
-
-CHECK: identical to what /predict retrieves via search_team(): True
-```
-
-
-## 6. Service Tests
-
-From each Python service directory, run `uv run --frozen python -m unittest discover -s tests`:
-
-- `src/etl_worker`
-- `src/orchestrator`
-- `src/regression_service`
-
-These unit tests mock external APIs, model inference, vector search, and the LLM. To smoke-test
-Qdrant API availability and persistence across a container restart, run
-`./src/vector_db/tests/smoke.ps1` from the project root in PowerShell. The smoke test uses a
-temporary Compose project and removes only its own container and volume when it finishes.
-
-
-## 7. End-to-End Evidence
-
-Three logs are included below as evidence of the pipeline's successful execution: 1) a sampled pipeline run log, 2) a pipeline request (inputs), and 3) the pipeline's response (outputs).
-
-1. Compose log of a full run: `milestone2/logs/pipeline_run.log` (**sampled for brevity!**)
-
-```json
-etl-worker-1          | 2026-10-18T22:14:04.041683909Z INFO:     Started server process [1]
-etl-worker-1          | 2026-10-18T22:14:04.043407635Z INFO:     Application startup complete.
-
-regression-service-1  | 2026-10-18T21:42:07.391671143Z INFO:     Started server process [1]
-regression-service-1  | 2026-10-18T21:42:07.393204982Z INFO:     Application startup complete.
-regression-service-1  | 2026-10-18T21:42:07.399369836Z INFO:     Uvicorn running on http://0.0.0.0:8002 (Press CTRL+C to quit)
-regression-service-1  | 2026-10-18T21:43:31.726488457Z INFO:regression:loaded 898 rows from /app/data/complete_df.csv
-regression-service-1  | 2026-10-18T21:43:32.247519993Z Gradient Boosted Model Loaded Successfully...
-
-etl-worker-1          | 2026-10-18T22:14:04.044129002Z INFO:     Uvicorn running on http://0.0.0.0:8001 (Press CTRL+C to quit)
-etl-worker-1          | 2026-10-18T22:14:33.855546034Z CFBD Table 1 Successfully Downloaded
-etl-worker-1          | 2026-10-18T22:14:34.605032316Z CFBD Table 2 Successfully Downloaded
-etl-worker-1          | 2026-10-18T22:14:36.336403256Z DataFrames Successfully Merged
-etl-worker-1          | 2026-10-18T22:14:36.376587525Z ETL sync completed and written to /app/data/complete_df.csv.
-
-regression-service-1  | 2026-10-18T21:43:32.607037159Z INFO:     172.20.0.5:44338 - "POST /predict HTTP/1.1" 200 OK
-
-vector-db-1           | 2026-10-18T21:42:03.414244201Z  / _` |/ _` | '__/ _` | '_ \| __| 
-vector-db-1           | 2026-10-18T21:42:03.414245342Z | (_| | (_| | | | (_| | | | | |_  
-vector-db-1           | 2026-10-18T21:42:03.414246067Z  \__, |\__,_|_|  \__,_|_| |_|\__| 
-orchestrator-1        | 2026-10-19T00:40:46.854197629Z INFO:     Started server process [1]
-etl-worker-1          | 2026-10-18T22:14:36.417637601Z INFO:etl_worker:data version cfbd-2026-298ba7f0 (898 rows)
-etl-worker-1          | 2026-10-18T22:14:36.419474470Z INFO:     172.20.0.5:50586 - "POST /ingest HTTP/1.1" 200 OK
-etl-worker-1          | 2026-10-18T22:14:37.904450376Z INFO:     172.20.0.5:48944 - "GET /odds?home=Ohio+State&away=Michigan&season=2026 HTTP/1.1" 200 OK
-
-orchestrator-1        | 2026-10-19T00:40:46.854558199Z INFO:     Application startup complete.
-orchestrator-1        | 2026-10-19T00:40:46.857229768Z INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-orchestrator-1        | 2026-10-19T00:41:06.347216925Z INFO:     172.20.0.1:51982 - "GET /health HTTP/1.1" 200 OK
-orchestrator-1        | 2026-10-19T00:41:26.817655245Z INFO:     172.20.0.1:46324 - "GET / HTTP/1.1" 200 OK
-orchestrator-1        | 2026-10-19T13:58:33.355267598Z INFO:httpx:HTTP Request: POST http://etl-worker:8001/ingest "HTTP/1.1 200 OK"
-
-regression-service-1  | 2026-10-18T22:14:37.239214829Z Prediction Distribution Generated: Ohio State
-regression-service-1  | 2026-10-18T22:14:37.297927858Z Gradient Boosted Model Loaded Successfully...
-regression-service-1  | 2026-10-18T22:14:37.300561051Z Prediction Distribution Generated: Michigan
-regression-service-1  | 2026-10-18T22:14:37.633920629Z INFO:     172.20.0.5:39154 - "POST /predict HTTP/1.1" 200 OK
-orchestrator-1        | 2026-10-19T13:58:33.396497482Z INFO:httpx:HTTP Request: GET http://vector-db:6333/collections/cfb_stats "HTTP/1.1 200 OK"
-orchestrator-1        | 2026-10-19T13:58:34.282056222Z INFO:httpx:HTTP Request: PUT http://vector-db:6333/collections/cfb_stats/points?wait=true "HTTP/1.1 200 OK"
-orchestrator-1        | 2026-10-19T13:58:34.284557341Z INFO:httpx:HTTP Request: GET http://vector-db:6333/collections/cfb_stats "HTTP/1.1 200 OK"
-
-vector-db-1           | 2026-10-18T21:42:03.418761938Z 2026-10-18T21:42:03.418615Z  INFO actix_server::server: Actix runtime found; starting in Actix runtime
-vector-db-1           | 2026-10-18T21:42:03.421684622Z 2026-10-18T21:42:03.421408Z  INFO qdrant::tonic: Qdrant gRPC listening on 6334    
-
-orchestrator-1        | 2026-10-19T13:58:34.783962915Z INFO:orchestrator:ingested 8 documents
-orchestrator-1        | 2026-10-19T13:58:35.459575710Z INFO:httpx:HTTP Request: POST http://regression-service:8002/predict "HTTP/1.1 200 OK"
-
-orchestrator-1        | 2026-10-19T13:58:35.925626823Z INFO:httpx:HTTP Request: POST http://vector-db:6333/collections/cfb_stats/points/scroll "HTTP/1.1 200 OK"
-orchestrator-1        | 2026-10-19T13:58:35.966203338Z INFO:httpx:HTTP Request: POST http://vector-db:6333/collections/cfb_stats/points/search "HTTP/1.1 200 OK"
-orchestrator-1        | 2026-10-19T13:58:36.035482143Z INFO:httpx:HTTP Request: POST http://vector-db:6333/collections/cfb_stats/points/search "HTTP/1.1 200 OK"
-orchestrator-1        | 2026-10-19T13:58:49.833520602Z INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
-orchestrator-1        | 2026-10-19T13:58:49.928645297Z INFO:     172.20.0.1:43344 - "POST /predict HTTP/1.1" 200 OK
-```
-
-2. Sample input: `milestone2/logs/request.json`
-
-```json
-{
-  "home_team": "Ohio State",
-  "away_team": "Michigan",
-  "season": 2026,
-  "refresh": true
-}
-```
-
-3. Sample outputs: `milestone2/logs/response.json`
-```json
-{"predicted_score":
-  {"Ohio State":26.965104316751898,"Michigan":22.166663560825924},
-    "odds":
-    {"provider":"DraftKings","as_of":"2026-10-19T13:58:35+00:00","home_spread":-13.5,"formatted_spread":"Ohio State -13.5","home_moneyline":-575,"away_moneyline":425,"over_under":46.5,"game_start":"2026-11-28T17:00:00.000Z","game_id":401858540},
-    "betting_analysis":
-    {"predicted_margin_home":4.8,"predicted_total":49.1,"spread":{"home_spread":-13.5,"edge_points":8.7,"pick":"Michigan"},"model_home_win_prob":0.897,"moneyline":{"market_home_win_prob_no_vig":0.817,"market_away_win_prob_no_vig":0.183,"pick":"Ohio State","expected_value_per_$1":0.053}
-    },
-"narrative":"**1. Prediction narrative**\n\nThe model projects Ohio State 27.0, Michigan 22.2, a 4.8-point home margin and a 49.1-point total. The gap comes mostly from the offenses.\n\n- **Ohio State offense:** PPA per play is 0.27 (19th of 138), success rate is 49.1% (18th), and passing PPA is 0.50 (12th). The team averages 39.3 points per game (12th).\n- **Michigan offense:** PPA per play is 0.08 (97th), success rate is 41.3% (84th), and passing PPA is 0.12 (102nd). The team averages 22.7 points per game (105th).\n- **Defenses:** These are close to even. Both allow -0.11 PPA per play (Ohio State 9th, Michigan 8th). Ohio State allows 13.4 points per game (4th) and Michigan allows 16.2 (12th).\n- **Recent form:** Ohio State scored only 19 against Indiana in Week 7 (offensive PPA 0.05). Michigan managed 21 against Penn State and 14 against Minnesota.\n\nThe projected score looks conservative for Ohio State, whose 27.0 is well below its 39.3 per-game average. It looks generous to Michigan, whose 22.2 is close to its own average despite a weak offense.\n\n
-
-**2. Market comparison**\n\n- **Spread:** The market has Ohio State -13.5, but the model's margin is only 4.8. That is an 8.7-point gap, which makes Michigan +13.5 the model's spread side.\n- **Moneyline:** The no-vig market probability is 81.7% for Ohio State and 18.3% for Michigan. The model gives Ohio State 89.7%, so it likes Ohio State to win outright, with an expected value of +0.053 per $1.\n\nThe two signals conflict. The spread view says Ohio State is overpriced, while the moneyline view says Ohio State is underpriced. A 4.8-point projected margin also doesn't naturally imply a 89.7% win probability, so the win-probability output looks inconsistent with the predicted score. I'd treat the moneyline edge with extra suspicion.\n\n
-
-**3. Betting opportunity**\n\n- **Spread:** The 8.7-point edge is large on paper, but that size is itself a warning. It more likely reflects model error than a market mistake. The model's projection is also pulled well below Ohio State's scoring output.\n- **Moneyline:** The +0.053 per $1 edge is small and depends on a win probability that doesn't match the model's own margin.\n- **Risks:**\n  - The model is a student project and hasn't been shown to beat the market.\n  - The samples are small (7 games for Ohio State, 6 for Michigan).\n  - Rivalry games can be volatile.\n  - The spread and moneyline signals contradict each other.\n\nConfidence is low. Passing is a reasonable outcome here.\n\n
-
-**4. Betting coach**\n\nA model that disagrees with the market by 8.7 points usually means the model is missing something, not that the market is wrong, because sportsbook lines already reflect a lot of information. A small positive expected value like +0.053 per $1 can disappear with a slightly different win probability, and the sportsbook's vig (its built-in margin) is why the market probabilities must be adjusted before comparing them. Even a genuine edge would play out over many bets, and any single game can easily go the other way. Only risk money you can afford to lose, and remember that not betting is always an option.\n\n
-*Caveat: This is a student-project model and educational analysis, not betting or financial advice.*","coach_topics":["disclaimer","responsible_gambling","model_edge","variance","expected_value","kelly_criterion","cfb_specifics"]}
-```
-
-
-## 8. Application Mock-up and Skeleton
-
-The screenshots below capture images of the functional mock-up.
-
-- Working skeleton: (`src/orchestrator/app/static/index.html`) served by the orchestrator.
-  The page sends team names and a season to `POST /predict` and displays the predicted score, market
-  comparison, Monte Carlo plot, narrative, and betting coach topics.
-- UI screenshots with a finished prediction: `milestone2/logs/*.png`
-
-![UI output1](cfb-predictor/docs/milestone2/images/ui_output_snap1.png)
-![UI output2](cfb-predictor/docs/milestone2/images/ui_output_monte_carlo.png)
-![UI output3](cfb-predictor/docs/milestone2/images/ui_output_snap2.png)
-![UI output4](cfb-predictor/docs/milestone2/images/ui_output_snap3.png)
-
-
-## 9. Notes & Limitations
-
-The application has a number of limitations - some specific to the pipeline, and others to the domain.  First, college football is, inherently, a modeling nightmare.  Teams generally play only twelve regular season games, and rosters' talent level can vary significantly from season to season.  Game outcomes are often influenced by factors outside the scope of this pipeline including player injuries (this data will be added as the pipeline develops).
-
-From a more pipeline-specific perspective, model performance has yet to be validated against the market.  Work has not been completed indicating if - or under what circumstances - it beats the sportsbook lines created by full-time, experienced staff.  A proper back-test on historical games is a logical priority, but is largely outside the scope of the learning objectives of the course.
-
-Continuing with the discussion of learning objectives, the semantic search over the betting-guidance (*betting coach*) documents is similiar to course coverage of RAG pipeline materials and tutorials.  Retrieval of statistical documents, however, might be better characterized as a filtered lookup, rather than a search. Filtering by team and season leaves approximately four chunks to rank.  As project scope grows to include real-time college football news, the pipeline will become a proper RAG model.
-
-As noted above, the pipeline is not - yet - agentic.  Ultimately, continued development will add evaluation of a portfolio of college betting opportunities - and with it LLM decision-making.
-
-Finally, input handling needs to be more robust.  Currently, team names must match CFBD spelling exactly, and any request for an unknown team simply fails with an error message.
+*This is a student project and educational analysis, not betting or financial advice.*
