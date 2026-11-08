@@ -8,11 +8,13 @@ import json
 import os
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+import cloud_logging
 import etl                              # your existing scraping code
 from documents import build_documents
-from odds import fetch_odds
+from odds import current_week, fetch_odds, fetch_slate
+
 
 MANIFEST_PATH = os.getenv("DATA_MANIFEST_PATH", "/app/data/data_manifest.jsonl")
 LATEST_PATH = os.path.join(os.path.dirname(MANIFEST_PATH), "data_version.json")
@@ -29,50 +31,48 @@ def make_data_version(df, season: int) -> dict:
         "scraped_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
     }
 
-logging.basicConfig(level=logging.INFO)
+cloud_logging.setup()
 class _HideHealth(logging.Filter):
     def filter(self, record):
         return "/health" not in record.getMessage()
 
 logging.getLogger("uvicorn.access").addFilter(_HideHealth())
 log = logging.getLogger("etl_worker")
-app = FastAPI(title="ETL Worker")
+app = FastAPI(title="Better Bettor ETL Worker", version="3.0.0", description=(
+    "Scrapes College Football Data (CFBD) stats into `complete_df.csv` for the regression service, "
+    "builds the text chunks the orchestrator embeds, and looks up games and betting lines. "
+    "Private service: on Cloud Run only the orchestrator's service account may call it. To browse these docs there, run `gcloud run services proxy bettor-etl --region=us-central1 --port=8001` and open http://localhost:8001/docs. With docker compose, open http://localhost:8001/docs."))
 _scrape_lock = threading.Lock()         # one scrape/CSV write at a time
 
 
 class IngestRequest(BaseModel):
-    teams: list[str]
-    season: int = 2026
+    teams: list[str] = Field(description="Teams to build documents for, CFBD spelling", examples=[["Ohio State", "Michigan"]])
+    season: int = Field(2026, description="Season to scrape")
 
 
-@app.get("/health")
+@app.get("/health", summary="Liveness check")
 def health():
     return {"status": "ok"}
 
 
-@app.post("/ingest")
-def ingest(req: IngestRequest):
-    """Re-scrape CFBD (refreshing complete_df.csv for the regression service)
-    and return text documents for the requested teams."""
+def _scrape(season: int):
+    """Re-scrape CFBD, rewriting complete_df.csv for the regression service."""
     with _scrape_lock:
         try:
-            df = etl.scrape_me_some_data(req.season)
+            df = etl.scrape_me_some_data(season)
         except Exception as e:
-            log.exception("scrape failed")
+            cloud_logging.event(log, "scrape_failed", f"scrape of {season} failed", logging.ERROR,
+                                exc_info=True, season=season)
             raise HTTPException(502, f"CFBD scrape failed: {e}")
     if df is None or df.empty:
         raise HTTPException(502, "CFBD returned no data")
+    return df
 
-    docs, unknown = build_documents(df, req.teams, req.season)
-    if unknown:
-        raise HTTPException(404, {
-            "unknown_teams": unknown,   # maps each bad name to close matches
-            "hint": "Use CFBD team names, e.g. 'Ohio State'",
-        })
-    version = make_data_version(df, req.season)
-    for d in docs:
-        d.setdefault("metadata", {})["data_version"] = version["id"]
-    log.info("data version %s (%d rows)", version["id"], len(df))
+
+def _record_version(df, season: int) -> dict:
+    version = make_data_version(df, season)
+    cloud_logging.event(log, "scrape_completed", f"data version {version['id']} ({len(df)} rows)",
+                        season=season, rows=len(df), data_version=version["id"])
     try:
         with open(MANIFEST_PATH, "a") as f:          # full history of scrapes
             f.write(json.dumps(version) + "\n")
@@ -80,12 +80,40 @@ def ingest(req: IngestRequest):
             json.dump(version, f)
     except OSError:
         log.warning("could not write data manifest")
+    return version
+
+
+@app.post("/ingest", summary="Re-scrape CFBD and return documents for some teams")
+def ingest(req: IngestRequest):
+    """Re-scrape CFBD (refreshing complete_df.csv for the regression service)
+    and return text documents for the requested teams."""
+    df = _scrape(req.season)
+    docs, unknown = build_documents(df, req.teams, req.season)
+    if unknown:
+        raise HTTPException(404, {
+            "unknown_teams": unknown,   # maps each bad name to close matches
+            "hint": "Use CFBD team names, e.g. 'Ohio State'",
+        })
+    version = _record_version(df, req.season)
+    for d in docs:
+        d.setdefault("metadata", {})["data_version"] = version["id"]
     return {"documents": docs, "rows": len(df), "data_version": version}
-    # return {"documents": docs, "rows": len(df)}
 
 
-@app.get("/odds")
+class RefreshRequest(BaseModel):
+    season: int = Field(2026, description="Season to scrape")
+
+
+@app.post("/refresh", summary="Re-scrape CFBD for every team")
+def refresh(req: RefreshRequest):
+    """Re-scrape CFBD for every team without building documents (used by the weekly slate)."""
+    df = _scrape(req.season)
+    return {"rows": len(df), "data_version": _record_version(df, req.season)}
+
+
+@app.get("/odds", summary="Betting lines for one game")
 def odds(home: str, away: str, season: int = 2026):
+    """The consensus spread, total and moneylines for `away` at `home` (CFBD spelling)."""
     try:
         result = fetch_odds(home, away, season)
     except Exception as e:
@@ -94,3 +122,20 @@ def odds(home: str, away: str, season: int = 2026):
     if result is None:
         raise HTTPException(404, f"No betting lines found for {away} at {home} in {season}")
     return result
+
+@app.get("/slate", summary="A week's games, lines and final scores")
+def slate(season: int = 2026, week: int | None = None):
+    """FBS-vs-FBS games and lines for one week; defaults to the upcoming week."""
+    try:
+        if week is None:
+            week = current_week(season)
+            if week is None:
+                raise HTTPException(404, f"No remaining regular-season weeks in {season}")
+        games = fetch_slate(season, week)
+    except HTTPException:
+        raise
+    except Exception as e:
+        cloud_logging.event(log, "slate_failed", f"slate for {season} week {week} failed", logging.ERROR,
+                            exc_info=True, season=season, week=week)
+        raise HTTPException(502, f"CFBD games/lines request failed: {e}")
+    return {"season": season, "week": week, "games": games}

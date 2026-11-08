@@ -1,9 +1,11 @@
 """et.py scrapes and merges 3 datatables from collegefootballdata.com
 data is returned as a dataframe named complete_df"""
 
-import requests
 import os
+
 import pandas as pd
+
+from cfbd import cfbd_get
 
 # 1. Configuration & External Environment Extraction
 CFBD_API_KEY = os.getenv("CFBD_API_KEY")
@@ -23,12 +25,7 @@ def get_season_advanced_stats_api(year: int = 2026):
         'year': year
     }
     try:
-        response = requests.get(
-            url, 
-            headers = headers, 
-            params = params, 
-            timeout = 15
-            )
+        response = cfbd_get(url, headers, params)
         if response.status_code == 200:
             print('CFBD Table 1 Successfully Downloaded')
             df_table_1 = pd.DataFrame(response.json())
@@ -93,12 +90,7 @@ def get_historical_game_data_api(year: int = 2026):
         'year': year
     }
     try:
-        response = requests.get(
-            url, 
-            headers = headers, 
-            params = params, 
-            timeout = 15
-            )
+        response = cfbd_get(url, headers, params)
         if response.status_code == 200:
             print('CFBD Table 2 Successfully Downloaded')
 
@@ -139,12 +131,7 @@ def get_ppa_game_data_api(year: int = 2026):
         'year': year
     }
     try:
-        response = requests.get(
-            url, 
-            headers = headers, 
-            params = params, 
-            timeout = 15
-            )
+        response = cfbd_get(url, headers, params)
         if response.status_code == 200:
             print('CFBD Table 3 Successfully Downloaded')
             df_table_3 = pd.DataFrame(response.json())
@@ -180,6 +167,11 @@ def scrape_me_some_data(year: int = 2026):
     df_table_1 = get_season_advanced_stats_api(year)
     df_table_2 = get_historical_game_data_api(year)
     df_table_3 = get_ppa_game_data_api(year)
+
+    # Each download returns an empty table when it fails; stop with a clear reason, not a KeyError
+    for name, table in (('advanced game stats', df_table_1), ('games', df_table_2), ('game PPA', df_table_3)):
+        if table.empty:
+            raise RuntimeError(f'CFBD {name} download failed (the log above says why); try again in a minute')
 
     merged_df = pd.merge(
         df_table_1, df_table_3, 

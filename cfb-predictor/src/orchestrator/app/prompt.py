@@ -12,7 +12,7 @@ This is educational analysis, not financial or betting advice."""
 def build_prompt(home: str, away: str, season: int, pred: dict, odds: dict, analysis: dict,
                  home_ctx: list[str], away_ctx: list[str], guidance = None) -> str:
     guidance = guidance or []
-    fmt = lambda xs: "\n".join(f"- {x}" for x in xs) or "- (no stats retrieved)"
+    fmt = lambda xs, empty="no stats retrieved": "\n".join(f"- {x}" for x in xs) or f"- ({empty})"
     if odds.get("home_moneyline") is not None and odds.get("away_moneyline") is not None:
         ml_line = f"moneyline {home} {odds['home_moneyline']} / {away} {odds['away_moneyline']}"
     else:
@@ -35,7 +35,7 @@ SEASON STATS - {away}
 {fmt(away_ctx)}
 
 BETTING GUIDANCE
-{fmt(guidance)}
+{fmt(guidance, "no guidance retrieved")}
 
 Write four short sections:
 1. **Prediction narrative** - the key factors and statistics (cite the stats above) behind the predicted score.

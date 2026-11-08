@@ -1,0 +1,35 @@
+# Runs every cfb-predictor test suite on each push and pull request that touches the app.
+# External services (CFBD, Anthropic, Google Cloud, W&B) are mocked, so no secrets are needed.
+name: cfb-predictor tests
+
+on:
+  push:
+    paths: ["cfb-predictor/**", ".github/workflows/cfb-predictor-tests.yml"]
+  pull_request:
+    paths: ["cfb-predictor/**", ".github/workflows/cfb-predictor-tests.yml"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: orchestrator
+          - service: etl_worker
+          - service: regression_service
+          - service: model_training
+            groups: --group pipeline        # adds the Kubeflow pipeline tests
+    defaults:
+      run:
+        working-directory: cfb-predictor/src/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: cfb-predictor/src/${{ matrix.service }}/uv.lock
+      # Python 3.12 because scikit-learn 1.6.1 (pinned to match the model) has no newer wheels.
+      - run: uv run --python 3.12 --frozen ${{ matrix.groups }} python -m unittest discover -s tests -v
