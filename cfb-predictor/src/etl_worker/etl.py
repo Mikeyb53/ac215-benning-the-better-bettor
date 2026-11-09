@@ -4,6 +4,7 @@ data is returned as a dataframe named complete_df"""
 import os
 
 import pandas as pd
+import requests
 
 from cfbd import cfbd_get
 
@@ -73,11 +74,11 @@ def get_season_advanced_stats_api(year: int = 2026):
 
             return df_table_1
         else:
-            print(f'CFBD API Error (Table 1): Received status code {response.status_code} - {response.text}')
-            return pd.DataFrame()
-    except Exception as e:
-        print(f'Failed to fetch data from CFBD: {str(e)}')
-        return pd.DataFrame()
+            raise RuntimeError(f'CFBD Table 1 request failed with HTTP {response.status_code}.')
+    except requests.Timeout as e:
+        raise RuntimeError('CFBD Table 1 request timed out after retries.') from e
+    except requests.RequestException as e:
+        raise RuntimeError('CFBD Table 1 request failed before data could be downloaded.') from e
 
 # Pull Table 2: Historical Game Data:
 def get_historical_game_data_api(year: int = 2026):
@@ -114,11 +115,11 @@ def get_historical_game_data_api(year: int = 2026):
 
             return df_table_2
         else:
-            print(f'CFBD API Error (Table 2): Received status code {response.status_code} - {response.text}')
-            return pd.DataFrame()
-    except Exception as e:
-        print(f'Failed to fetch data from CFBD: {str(e)}')
-        return pd.DataFrame()
+            raise RuntimeError(f'CFBD Table 2 request failed with HTTP {response.status_code}.')
+    except requests.Timeout as e:
+        raise RuntimeError('CFBD Table 2 request timed out after retries.') from e
+    except requests.RequestException as e:
+        raise RuntimeError('CFBD Table 2 request failed before data could be downloaded.') from e
 
 # Pull Table 3: Team Predicted Points Added by Game
 def get_ppa_game_data_api(year: int = 2026):
@@ -157,11 +158,11 @@ def get_ppa_game_data_api(year: int = 2026):
             return df_table_3
 
         else:
-            print(f'CFBD API Error (Table 3): Received status code {response.status_code} - {response.text}')
-            return pd.DataFrame()
-    except Exception as e:
-        print(f'Failed to fetch data from CFBD: {str(e)}')
-        return pd.DataFrame()
+            raise RuntimeError(f'CFBD Table 3 request failed with HTTP {response.status_code}.')
+    except requests.Timeout as e:
+        raise RuntimeError('CFBD Table 3 request timed out after retries.') from e
+    except requests.RequestException as e:
+        raise RuntimeError('CFBD Table 3 request failed before data could be downloaded.') from e
 
 def scrape_me_some_data(year: int = 2026):
     df_table_1 = get_season_advanced_stats_api(year)

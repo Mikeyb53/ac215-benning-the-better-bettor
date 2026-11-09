@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import pandas as pd
+import requests
 from fastapi import HTTPException
 
 os.environ.setdefault("CFBD_API_KEY", "test-key")
@@ -15,6 +16,29 @@ import odds
 
 
 class EtlServiceTests(unittest.TestCase):
+    def test_cfbd_timeout_stops_ingestion_before_merge(self):
+        with (
+            patch.object(main.etl.requests, "get", side_effect=requests.Timeout("slow")),
+            patch("cfbd.time.sleep"),
+            patch.object(main.etl.pd, "merge") as merge,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Table 1.*timed out"):
+                main.etl.scrape_me_some_data(2026)
+        merge.assert_not_called()
+
+    def test_cfbd_fetch_errors_are_not_returned_as_empty_tables(self):
+        fetchers = (
+            main.etl.get_season_advanced_stats_api,
+            main.etl.get_historical_game_data_api,
+            main.etl.get_ppa_game_data_api,
+        )
+        for fetch in fetchers:
+            with self.subTest(fetch=fetch.__name__):
+                with patch.object(main.etl.requests, "get") as get:
+                    get.return_value.status_code = 403
+                    with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
+                        fetch(2026)
+
     def test_health(self):
         self.assertEqual(main.health(), {"status": "ok"})
 

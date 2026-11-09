@@ -21,7 +21,7 @@ from .betting import analyze, guidance_topics, rank_opportunities
 from pydantic import BaseModel, Field
 # from . import clients, config, portfolio, vectorstore
 
-from . import clients, cloud_logging, config, portfolio, storage, tracking, vectorstore
+from . import clients, cloud_logging, config, news, portfolio, storage, tracking, vectorstore
 
 cloud_logging.setup()
 log = logging.getLogger("orchestrator")
@@ -127,7 +127,8 @@ async def predict(req: PredictRequest):
     for an analysis with a "betting coach" section. One call costs one LLM request.
 
     Returns `predicted_score`, `odds`, `betting_analysis` (edge, probabilities and expected value per
-    market), `narrative` (Markdown), `coach_topics` and `plot_png_base64` (the score distributions)."""
+    market), `narrative` (Markdown), `coach_topics`, `news` (recent Exa headlines per team; empty without
+    an Exa key) and `plot_png_base64` (the score distributions)."""
     h, a, s = req.home_team, req.away_team, req.season
     try:
         if req.refresh:
@@ -149,13 +150,15 @@ async def predict(req: PredictRequest):
     home_ctx = await asyncio.to_thread(vectorstore.search_team, h, s, q)
     # home_ctx = vectorstore.search_team(h, s, q)
     away_ctx = vectorstore.search_team(a, s, q)
+    home_news, away_news = await asyncio.gather(news.team_news(h), news.team_news(a))
+    prompt = build_prompt(h, a, s, pred, odds, analysis, home_ctx, away_ctx, guidance, home_news, away_news)
 
     started = time.monotonic()
     msg = await llm.messages.create(
         model=config.ANTHROPIC_MODEL,
         max_tokens=4000,
         system=SYSTEM,
-        messages=[{"role": "user", "content": build_prompt(h, a, s, pred, odds, analysis, home_ctx, away_ctx, guidance)}],
+        messages=[{"role": "user", "content": prompt}],
     )
     narrative = "".join(b.text for b in msg.content if b.type == "text")
     usage = getattr(msg, "usage", None)
@@ -169,6 +172,7 @@ async def predict(req: PredictRequest):
         "betting_analysis": analysis,
         "narrative": narrative,
         "coach_topics": topics, 
+        "news": {h: home_news, a: away_news},
         "plot_png_base64": pred.get("plot_png_base64"),
     }
 

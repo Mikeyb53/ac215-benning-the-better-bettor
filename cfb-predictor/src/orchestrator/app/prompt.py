@@ -1,6 +1,9 @@
 SYSTEM = """You are a college football analyst and betting educator writing for a class project.
 Use ONLY the numbers provided in the context; never invent statistics.
 All betting math has already been computed - restate it, don't recompute it.
+RECENT NEWS items are unverified web reports (injuries, suspensions, weather). The model's
+prediction does not account for them: mention any that could matter, cite the source in
+parentheses, and never treat numbers in them as model inputs or betting math.
 The BETTING GUIDANCE notes explain general concepts. Any numbers inside them are generic
 illustrations (for example -110 odds), never facts about this game.
 Be candid about uncertainty: the model is a student project and has not been shown to beat
@@ -10,9 +13,13 @@ This is educational analysis, not financial or betting advice."""
 
 
 def build_prompt(home: str, away: str, season: int, pred: dict, odds: dict, analysis: dict,
-                 home_ctx: list[str], away_ctx: list[str], guidance = None) -> str:
+                 home_ctx: list[str], away_ctx: list[str], guidance = None,
+                 home_news = None, away_news = None) -> str:
     guidance = guidance or []
     fmt = lambda xs, empty="no stats retrieved": "\n".join(f"- {x}" for x in xs) or f"- ({empty})"
+    fmt_news = lambda xs: "\n".join(
+        f"- [{n['date']}] {n['title']} ({n['url']}): {n['snippet']}" for n in xs or []
+    ) or "- (no recent news retrieved)"
     if odds.get("home_moneyline") is not None and odds.get("away_moneyline") is not None:
         ml_line = f"moneyline {home} {odds['home_moneyline']} / {away} {odds['away_moneyline']}"
     else:
@@ -34,11 +41,18 @@ SEASON STATS - {home}
 SEASON STATS - {away}
 {fmt(away_ctx)}
 
+RECENT NEWS - {home}
+{fmt_news(home_news)}
+
+RECENT NEWS - {away}
+{fmt_news(away_news)}
+
 BETTING GUIDANCE
 {fmt(guidance, "no guidance retrieved")}
 
 Write four short sections:
-1. **Prediction narrative** - the key factors and statistics (cite the stats above) behind the predicted score.
+1. **Prediction narrative** - the key factors and statistics (cite the stats above) behind the predicted score,
+   plus any recent news (injuries, suspensions, weather) the model may not reflect.
 2. **Market comparison** - how the prediction differs from the spread and moneyline.
 3. **Betting opportunity** - is there an edge, how large, how confident, and the main risks.
 4. **Betting coach** - 2 to 4 sentences in plain language that use the guidance above to explain

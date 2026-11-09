@@ -10,6 +10,9 @@ REGRESSION_URL = os.getenv("REGRESSION_URL", "http://regression-service:8002")
 SERVICE_AUTH = os.getenv("SERVICE_AUTH", "") == "true"          # sign calls to private Cloud Run services
 ACCESS_CODE = os.getenv("ACCESS_CODE", "")                      # empty = no code needed (laptop)
 ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+# Optional: recent team news from Exa. Leave EXA_API_KEY unset to skip the news lookup
+EXA_API_KEY = os.getenv("EXA_API_KEY")
+EXA_NEWS_DAYS = int(os.getenv("EXA_NEWS_DAYS", "7"))
 COLLECTION = "cfb_stats"
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 GCS_BUCKET = os.getenv("GCS_BUCKET", "")           # empty = save plans to PLANS_DIR instead

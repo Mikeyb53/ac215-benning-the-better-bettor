@@ -34,9 +34,13 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
             patch.object(main, "ingest_guidance"),
             patch.object(main, "analyze", return_value={"edge": 2}),
             patch.object(main, "guidance_topics", return_value=["model_edge"]),
-            patch.object(main.vectorstore, "get_guidance", return_value=[{"topic": "model_edge"}]),
+            patch.object(main.vectorstore, "get_guidance", return_value=["A model edge is not a guarantee."]),
             patch.object(main.vectorstore, "search_team", return_value=[{"text": "team stats"}]),
-            patch.object(main.llm.messages, "create", new_callable=AsyncMock, return_value=response),
+            patch.object(main.news, "team_news", new_callable=AsyncMock, side_effect=[
+                [{"date": "2026-10-29", "title": "QB update", "url": "https://x.com/qb", "snippet": "QB is probable."}],
+                [],
+            ]),
+            patch.object(main.llm.messages, "create", new_callable=AsyncMock, return_value=response) as create,
         ):
             result = await main.predict(main.PredictRequest(
                 home_team="Ohio State", away_team="Michigan", season=2026, refresh=True,
@@ -46,6 +50,11 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["narrative"], "Matchup analysis")
         self.assertEqual(result["plot_png_base64"], "plot")
         ingest.assert_awaited_once_with(["Ohio State", "Michigan"], 2026)
+        prompt = create.await_args.kwargs["messages"][0]["content"]
+        self.assertIn("- A model edge is not a guarantee.", prompt)
+        self.assertIn("- [2026-10-29] QB update (https://x.com/qb): QB is probable.", prompt)
+        self.assertIn("RECENT NEWS - Michigan\n- (no recent news retrieved)", prompt)
+        self.assertEqual(result["news"]["Ohio State"][0]["title"], "QB update")
 
     async def test_predict_maps_upstream_http_error_to_bad_gateway(self):
         request = httpx.Request("POST", "http://regression-service:8002/predict")

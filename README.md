@@ -291,7 +291,7 @@ The orchestrator tests:
 
 ## 8. Running the App Locally
 
-Docker Compose still runs the whole app on a laptop or VM, with a Qdrant container instead of the in-memory store. It needs Docker, a [collegefootballdata.com](https://collegefootballdata.com) API key and an Anthropic API key.
+Docker Compose still runs the whole app on a laptop or VM, with a Qdrant container instead of the in-memory store. It needs Docker, a [collegefootballdata.com](https://collegefootballdata.com) API key and an Anthropic API key. An [Exa](https://exa.ai) API key (`EXA_API_KEY`) is optional: with it, the matchup analysis adds recent team news (injuries, suspensions, weather); without it, the app runs exactly as before.
 
 ```bash
 git clone https://github.com/leewaylee365/ac215-benning-the-better-bettor.git
