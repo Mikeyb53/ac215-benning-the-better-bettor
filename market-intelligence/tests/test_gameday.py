@@ -9,12 +9,39 @@ from market_intelligence.api import create_app
 from market_intelligence.config import Settings
 from market_intelligence.gameday import (
     GamedaySqlRepository,
+    _fit,
+    _predict,
+    _solve,
     american_decimal,
     build_gameday,
     scan_arbitrage,
 )
 
 UTC = timezone.utc
+
+
+def test_sparse_ridge_fit_preserves_full_history_prediction():
+    teams = [f"Team {index}" for index in range(200)]
+    games = [
+        {
+            "home_team": teams[index % 200],
+            "away_team": teams[(index * 7 + 1) % 200],
+            "home_score": 21 + index % 24,
+            "away_score": 10 + index % 20,
+        }
+        for index in range(5000)
+    ]
+    coefficients = _fit(games, teams)
+    assert coefficients is not None
+    prediction = _predict(games[0], teams, coefficients)
+    assert prediction is not None
+    assert math.isclose(prediction[0], 30.46228864468867, abs_tol=1e-9)
+    assert math.isclose(prediction[1], 12.469881052281067, abs_tol=1e-9)
+
+
+def test_solver_reports_singular_model_and_empty_training():
+    assert _solve([[1.0, 1.0], [1.0, 1.0]], [1.0, 1.0]) is None
+    assert _fit([], []) is None
 
 
 def quote(book, observed, **values):

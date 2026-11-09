@@ -7,6 +7,9 @@ from itertools import product
 import math
 from typing import Protocol
 
+import numpy as np
+from numpy.typing import NDArray
+
 from market_intelligence.database import Database
 
 UTC = timezone.utc
@@ -158,26 +161,19 @@ def _append_candidate(
     })
 
 
-def _solve(matrix: list[list[float]], target: list[float]) -> list[float] | None:
-    size = len(matrix)
-    augmented = [row[:] + [value] for row, value in zip(matrix, target)]
-    for column in range(size):
-        pivot = max(range(column, size), key=lambda row: abs(augmented[row][column]))
-        if abs(augmented[pivot][column]) < 1e-10:
-            return None
-        augmented[column], augmented[pivot] = augmented[pivot], augmented[column]
-        scale = augmented[column][column]
-        augmented[column] = [value / scale for value in augmented[column]]
-        for row in range(size):
-            if row == column:
-                continue
-            scale = augmented[row][column]
-            if scale:
-                augmented[row] = [
-                    value - scale * pivot_value
-                    for value, pivot_value in zip(augmented[row], augmented[column])
-                ]
-    return [augmented[row][-1] for row in range(size)]
+def _solve(
+    matrix: list[list[float]] | NDArray[np.float64],
+    target: list[float] | NDArray[np.float64],
+) -> list[float] | None:
+    try:
+        coefficients = np.linalg.solve(
+            np.asarray(matrix, dtype=np.float64), np.asarray(target, dtype=np.float64)
+        )
+    except np.linalg.LinAlgError:
+        return None
+    if not np.isfinite(coefficients).all():
+        raise ValueError("nonfinite_model_coefficients")
+    return coefficients.tolist()
 
 
 def _design_rows(games: list[dict], teams: list[str]) -> tuple[list[list[float]], list[float]]:
@@ -200,20 +196,29 @@ def _design_rows(games: list[dict], teams: list[str]) -> tuple[list[list[float]]
 
 
 def _fit(games: list[dict], teams: list[str]) -> list[float] | None:
-    rows, values = _design_rows(games, teams)
-    width = len(rows[0]) if rows else 0
-    if not width:
+    if not games:
         return None
-    gram = [[0.0] * width for _ in range(width)]
-    target = [0.0] * width
-    for row, value in zip(rows, values):
-        active = [(index, feature) for index, feature in enumerate(row) if feature]
-        for left, left_value in active:
-            target[left] += left_value * value
-            for right, right_value in active:
-                gram[left][right] += left_value * right_value
+    indexes = {team: index for index, team in enumerate(teams)}
+    width = 2 + 2 * len(teams)
+    gram = np.zeros((width, width), dtype=np.float64)
+    target = np.zeros(width, dtype=np.float64)
+    # Each score row has four nonzero features; never materialize the dense design matrix.
+    for game in games:
+        for team, opponent, score, home in (
+            (game["home_team"], game["away_team"], game["home_score"], True),
+            (game["away_team"], game["home_team"], game["away_score"], False),
+        ):
+            active = (
+                (0, 1.0), (1, 1.0 if home else -1.0),
+                (2 + indexes[team], 1.0),
+                (2 + len(teams) + indexes[opponent], 1.0),
+            )
+            for left, left_value in active:
+                target[left] += left_value * float(score)
+                for right, right_value in active:
+                    gram[left, right] += left_value * right_value
     for index in range(1, width):
-        gram[index][index] += RIDGE_LAMBDA
+        gram[index, index] += RIDGE_LAMBDA
     return _solve(gram, target)
 
 
@@ -572,14 +577,17 @@ class GamedaySqlRepository:
         connection, cursor = self._cursor()
         try:
             cursor.execute(
-                """SELECT game_id, commence_time, sport_key, home_team, away_team
-                   FROM game_tracker.games
+                """SELECT game_id, commence_time, sport_key, home_team, away_team,
+                          canonical_contest_id, source_game_ids, source_provenance, mapping_status
+                   FROM market_intel.canonical_contests
                    WHERE sport_key = %s AND commence_time > %s
+                     AND mapping_status IN ('exact', 'reconciled')
                    ORDER BY commence_time, game_id LIMIT %s""",
                 (SPORT_KEY, as_of, limit),
             )
             return [
-                dict(zip(("game_id", "commence_time", "sport", "home_team", "away_team"), row))
+                dict(zip(("game_id", "commence_time", "sport", "home_team", "away_team",
+                          "canonical_contest_id", "source_game_ids", "source_provenance", "mapping_status"), row))
                 for row in cursor.fetchall()
             ]
         finally:
@@ -591,49 +599,59 @@ class GamedaySqlRepository:
         connection, cursor = self._cursor()
         try:
             cursor.execute(
-                """SELECT game_id, commence_time, sport_key, home_team, away_team
-                   FROM game_tracker.games
-                   WHERE game_id = %s AND sport_key = %s AND commence_time > %s""",
+                """SELECT game_id, commence_time, sport_key, home_team, away_team,
+                          canonical_contest_id, source_game_ids, source_provenance, mapping_status
+                   FROM market_intel.canonical_contests
+                   WHERE %s = ANY(source_game_ids) AND sport_key = %s AND commence_time > %s
+                     AND mapping_status IN ('exact', 'reconciled')""",
                 (game_id, SPORT_KEY, as_of),
             )
             row = cursor.fetchone()
             if row is None:
                 return None
-            game = dict(zip(("game_id", "commence_time", "sport", "home_team", "away_team"), row))
+            game = dict(zip(("game_id", "commence_time", "sport", "home_team", "away_team",
+                             "canonical_contest_id", "source_game_ids", "source_provenance", "mapping_status"), row))
             cursor.execute(
                 """SELECT g.game_id, g.commence_time, g.home_team, g.away_team,
-                          s.home_score, s.away_score, s.completed
-                   FROM game_tracker.games g
-                   JOIN game_tracker.scores s USING (game_id)
+                          g.home_score, g.away_score, g.completed, g.last_update,
+                          g.canonical_contest_id, g.source_score_game_id, g.source_game_ids,
+                          g.source_provenance, g.mapping_status, g.score_source_kickoff
+                   FROM market_intel.contest_scores_at(%s) g
                    WHERE g.sport_key = %s AND g.commence_time < %s
-                     AND s.last_update IS NOT NULL AND s.last_update <= %s
-                     AND s.completed IS TRUE
-                     AND s.home_score IS NOT NULL AND s.away_score IS NOT NULL
-                     AND s.home_score >= 0 AND s.away_score >= 0
+                     AND g.last_update IS NOT NULL AND g.last_update <= %s
+                     AND g.completed IS TRUE
+                     AND g.home_score IS NOT NULL AND g.away_score IS NOT NULL
+                     AND g.home_score >= 0 AND g.away_score >= 0
                    ORDER BY g.commence_time DESC, g.game_id DESC LIMIT 5000""",
-                (SPORT_KEY, min(game["commence_time"], as_of), as_of),
+                (as_of, SPORT_KEY, min(game["commence_time"], as_of), as_of),
             )
             history = [
                 dict(zip(("game_id", "commence_time", "home_team", "away_team",
-                          "home_score", "away_score", "completed"), result))
+                          "home_score", "away_score", "completed", "score_last_update",
+                          "canonical_contest_id", "source_score_game_id", "source_game_ids",
+                          "source_provenance", "mapping_status", "score_source_kickoff"), result))
                 for result in cursor.fetchall()
             ]
             cursor.execute(
                 """SELECT DISTINCT ON (m.bookmaker_key)
                           m.bookmaker_key, b.title AS bookmaker_title, m.snapshot_timestamp,
                           m.home_spread, m.home_spread_price, m.away_spread,
-                          m.away_spread_price, m.home_h2h_price, m.away_h2h_price
-                   FROM game_tracker.market_snapshots m
+                          m.away_spread_price, m.home_h2h_price, m.away_h2h_price,
+                          m.snapshot_id, m.source_game_id, m.quote_source_kickoff, m.mapping_status
+                   FROM market_intel.gameday_quote_history m
                    LEFT JOIN game_tracker.bookmakers b USING (bookmaker_key)
                    WHERE m.game_id = %s AND m.bookmaker_key IS NOT NULL
                      AND m.snapshot_timestamp <= %s
+                     AND m.snapshot_timestamp < m.commence_time
+                     AND m.mapping_status IN ('exact', 'reconciled')
                    ORDER BY m.bookmaker_key, m.snapshot_timestamp DESC, m.snapshot_id DESC""",
-                (game_id, as_of),
+                (game["game_id"], as_of),
             )
             quotes = [
                 dict(zip(("bookmaker_key", "bookmaker_title", "snapshot_timestamp",
                           "home_spread", "home_spread_price", "away_spread",
-                          "away_spread_price", "home_h2h_price", "away_h2h_price"), result))
+                          "away_spread_price", "home_h2h_price", "away_h2h_price",
+                          "snapshot_id", "source_game_id", "quote_source_kickoff", "mapping_status"), result))
                 for result in cursor.fetchall()
             ]
             cursor.execute(
