@@ -30,7 +30,7 @@ Deterministic workflow driven by the orchestrator (not yet agentic):
 
 | Compose service | Folder | Port | Role |
 |---|---|---|---|
-| orchestrator | `src/orchestrator/` | 8000 | FastAPI + static UI (`app/static/index.html`); runs `/predict` |
+| orchestrator | `src/orchestrator/` | 8000 (host 8003) | FastAPI + static UI (`app/static/index.html`); runs `/predict` |
 | etl-worker | `src/etl_worker/` | 8001 | Scrapes CFBD API → `complete_df.csv`, builds text chunks (`documents.py`), fetches odds (`odds.py`) |
 | regression-service | `src/regression_service/` | 8002 | Loads `models/gradient_boosting_model.joblib`, predicts scores + Monte Carlo plot (base64 PNG) |
 | vector-db | `src/vector_db/` | 6333 | Stock Qdrant `v1.12.4` image, no Python; data in `qdrant_data` volume |
@@ -99,12 +99,12 @@ Key details:
 cp .env.example .env              # set ANTHROPIC_API_KEY and CFBD_API_KEY
 docker compose up --build -d
 # First run (empty Qdrant) needs refresh=true:
-curl -s -X POST localhost:8000/predict -H "Content-Type: application/json" \
+curl -s -X POST localhost:8003/predict -H "Content-Type: application/json" \
   -d '{"home_team": "Ohio State", "away_team": "Michigan", "season": 2026, "refresh": true}'
 docker compose exec -T orchestrator python -m app.retrieval_demo --team "Ohio State" --season 2026
 docker compose down -v            # -v wipes the Qdrant and CSV volumes
 ```
-UI at http://localhost:8000/, Qdrant dashboard at http://localhost:6333/dashboard.
+UI at http://localhost:8003/, Qdrant dashboard at http://localhost:6333/dashboard.
 
 Tests (unittest; external APIs, model, vector search and LLM are mocked) — from each of
 `src/etl_worker`, `src/orchestrator`, `src/regression_service`:
@@ -149,7 +149,7 @@ skipped unless `PIPELINE_TEST_DATABASE_URL` points at a disposable PostgreSQL da
 - Primary dev machine is Windows; the app runs in Docker and is deployed on GCE VM `bettor-vm`
   (project `bettor-project`, zone `us-central1-a`, Ubuntu 22.04), reached via SSH tunnel with no public ports.
   Run the tunnel from Windows, not from the VM; PowerShell strips a bare `--`, so use
-  `gcloud compute ssh bettor-vm --zone=us-central1-a --project=bettor-project --ssh-flag="-L 8000:localhost:8000"`.
+  `gcloud compute ssh bettor-vm --zone=us-central1-a --project=bettor-project --ssh-flag="-L 8000:localhost:8003"` (Compose publishes the orchestrator on host port 8003; open localhost:8000 on the laptop).
 - On the VM, gcloud runs as service account `bettor-vm@bettor-project.iam.gserviceaccount.com`, which only has
   `roles/storage.objectAdmin` on bucket `gs://bettor-project-weekly-plans` (it can't list VMs or projects).
   The VM pulls code from the fork with a read-only GitHub deploy key. Set `GCS_BUCKET` only in the VM's `.env`.

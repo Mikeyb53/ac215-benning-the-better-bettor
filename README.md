@@ -300,7 +300,7 @@ cp .env.example .env            # then add ANTHROPIC_API_KEY and CFBD_API_KEY
 docker compose up --build -d
 ```
 
-Open http://localhost:8000/. On the first run, tick **Refresh data first** (or send `"refresh": true` to `/predict`) to load stats into the empty database. Team names must match the CFBD spelling exactly: **Ohio State**, not **Ohio St**. The Milestone 2 README has the full walk-through, data versioning and RAG details.
+Open http://localhost:8003/ (Compose maps the orchestrator's port 8000 to 8003 on the host). On the first run, tick **Refresh data first** (or send `"refresh": true` to `/predict`) to load stats into the empty database. Team names must match the CFBD spelling exactly: **Ohio State**, not **Ohio St**. The Milestone 2 README has the full walk-through, data versioning and RAG details.
 
 ## 9. Notes, Limitations and Next Steps
 

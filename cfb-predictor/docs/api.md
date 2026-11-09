@@ -9,7 +9,7 @@ from the code, so the docs can't drift from what the service actually accepts.
 | ETL worker (`bettor-etl`) | Only the orchestrator's service account | Through `gcloud run services proxy` (below) | `/openapi.json` |
 | Regression service (`bettor-regression`) | Only the orchestrator's service account | Through `gcloud run services proxy` (below) | `/openapi.json` |
 
-Locally (`docker compose up`), the docs are at http://localhost:8000/docs, http://localhost:8001/docs
+Locally (`docker compose up`), the docs are at http://localhost:8003/docs (the orchestrator), http://localhost:8001/docs
 and http://localhost:8002/docs.
 
 ## The public API (orchestrator)
