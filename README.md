@@ -5,11 +5,11 @@ Course: AC215/E115  |  Fall 2026
 
 Team: Liwei Li   |  Dilzafer Singh  |  Michael Benning
 
-The "Better Bettor" predicts college football scores using the most recently published statistical data, compares them with online sportsbook lines, retrieves the key supporting stats from a vector database, and produces a written analysis with a "betting coach" section. It also builds a weekly betting plan across every game on the schedule and grades that plan against the real results.
+The "Better Bettor" predicts college football scores using the most recently published statistical data, compares them with online sportsbook lines, retrieves the key supporting stats from a vector database, and produces a written analysis with a "betting coach" section. It also proposes and builds a weekly betting plan across every game on the schedule and grades that plan against the real results.
 
 The popularity of wagering on collegiate and professional sports has exploded.  According to the [NCAA](https://www.ncaa.org/media-center-ncaa-releases-sports-wagering-survey-data/), 58% of 18–22-year-olds have engaged in at least one sports betting activity, and on college campuses, over 67% of students are bettors.  In 2024, over [$10 billion](https://www.collegefootballpoll.com/news/why-betting-on-college-football-has-become-more-popular-than-ever-before/) was wagered on college football alone.
 
-**The live app:** https://bettor-orchestrator-541963950064.us-central1.run.app (the access code needed for predictions is shared with course staff separately).
+**The live app:** can be found at https://bettor-orchestrator-541963950064.us-central1.run.app (the access code needed for predictions is shared with course staff separately).
 The Milestone 2 write-up is preserved in [cfb-predictor/docs/milestone2/README.md](cfb-predictor/docs/milestone2/README.md).
 
 ## Contents
@@ -28,13 +28,13 @@ The Milestone 2 write-up is preserved in [cfb-predictor/docs/milestone2/README.m
 
 | Objective | What was built | Details |
 |---|---|---|
-| Experiment tracking and cloud training | A reproducible trainer container that logs every run (settings, metrics, charts, dataset and model) to Weights & Biases and runs as a Vertex AI custom job | [Section 3](#3-model-training-with-weights--biases-on-vertex-ai), [model_training/README.md](cfb-predictor/src/model_training/README.md) |
+| Experiment tracking and cloud training | A reproducible training container that logs every run (settings, metrics, charts, dataset and model) to Weights & Biases and runs as a Vertex AI custom job | [Section 3](#3-model-training-with-weights--biases-on-vertex-ai), [model_training/README.md](cfb-predictor/src/model_training/README.md) |
 | Serverless deployment | The three app services on Cloud Run, scaling to zero, with private service-to-service calls, secrets in Secret Manager and data in Cloud Storage | [Section 5](#5-serverless-deployment-on-cloud-run), [cloud_run_deployment.md](cfb-predictor/docs/cloud_run_deployment.md) |
-| ML pipeline | A four-step Vertex AI Pipeline: prepare → train → backtest → evaluate, which promotes a model to production only if it passes its checks | [Section 4](#4-vertex-ai-pipeline-and-the-backtest) |
+| ML pipeline | A four-step Vertex AI Pipeline: prepare → train → backtest → evaluate, which promotes a model to production only if it passes its checks and outperforms the legacy model | [Section 4](#4-vertex-ai-pipeline-and-the-backtest) |
 | Monitoring | Structured logs, five log-based metrics, an uptime check, three email alerts and a dashboard in Cloud Monitoring | [Section 6](#6-production-monitoring), [monitoring.md](cfb-predictor/docs/monitoring.md) |
 | Documented and tested API | OpenAPI (Swagger) documentation for all three services, 93 automated tests, and GitHub Actions running them on every push | [Section 7](#7-api-documentation-and-tests), [api.md](cfb-predictor/docs/api.md) |
 
-The app itself also grew since Milestone 2. Besides the single-game analysis, the **weekly workflow** predicts every FBS-vs-FBS game in a week, ranks the betting opportunities, suggests stakes with fractional Kelly sizing, locks the plan before kickoff, and grades it afterwards against final scores and closing lines.
+It should be noted the app itself has grown since Milestone 2. Where the app initially produced a single-game analysis, the **weekly workflow** predicts every FBS-vs-FBS game in the week's schedule, ranks the betting opportunities, suggests stakes with fractional Kelly sizing, locks the plan before kickoff, and grades it afterwards against final scores and closing lines.
 
 ## 2. Architecture
 
@@ -83,7 +83,7 @@ flowchart LR
 What changed moving from Compose to Cloud Run:
 
 - **Shared data.** The `cfb_data` Docker volume became the bucket `gs://bettor-project-app-data`, mounted at the same path in each service, so the code did not change.
-- **Vector database.** There is no separate Qdrant server. Qdrant runs in memory inside the orchestrator and is restored at startup from a snapshot in the plans bucket. That is why the orchestrator runs as a single instance.
+- **Vector database.** There is no longer a separate Qdrant server. Qdrant now runs in memory inside the orchestrator and is restored at startup from a snapshot in the plans bucket. That is why the orchestrator runs as a single instance.
 - **The model.** The regression service loads whatever the pipeline last promoted to `gs://bettor-project-ml/production/`, rather than a model file baked into the image.
 - **Security.** The ETL and regression services accept calls only from the orchestrator's service account (Google ID tokens). API keys and the access code live in Secret Manager.
 
@@ -91,7 +91,7 @@ What changed moving from Compose to Cloud Run:
 
 The Milestone 2 model was trained in a Jupyter notebook. For Milestone 3, that notebook became a script, `train.py`, packaged in a container (`cfb-predictor/src/model_training/`) that runs the same way on a laptop, as a Vertex AI custom job, or as a step of the pipeline.
 
-**What the model learns.** Each training row is one team in one game (12,257 rows, 2018–2025). A gradient-boosting regressor predicts that team's points from 68 game statistics (success rate, explosiveness, predicted points added and others). At prediction time, the regression service feeds it Monte Carlo samples of each team's games this season.
+**What the model learns.** Each training row is one team in one game (12,257 rows, 2018–2025). A gradient-boosted random forest regressor predicts that team's points from 68 game statistics (success rate, explosiveness, predicted points added and others). At prediction time, the regression service feeds it Monte Carlo samples of each team's games played this season.
 
 **What every run records in W&B** (project `better-bettor`):
 
@@ -102,7 +102,7 @@ The Milestone 2 model was trained in a Jupyter notebook. For Milestone 3, that n
 | Charts | Top 20 feature importances |
 | Artifacts | The dataset it read (`cfb-team-games`) and the model it produced (`points-model-gb`) |
 
-The model is tested on a whole held-out season (2025), not a random 20% of rows, so it is judged on games later than anything it trained on.
+The model is tested on a single, whole held-out season (2025), not a random 20% of rows, so it is judged on games later than anything it trained on.
 
 | | Test MAE (points) | Test RMSE | Test R² |
 |---|---|---|---|
@@ -117,7 +117,7 @@ bash scripts/train_vertex.sh                                 # gradient boosting
 bash scripts/train_vertex.sh --model rf --n-estimators 200   # another experiment, side by side in W&B
 ```
 
-These are scikit-learn tree models on about 12,000 rows; they train in about 30 seconds on one CPU machine, so GPU or distributed training does not apply.
+These are scikit-learn tree models on approximately 12,000 rows; they train in about 30 seconds on one CPU machine, so GPU or distributed training does not apply.
 
 The custom job finished on Vertex AI, with the image tagged by its git commit:
 
@@ -149,12 +149,12 @@ The training data and each run's model files in Cloud Storage:
 
 ## 4. Vertex AI Pipeline and the Backtest
 
-Training a model is only half the question. The other half is whether it would have made money against the sportsbooks. The pipeline (`pipeline.py`, Kubeflow Pipelines SDK) answers both, every run, in four steps:
+Training a model is only half the question. The other half is whether it would have made money against online sportsbooks. The pipeline (`pipeline.py`, Kubeflow Pipelines SDK) answers both, every run, in four steps:
 
 | Step | Script | What it does |
 |---|---|---|
 | prepare | `prepare.py` | Validates the training data and fetches the backtest season's games, scores and closing lines from CFBD |
-| train | `train.py` | Trains on the seasons before the backtest season and logs the run to W&B |
+| train | `train.py` | Trains on the seasons prior to the backtest season and logs the run to W&B |
 | backtest | `backtest.py` | Replays the held-out season week by week, as the app would have seen it, and calibrates the betting settings |
 | evaluate | `evaluate.py` | Promotes the model and calibration to `production/` only if they pass the checks |
 
@@ -163,7 +163,7 @@ bash scripts/run_pipeline.sh                # build the image, compile and submi
 bash scripts/run_pipeline.sh --no-promote   # a dry run that leaves production alone
 ```
 
-**The backtest.** For each game of the 2025 season from week 4 on, the backtest predicts both scores using only that season's earlier games, so nothing from the future leaks in. It then calibrates three settings the app uses: home-field advantage, the spread of actual margins around the prediction, and how much weight the model gets against the market's own probability. Finally it replays the app's betting rules and grades every bet.
+**The backtest.** For each game of the 2025 season from week 4 on, the backtest predicts both team's scores using only that season's earlier games, so nothing from the future leaks in. It then calibrates three settings the app uses: home-field advantage, the spread of actual margins around the prediction, and how much weight the model gets against the market's own probability. Finally it replays the app's betting rules and grades every bet.
 
 **The promotion checks.** The calibrated settings must be in a plausible range, and a new model may not be worse than production's on the same held-out season. Before replacing production, the old files are copied to `production-archive/`, so a promotion can be rolled back.
 
@@ -174,9 +174,9 @@ bash scripts/run_pipeline.sh --no-promote   # a dry run that leaves production a
 | Mean absolute error of the final margin | 13.5 points | 11.8 points |
 | Against the spread, picking every game | 49.6% | — |
 
-With the app's settings, the model would have made 461 bets and gone 214–244–3, a +0.6% return against the +15.4% its edges suggested. The calibrated model weight came out at 0: the market alone predicted winners better than any blend with the model. This is an honest and important result. The app now shows the calibration on screen and labels its picks as **paper picks**, a tracked experiment rather than advice, and the backtest is the yardstick for improving the model.
+With the app's default settings, the model would have made 461 bets and gone 214–244–3, a +0.6% return against the +15.4% return its edges suggested. The calibrated model weight came out at 0: the market alone predicted winners better than any blend with the model. This is an honest and important result. The app in its current form shows the calibration on screen and labels its picks as **paper picks**, a tracked experiment rather than advice, and the 2025 backtest is the yardstick for improving the model.
 
-The pipeline completed all four steps:
+The pipeline completed all four steps (prepare, train, backtest, evaluate):
 
 ![Vertex AI pipeline graph](cfb-predictor/docs/milestone3/images/vertex_ai-pipeline1.png)
 ![Vertex AI pipeline logs](cfb-predictor/docs/milestone3/images/vertex_ai-pipeline2.png)
@@ -205,21 +205,24 @@ Each deploy tags the images with the git commit and creates a new Cloud Run revi
 | `bettor-etl` | 1 GiB / 1 | 2 | Season stats (write) |
 | `bettor-regression` | 2 GiB / 2 | 2 | Season stats (read), the production model |
 
-All three scale to zero, so the app costs nothing when idle and the VM no longer needs to run. A first request after a quiet spell takes about 20 seconds while an instance starts.
+The list of Cloud Run Services:
+![Cloud run services list](cfb-predictor/docs/milestone3/images/cloud_run_svc_snap1.png)
+
+All three scale to zero, so the app costs nothing when idle and the VM no longer needs to run. A first request after a quiet spell typically takes about 20 seconds while an instance starts.
 
 **Access.** The web page and the read-only endpoints are public. The endpoints that call the LLM, call CFBD or write data (`/predict`, `/week`, `/lock`, `/grade`) need an access code, entered once at the top of the page.
 
-**Problems found and fixed in the cloud.** CFBD sometimes took longer than the ETL's 15-second timeout from Cloud Run, which surfaced as 502 errors in the app. The logs pointed straight to it; all CFBD calls now go through one helper (`cfbd.py`) with a 60-second timeout and three retries.
+The top of the web page:
+![Cloud run access](cfb-predictor/docs/milestone3/images/cloud_run_app_snap1.png)
 
-<!-- TODO: add a screenshot of the Cloud Run services list and one of the live app, e.g.
-![Cloud Run services](cfb-predictor/docs/milestone3/images/cloud_run_services.png)
-![The live app](cfb-predictor/docs/milestone3/images/cloud_run_app.png) -->
+**Problems found and fixed in the cloud.** CFBD occasionally took longer than the ETL's 15-second timeout from Cloud Run (particularly early in the week soon after publishing statistics from the previous weekend), which surfaced as 502 errors in the app. The logs pointed straight to it; all CFBD calls now go through one helper (`cfbd.py`) with a 60-second timeout and three retries.
+
 
 ## 6. Production Monitoring
 
 `scripts/setup_monitoring.sh` sets up everything below in Cloud Logging and Cloud Monitoring, and is safe to rerun.
 
-- **Structured logs.** On Cloud Run each service writes one JSON object per log line, with named events for the things worth counting: `llm_call` (with seconds and tokens), `week_predicted`, `plan_locked`, `week_graded`, `upstream_error`, `cfbd_retry`, `scrape_failed` and others.
+- **Structured logs.** On Cloud Run, each service writes one JSON object per log line, with named events for the things worth counting: `llm_call` (with seconds and tokens), `week_predicted`, `plan_locked`, `week_graded`, `upstream_error`, `cfbd_retry`, `scrape_failed` and others.
 - **Log-based metrics.** Five counters built from those logs: server errors, CFBD retries, data failures, LLM calls and locked plans.
 - **Uptime check.** `/health` on the public URL every 15 minutes, from several regions.
 - **Alerts by email.** A server error, the app going down, or more than 40 LLM analyses in an hour (a sign that someone other than the team has the access code, which costs money).
@@ -281,9 +284,10 @@ GitHub Actions ([`.github/workflows/cfb-predictor-tests.yml`](.github/workflows/
 cd cfb-predictor/src/orchestrator
 uv run --python 3.12 --frozen python -m unittest discover -s tests -v
 ```
+The orchestrator tests:
 
-<!-- TODO: add a screenshot of a green GitHub Actions run, e.g.
-![GitHub Actions](cfb-predictor/docs/milestone3/images/ci_run.png) -->
+![GitHub Actions](cfb-predictor/docs/milestone3/images/ci_run_snap1.png)
+
 
 ## 8. Running the App Locally
 
@@ -300,10 +304,9 @@ Open http://localhost:8000/. On the first run, tick **Refresh data first** (or s
 
 ## 9. Notes, Limitations and Next Steps
 
-- **The model has no edge over the market yet.** The backtest says so plainly, and the app says so on screen. The model, not the betting rules, is what needs to improve. Its biggest gaps are things it can't see: injuries, home field (it has no home/away feature) and roster changes between seasons. The backtest now gives every model change an honest yardstick.
+- **The model has no edge over the market yet.** The backtest discussion in Section 4 above details this, and the app says so on the webpage. Not surprisingly, the model, not the betting rules, is what needs to improve. Naturally, given the scope of the course, development of a model to compete with online sportsbooks was not the priority focus of this project.  The backtest now gives every model change an honest yardstick.
 - **One season is a small sample.** 601 games is enough to see that the model trails the closing line, but too few to tune the betting thresholds, so they are reported on rather than tuned.
 - **The orchestrator runs as one instance**, because the vector store lives in its memory. That is plenty for a class project; a larger deployment would move Qdrant back to its own server.
 - **Other team components.** `odds-pipeline/` ingests NCAAF odds and scores on a schedule into Cloud SQL, and `market-intelligence/` is a separate Cloud Run service that uses Gemini on Vertex AI to extract injury signals from news, with a Vertex AI RAG corpus for cited questions. Connecting the injury signals to the predictions is a natural next step.
-- **Milestone 4.** Following our Teaching Assistant's guidance, the focus moves to the user interface: making it as clean and inviting as possible, taking cues from prediction-market sites such as Kalshi and Polymarket.
+- **Milestone 4.** In addtion to specific Milestone 4 deliverables, the project will focus on improving the user interface: making it as clean and inviting as possible, taking cues from online sportsbooks and prediction-market sites such as Kalshi and Polymarket.
 
-*This is a student project and educational analysis, not betting or financial advice.*
