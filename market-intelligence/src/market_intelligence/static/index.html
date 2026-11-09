@@ -23,9 +23,16 @@
     .muted { color: #566275; }
     .error { color: #a42020; white-space: pre-wrap; }
     .good { color: #17643a; }
+    .menu { position: relative; }
+    .menu summary { cursor: pointer; list-style: none; border: 1px solid #9ba8ba; border-radius: 6px; padding: .55rem .7rem; background: #fff; }
+    .menu summary::after { content: " \25BE"; }
+    .menu-items { position: absolute; z-index: 5; left: 0; top: 100%; margin-top: .25rem; min-width: 12rem; display: flex; flex-direction: column; gap: .25rem; padding: .4rem; background: #fff; border: 1px solid #dce2ea; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,.12); }
+    .menu-items button { text-align: left; }
     .hidden { display: none; }
     .citation { border-left: 3px solid #8798ad; padding-left: .7rem; margin: .6rem 0; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    table { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; }
+    th, td { border: 1px solid #dce2ea; padding: .45rem; text-align: left; vertical-align: top; }
     @media (max-width: 620px) { body { padding: .5rem; } header { align-items: flex-start; flex-direction: column; } }
   </style>
 </head>
@@ -40,11 +47,19 @@
   <p id="notice" role="status" class="muted">Sign in with an allowlisted Google account to use the analyst tools.</p>
   <main id="workspace" class="hidden">
     <nav aria-label="Analyst tools">
-      <button data-panel="reports">Reports &amp; signals</button>
-      <button data-panel="submit">Submit report</button>
-      <button data-panel="questions">Ask reports</button>
-      <button data-panel="sources">Evaluate a source</button>
-      <button data-panel="pipelines">Pipelines</button>
+      <button data-panel="questions">Gamechat</button>
+      <button data-panel="gameday">Gameday</button>
+      <button data-panel="gameplan">Gameplan</button>
+      <button data-panel="gamereplay">Gamehut</button>
+      <details class="menu" id="gameadmin-menu">
+        <summary>Gameadmin</summary>
+        <div class="menu-items">
+          <button data-panel="reports">Reports &amp; signals</button>
+          <button data-panel="submit">Submit report</button>
+          <button data-panel="sources">Evaluate a source</button>
+          <button data-panel="pipelines">Pipelines</button>
+        </div>
+      </details>
     </nav>
     <section id="reports-panel">
       <h2>Reports and injury signals</h2>
@@ -128,6 +143,87 @@
       <button id="pipeline-next" type="button" disabled>Next</button>
       <h3>Run detail</h3><p id="pipeline-detail-notice" role="status"></p><pre id="pipeline-detail"></pre>
     </section>
+    <section id="gameday-panel" class="hidden">
+      <h2>Gameday · educational, read-only analysis</h2>
+      <p class="muted">Select an upcoming NCAAF matchup. Model forecasts and bookmaker snapshots are informational only; prices are not executable quotes and this workspace never places orders.</p>
+      <div class="row">
+        <label>Upcoming matchup <select id="gameday-game"><option value="">Loading games…</option></select></label>
+        <label>Hypothetical budget ($)
+          <input id="gameday-budget" type="number" min="0.01" max="100000" step="0.01" value="100">
+        </label>
+        <button id="gameday-refresh" type="button">Refresh matchup</button>
+      </div>
+      <p id="gameday-notice" role="status" class="muted">Choose a game to load its analysis.</p>
+      <div id="gameday-output"></div>
+    </section>
+    <section id="gameplan-panel" class="hidden">
+      <h2>Gameplan · upcoming paper plans</h2>
+      <p class="muted">Current forecasts at historical observed odds, never executable bets or forecasts recorded before those quotes. No calibrated probabilities, statistical EV, totals, or numeric injury adjustments. Each selected bookmaker / snapshot / market adds $1 model exposure; snapshots are correlated. Actual comparisons remain pending until finals.</p>
+      <form id="plan-filters" class="row">
+        <label>Team <input name="team" maxlength="100"></label>
+        <label>From date (UTC) <input name="start_date" type="date"></label>
+        <label>Through date (UTC) <input name="end_date" type="date"></label>
+        <label>Kickoff after (local) <input name="kickoff_from" type="datetime-local"></label>
+        <label>Kickoff before (local) <input name="kickoff_to" type="datetime-local"></label>
+        <label>Bookmakers (comma separated; blank = all) <input name="bookmakers" maxlength="1000"></label>
+        <label>Market <select name="market"><option value="all">All available</option><option>moneyline</option><option>spread</option></select></label>
+        <label>Snapshots <select name="snapshot_mode"><option value="latest">Latest eligible per bookmaker</option><option value="all">All (repeated $1 stakes)</option></select></label>
+        <label>Quote as-of (local; forecasts always now) <input name="as_of" type="datetime-local"></label>
+        <label>Comparison <select name="agreement"><option>all</option><option>agreement</option><option>disagreement</option><option>unavailable</option></select></label>
+        <label>Freshness (15 minutes) <select name="freshness"><option>all</option><option>fresh</option><option>stale</option></select></label>
+        <label>Forecast <select name="forecast"><option>all</option><option>available</option><option>unavailable</option></select></label>
+        <button>Preview current page</button>
+      </form>
+      <p id="plan-notice" role="status">Load a preview; every page is bounded and explicitly paginated, never silently truncated.</p>
+      <div id="plan-contests"></div>
+      <button id="plan-prev" disabled>Previous contests</button><span id="plan-page"></span><button id="plan-next" disabled>Next contests</button>
+      <p class="muted">Selections apply to this immutable preview page only (10 contests / at most 2000 rows). Changing page or filters clears selections. Save this page before continuing. Preview expires in 15 minutes or at kickoff.</p>
+      <pre id="plan-exposure"></pre>
+      <label>Name <input id="plan-name" maxlength="120"></label>
+      <label>Parent version (optional) <input id="plan-parent" placeholder="Immutable parent plan UUID"></label>
+      <label><input id="plan-confirm-all" type="checkbox"> I confirm repeated $1 exposure for every selected snapshot in all-snapshots mode.</label>
+      <label><input id="plan-confirm" type="checkbox"> I reviewed the selected $1 model stakes, baseline benchmark, and non-executable odds.</label>
+      <button id="plan-save" disabled>Save immutable paper plan</button>
+      <h3>My saved plans (creator restricted to your signed-in account)</h3>
+      <label>Name filter <input id="plan-list-name" maxlength="120"></label>
+      <label>Created after (local) <input id="plan-list-from" type="datetime-local"></label>
+      <label>Created before (local) <input id="plan-list-to" type="datetime-local"></label>
+      <button id="plan-list-refresh">Refresh plans</button><div id="plan-list"></div>
+      <button id="plan-list-prev" disabled>Previous plans</button><button id="plan-list-next" disabled>Next plans</button>
+      <div id="plan-detail"></div>
+    </section>
+    <section id="gamereplay-panel" class="hidden">
+      <h2>Gamehut · immutable pregame projections</h2>
+      <h3>Saved Gameplan results</h3>
+      <p class="muted">Evaluate only frozen plan selections against current actual score revisions. No reconstructed or replacement forecasts.</p>
+      <label>Saved plan ID <input id="hut-plan-id"></label><button id="hut-plan-load">View saved plan results</button>
+      <div id="hut-plan-result"></div>
+      <p class="muted">Gamehut prefers a succeeded forecast actually recorded by each quote time; otherwise it reconstructs the Ridge forecast from earlier final scores. Reconstructed rows are labeled and disclose their data-vintage limits: only currently stored score revisions exist, so a 24-hour-after-kickoff guard is an availability proxy, not proof the same revision was known then. Each pre-kickoff quote snapshot is a hypothetical $1 stake per market and bookmaker; repeated snapshots are correlated. No live odds, news-content copies, orders, or win-probability claims.</p>
+      <form id="replay-filters" class="row">
+        <label>From (UTC) <input id="replay-start" type="date"></label>
+        <label>Through (UTC) <input id="replay-end" type="date"></label>
+        <label>Team <input id="replay-team" maxlength="100"></label>
+        <label>Bookmaker <input id="replay-book" maxlength="50"></label>
+        <label>Market <select id="replay-market"><option value="">All</option><option value="moneyline">Moneyline</option><option value="spread">Spread</option></select></label>
+        <button type="submit">Filter games</button>
+      </form>
+      <p id="replay-notice" role="status" class="muted">Gamehut data is not loaded.</p>
+      <div id="replay-games"></div>
+      <button id="replay-previous" type="button" disabled>Previous games</button>
+      <span id="replay-page"></span>
+      <button id="replay-next" type="button" disabled>Next games</button>
+      <h3>Create Gamehut run</h3>
+      <p class="muted">Creates a bounded asynchronous run. A configured authenticated scheduler worker processes queued runs; queue status remains visible until then.</p>
+      <button id="replay-create" type="button">Queue Gamehut for current filters</button>
+      <h3>Gamehut runs</h3><div id="replay-runs"></div>
+      <button id="replay-runs-previous" type="button" disabled>Previous runs</button>
+      <span id="replay-runs-page"></span>
+      <button id="replay-runs-next" type="button" disabled>Next runs</button>
+      <h3>Selected run</h3><pre id="replay-run-detail"></pre>
+      <button id="replay-ledger-previous" type="button" disabled>Previous ledger page</button>
+      <span id="replay-ledger-page"></span>
+      <button id="replay-ledger-next" type="button" disabled>Next ledger page</button>
+    </section>
   </main>
   <script>
     let idToken = "";
@@ -136,6 +232,12 @@
     let pipelineOffset = 0;
     let pipelineBusy = false;
     let pipelineGeneration = 0;
+    let gamedayGeneration = 0;
+    let replayGeneration = 0;
+    let replayOffset = 0;
+    let replayRunsOffset = 0;
+    let replayLedgerOffset = 0;
+    let selectedReplayRun = "";
     const notice = document.querySelector("#notice");
     const workspace = document.querySelector("#workspace");
     const setNotice = (message, error = false) => {
@@ -145,6 +247,9 @@
     function endSession() {
       idToken = "";
       pipelineGeneration++;
+      gamedayGeneration++;
+      replayGeneration++;
+      resetPaperWorkspace();
       clearInterval(pipelineTimer);
       clearTimeout(tokenTimer);
       pipelineTimer = tokenTimer = null;
@@ -152,6 +257,16 @@
       for (const id of ["pipeline-summary", "pipeline-runs", "pipeline-detail", "pipeline-detail-notice", "pipeline-page"]) {
         document.getElementById(id).replaceChildren();
       }
+      document.querySelector("#gameday-output").replaceChildren();
+      document.querySelector("#gameday-game").replaceChildren();
+      document.querySelector("#replay-games").replaceChildren();
+      document.querySelector("#replay-runs").replaceChildren();
+      document.querySelector("#replay-run-detail").textContent = "";
+      selectedReplayRun = "";
+      replayLedgerOffset = 0;
+      replayRunsOffset = 0;
+      document.querySelector("#replay-notice").textContent = "Sign in to load replay data.";
+      document.querySelector("#gameday-notice").textContent = "Sign in to load Gameday.";
       document.querySelector("#pipeline-notice").textContent = "Sign in to load monitoring.";
       setNotice("Your session expired or access was denied. Sign in again.", true);
     }
@@ -173,6 +288,7 @@
       return node;
     }
     async function signIn(response) {
+      resetPaperWorkspace();
       idToken = response.credential;
       pipelineGeneration++;
       clearTimeout(tokenTimer);
@@ -265,8 +381,172 @@
     document.querySelectorAll("nav button").forEach(button => button.addEventListener("click", () => {
       document.querySelectorAll("main section").forEach(panel => panel.classList.add("hidden"));
       document.querySelector(`#${button.dataset.panel}-panel`).classList.remove("hidden");
+      document.getElementById("gameadmin-menu").open = false;
       syncPipelineRefresh(true);
+      if (button.dataset.panel === "gameday") loadGamedayGames();
+      if (button.dataset.panel === "gamereplay") loadGameReplay();
+      if (button.dataset.panel === "gameplan") loadPaperPlans().catch(planError);
     }));
+    let paperPreview = null, paperOffset = 0, paperListOffset = 0, paperSaving = false;
+    let paperSession = 0, paperGeneration = 0;
+    let paperSelected = new Set(), paperSaveKey = null;
+    const planNode = id => document.querySelector(`#${id}`);
+    function resetPaperWorkspace() {
+      paperSession++; paperGeneration++;
+      paperPreview = null; paperSelected.clear(); paperSaveKey = null;
+      paperOffset = paperListOffset = 0;
+      for (const id of ["plan-contests", "plan-list", "plan-detail", "hut-plan-result", "plan-exposure"]) planNode(id).replaceChildren();
+      for (const id of ["plan-name", "plan-parent", "hut-plan-id"]) planNode(id).value = "";
+      planNode("plan-confirm").checked = planNode("plan-confirm-all").checked = false;
+      planNode("plan-save").disabled = true;
+      planNode("plan-notice").textContent = "Load a new Gameplan preview for this session.";
+    }
+    const paperPost = body => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    async function paperApi(path, options) {
+      const session = paperSession, token = idToken;
+      const result = await api(path, options);
+      if (session !== paperSession || token !== idToken) throw new Error("Gameplan session changed; reload.");
+      return result;
+    }
+    const planError = error => { planNode("plan-notice").textContent = error.message; };
+    const paperAmount = value => value === null || value === undefined ? "unavailable" : `$${value}`;
+    function paperSelectionChanged() {
+      paperSaveKey = null;
+      planNode("plan-confirm").checked = false;
+      const selected = (paperPreview?.rows || []).filter(r => paperSelected.has(r.key));
+      const contests = new Set(selected.map(r => r.canonical_contest_id));
+      const quotes = new Set(selected.map(r => `${r.canonical_contest_id}:${r.quote.snapshot_id}`));
+      planNode("plan-exposure").textContent = `${selected.length} separate $1 model stakes = $${selected.length}; ${contests.size} unique contests; ${quotes.size} quote snapshots; ${new Set(selected.map(r => r.quote.bookmaker_key)).size} bookmakers. Baseline stakes: $${selected.filter(r => r.baseline_pick).length}. Actual P/L unavailable before settlement.`;
+      planNode("plan-save").disabled = !selected.length || paperSaving;
+    }
+    function paperRowsTable(rows, selectable = false) {
+      const table = element("table"), head = element("tr");
+      for (const text of ["Selection", "Book / market / source", "Observed quote / age", "Lines & American prices", "Model vs baseline", "Conditional net $1 / feasible paired outcomes", "Actual results"]) head.append(element("th", text));
+      table.append(head);
+      for (const row of rows) {
+        const tr = element("tr"), choice = element("td"), q = row.quote;
+        if (selectable) {
+          const box = element("input"); box.type = "checkbox"; box.disabled = !row.model_pick;
+          box.checked = paperSelected.has(row.key); box.dataset.paperKey = row.key;
+          box.setAttribute("aria-label", `Select ${q.bookmaker_key} ${row.market} snapshot ${q.snapshot_id}`);
+          box.addEventListener("change", () => { box.checked ? paperSelected.add(row.key) : paperSelected.delete(row.key); paperSelectionChanged(); });
+          choice.append(box);
+        } else choice.textContent = row.key;
+        tr.append(choice, element("td", `${q.bookmaker_key} · ${row.market}\nSnapshot ${q.snapshot_id}, source ${q.source_game_id}\n${q.mapping_status}`),
+          element("td", `${q.snapshot_timestamp}\n${row.age_seconds}s old at preview · ${row.freshness}\nNon-executable`),
+          element("td", `ML home ${q.home_h2h_price ?? "unavailable"} / away ${q.away_h2h_price ?? "unavailable"}; spread home ${q.home_spread ?? "unavailable"} (${q.home_spread_price ?? "unavailable"}), away ${q.away_spread ?? "unavailable"} (${q.away_spread_price ?? "unavailable"})`));
+        tr.append(element("td", `${row.agreement.toUpperCase()}: model ${row.model_pick ?? "NO VALID PICK"} (${row.model_price ?? "unavailable"}); baseline ${row.baseline_pick ?? "unavailable"} (${row.baseline_price ?? "unavailable"})\n${row.baseline_label}\n${row.no_wager_reason || ""}`,
+          row.agreement === "agreement" ? "good" : row.agreement === "disagreement" ? "error" : "muted"));
+        tr.append(element("td", `Model win ${paperAmount(row.conditional_net.win)}; loss ${paperAmount(row.conditional_net.loss)}; push ${paperAmount(row.conditional_net.push)}\nSame quote, not EV: ${row.paired_scenarios.map(s => `model ${s.model} ${paperAmount(s.model_net)} / baseline ${s.baseline} ${paperAmount(s.baseline_net)}`).join("; ") || "unavailable"}`));
+        tr.append(element("td", `Model ${row.model_comparison || "pending"} (${row.model_actual || "pending"}) ${paperAmount(row.model_net)}; baseline ${row.baseline_actual || "pending"} ${paperAmount(row.baseline_net)}\n${row.actual_availability_reason || ""}`));
+        table.append(tr);
+      }
+      return table;
+    }
+    async function loadPaperPreview(offset = 0) {
+      if (paperSaving) return;
+      const generation = ++paperGeneration;
+      const values = Object.fromEntries(new FormData(planNode("plan-filters")));
+      for (const key of ["kickoff_from", "kickoff_to", "as_of"]) if (values[key]) values[key] = new Date(values[key]).toISOString();
+      values.bookmakers = values.bookmakers.split(",").map(s => s.trim()).filter(Boolean);
+      for (const key of Object.keys(values)) if (values[key] === "") delete values[key];
+      values.offset = offset; values.limit = 10;
+      planNode("plan-notice").textContent = "Building a shared current forecast for this page…";
+      const result = await paperApi("/api/v1/gameplan/preview", paperPost(values));
+      if (generation !== paperGeneration) return;
+      paperPreview = result; paperOffset = offset; paperSelected.clear(); paperSelectionChanged();
+      planNode("plan-notice").textContent = `${result.notice} Forecast captured ${result.generated_at}; quote cutoff ${result.quote_as_of}; expires ${result.expires_at}.`;
+      planNode("plan-confirm-all").checked = false;
+      const target = planNode("plan-contests"); target.replaceChildren();
+      for (const [id, contest] of Object.entries(result.contests)) {
+        const game = contest.game, projection = contest.projection, forecast = projection.forecast;
+        const rows = result.rows.filter(r => r.canonical_contest_id === id);
+        const details = element("details"), title = element("summary", `${game.away_team} at ${game.home_team} · ${game.commence_time} · ${rows.length} matching rows`);
+        details.append(title);
+        const all = element("button", "Select all valid rows in this contest"); all.type = "button";
+        all.addEventListener("click", () => {
+          for (const row of rows) if (row.model_pick) paperSelected.add(row.key);
+          details.querySelectorAll("input[data-paper-key]").forEach(box => { box.checked = paperSelected.has(box.dataset.paperKey); });
+          paperSelectionChanged();
+        });
+        const info = element("pre", `Canonical ${id}; source IDs ${game.source_game_ids.join(", ")}; ${game.mapping_status}\n${forecast ? `Forecast home ${forecast.home_points.toFixed(2)}, away ${forecast.away_points.toFixed(2)}, margin ${forecast.home_margin.toFixed(2)}` : `Forecast unavailable: ${projection.status_reason}`}\n${projection.model_version} / config ${projection.model_config_hash}; generated ${projection.generated_at}; training cutoff ${projection.training_cutoff}; ${projection.training_games} games (maximum ${projection.training_window_limit}, window limited: ${projection.training_window_limited}). No numeric injury adjustment.\n${contest.no_quote_reason || ""}`);
+        const provenance = element("details"); provenance.append(element("summary", "Source provenance"), element("pre", JSON.stringify(game.source_provenance, null, 2)));
+        details.append(info, provenance, all, paperRowsTable(rows, true)); target.append(details);
+      }
+      const page = result.pagination;
+      planNode("plan-page").textContent = ` Contests ${offset + (Object.keys(result.contests).length ? 1 : 0)}–${offset + Object.keys(result.contests).length} of ${page.total_contests}; filters may leave zero rows. `;
+      planNode("plan-prev").disabled = offset === 0;
+      planNode("plan-next").disabled = page.next_offset === null;
+    }
+    function renderPaperPlan(plan, target) {
+      target.replaceChildren(element("h3", `${plan.name} · ${plan.plan_id}`),
+        element("p", `Creator ${plan.created_by} · saved ${plan.created_at} · parent ${plan.parent_plan_id || "none"}`),
+        element("p", plan.results_policy || plan.payload.notice),
+        element("pre", JSON.stringify(plan.result_summary || plan.payload.summary, null, 2)));
+      const frozen = element("details");
+      frozen.append(element("summary", "Frozen forecast, configuration, training IDs/cutoff and provenance"), element("pre", JSON.stringify(plan.payload.contests, null, 2)));
+      target.append(frozen, paperRowsTable(plan.payload.rows));
+      if (plan.results_as_of) {
+        const sources = element("details");
+        sources.append(element("summary", `Actual source revisions as of ${plan.results_as_of}`), element("pre", JSON.stringify(plan.payload.rows.map(r => ({ key: r.key, provenance: r.result_provenance })), null, 2)));
+        target.append(sources);
+      }
+    }
+    async function loadPaperPlans() {
+      const filters = new URLSearchParams({ limit: 25, offset: paperListOffset });
+      if (planNode("plan-list-name").value) filters.set("name", planNode("plan-list-name").value);
+      for (const [id, field] of [["plan-list-from", "created_from"], ["plan-list-to", "created_to"]]) {
+        if (planNode(id).value) filters.set(field, new Date(planNode(id).value).toISOString());
+      }
+      const result = await paperApi(`/api/v1/gameplan/plans?${filters}`);
+      const target = planNode("plan-list"); target.replaceChildren();
+      for (const plan of result.items) {
+        const card = element("article");
+        card.append(element("p", `${plan.name} · ${plan.created_at} · ${plan.plan_id}`));
+        const view = element("button", "View frozen selections");
+        view.onclick = async () => { try { renderPaperPlan(await paperApi(`/api/v1/gameplan/plans/${plan.plan_id}`), planNode("plan-detail")); } catch (e) { planError(e); } };
+        const results = element("button", "View results in Gamehut");
+        results.onclick = () => { planNode("hut-plan-id").value = plan.plan_id; document.querySelector('nav button[data-panel="gamereplay"]').click(); planNode("hut-plan-load").click(); };
+        const version = element("button", "New immutable version");
+        version.onclick = () => { planNode("plan-parent").value = plan.plan_id; planNode("plan-name").value = `${plan.name.slice(0, 100)} · new version`; paperPreview = null; paperSelected.clear(); paperSelectionChanged(); planNode("plan-contests").replaceChildren(); planNode("plan-notice").textContent = "Parent selected. Load a NEW preview, select rows and review; parent is never refreshed or mutated."; };
+        card.append(view, results, version); target.append(card);
+      }
+      planNode("plan-list-prev").disabled = paperListOffset === 0;
+      planNode("plan-list-next").disabled = paperListOffset + result.items.length >= result.total;
+    }
+    planNode("plan-filters").onsubmit = event => { event.preventDefault(); loadPaperPreview().catch(planError); };
+    planNode("plan-prev").onclick = () => loadPaperPreview(Math.max(0, paperOffset - 10)).catch(planError);
+    planNode("plan-next").onclick = () => loadPaperPreview(paperPreview.pagination.next_offset).catch(planError);
+    planNode("plan-list-refresh").onclick = () => { paperListOffset = 0; loadPaperPlans().catch(planError); };
+    planNode("plan-list-prev").onclick = () => { paperListOffset = Math.max(0, paperListOffset - 25); loadPaperPlans().catch(planError); };
+    planNode("plan-list-next").onclick = () => { paperListOffset += 25; loadPaperPlans().catch(planError); };
+    for (const id of ["plan-name", "plan-parent", "plan-confirm-all"]) planNode(id).onchange = () => { paperSaveKey = null; };
+    planNode("plan-save").onclick = async () => {
+      if (paperSaving || !paperPreview || !paperSelected.size) return;
+      if (!planNode("plan-confirm").checked) return planError(new Error("Review the exposure and check the confirmation."));
+      if (paperPreview.filters.snapshot_mode === "all" && !planNode("plan-confirm-all").checked) return planError(new Error("Confirm repeated snapshot exposure."));
+      paperSaving = true; planNode("plan-save").disabled = true;
+      paperSaveKey ||= crypto.randomUUID();
+      try {
+        const plan = await paperApi("/api/v1/gameplan/plans", paperPost({
+          preview_id: paperPreview.preview_id, row_keys: [...paperSelected].sort(),
+          name: planNode("plan-name").value, idempotency_key: paperSaveKey,
+          confirm_all_snapshots: planNode("plan-confirm-all").checked,
+          parent_plan_id: planNode("plan-parent").value.trim() || null
+        }));
+        renderPaperPlan(plan, planNode("plan-detail"));
+        planNode("plan-notice").textContent = `Saved immutable plan ${plan.plan_id}. Repeated submission returns the same plan, not extra exposure.`;
+        await loadPaperPlans();
+      } catch (e) { planError(e); }
+      finally { paperSaving = false; planNode("plan-save").disabled = !paperPreview || !paperSelected.size; }
+    };
+    planNode("hut-plan-load").onclick = async () => {
+      try {
+        const id = planNode("hut-plan-id").value.trim();
+        const result = await paperApi(`/api/v1/gameplan/plans/${encodeURIComponent(id)}/results`);
+        renderPaperPlan(result, planNode("hut-plan-result"));
+      } catch (e) { planNode("hut-plan-result").textContent = e.message; }
+    };
     document.querySelector("#refresh").addEventListener("click", async () => {
       try { await Promise.all([loadSignals(), loadReports()]); }
       catch (error) { setNotice(error.message, true); }
@@ -495,6 +775,428 @@
         loadPipelines();
       });
     }
+    function replayFilters() {
+      const filters = {
+        start_date: document.querySelector("#replay-start").value,
+        end_date: document.querySelector("#replay-end").value,
+        team: document.querySelector("#replay-team").value.trim(),
+        bookmaker: document.querySelector("#replay-book").value.trim(),
+        market: document.querySelector("#replay-market").value
+      };
+      return Object.fromEntries(Object.entries(filters).filter(([, value]) => value));
+    }
+    async function showReplayGame(gameId, generation) {
+      try {
+        const detail = await api(`/api/v1/gamereplay/games/${encodeURIComponent(gameId)}`);
+        if (!idToken || generation !== replayGeneration) return;
+        const summary = {
+          game: detail.game,
+          projections: detail.projections,
+          note: "Capture rows are immutable. Failed and insufficient-data captures remain visible; replay uses only successful pre-quote captures, otherwise a separately labeled reconstructed forecast."
+        };
+        document.querySelector("#replay-run-detail").textContent = JSON.stringify(summary, null, 2);
+        const queueButton = element("button", `Queue Gamehut: ${detail.game.away_team} at ${detail.game.home_team}`);
+        queueButton.type = "button";
+        queueButton.addEventListener("click", async () => {
+          queueButton.disabled = true;
+          try {
+            const filters = replayFilters();
+            await queueReplay({
+              game_id: detail.game.game_id,
+              ...(filters.bookmaker ? { bookmaker: filters.bookmaker } : {}),
+              ...(filters.market ? { market: filters.market } : {})
+            }, generation);
+          } finally {
+            queueButton.disabled = false;
+          }
+        });
+        document.querySelector("#replay-run-detail").append(document.createElement("br"), queueButton);
+        selectedReplayRun = "";
+        document.querySelector("#replay-ledger-previous").disabled = true;
+        document.querySelector("#replay-ledger-next").disabled = true;
+        document.querySelector("#replay-ledger-page").textContent = "";
+      } catch (error) {
+        if (!idToken || generation !== replayGeneration) return;
+        document.querySelector("#replay-notice").textContent = error.message;
+        document.querySelector("#replay-notice").className = "error";
+      }
+    }
+    async function showReplayRun(runId, generation, offset = 0) {
+      try {
+        const run = await api(`/api/v1/gamereplay/runs/${encodeURIComponent(runId)}?limit=100&offset=${offset}`);
+        if (!idToken || generation !== replayGeneration) return;
+        document.querySelector("#replay-run-detail").textContent = JSON.stringify(run, null, 2);
+        const snapshotIds = [...new Set(
+          (run.ledger || []).map((row) => row.training_snapshot_id).filter((value) => value)
+        )];
+        for (const snapshotId of snapshotIds) {
+          const button = element("button", `View score-only training snapshot ${snapshotId}`);
+          button.type = "button";
+          button.addEventListener("click", async () => {
+            button.disabled = true;
+            try {
+              const snapshot = await api(
+                `/api/v1/gamereplay/runs/${encodeURIComponent(runId)}/training-snapshots/${snapshotId}`
+              );
+              if (!idToken || generation !== replayGeneration) return;
+              button.after(element("pre", JSON.stringify(snapshot, null, 2)));
+            } catch (error) {
+              if (idToken && generation === replayGeneration) {
+                button.after(element("p", error.message, "error"));
+              }
+            } finally {
+              button.disabled = false;
+            }
+          });
+          document.querySelector("#replay-run-detail").append(document.createElement("br"), button);
+        }
+        document.querySelector("#replay-notice").textContent = [
+          run.summary?.reason,
+          run.summary?.model_result_note,
+          run.summary?.data_vintage_note
+        ].filter(Boolean).join(" ");
+        document.querySelector("#replay-notice").className =
+          run.summary?.status === "ambiguous_matches" ? "error" : "muted";
+        replayLedgerOffset = offset;
+        selectedReplayRun = runId;
+        document.querySelector("#replay-ledger-previous").disabled = offset === 0;
+        document.querySelector("#replay-ledger-next").disabled = !run.ledger_has_more;
+        document.querySelector("#replay-ledger-page").textContent =
+          run.ledger.length
+            ? `Ledger rows ${offset + 1}-${offset + run.ledger.length} of ${run.ledger_rows}`
+            : `No ledger rows (${run.ledger_rows} total)`;
+      } catch (error) {
+        if (!idToken || generation !== replayGeneration) return;
+        document.querySelector("#replay-notice").textContent = error.message;
+        document.querySelector("#replay-notice").className = "error";
+      }
+    }
+    async function loadGameReplay() {
+      if (!idToken) return;
+      const generation = ++replayGeneration;
+      const notice = document.querySelector("#replay-notice");
+      const filters = new URLSearchParams({ limit: "25", offset: String(replayOffset) });
+      for (const [key, value] of Object.entries(replayFilters())) filters.set(key, value);
+      notice.textContent = "Loading past games and Gamehut runs…";
+      notice.className = "muted";
+      const results = await Promise.allSettled([
+        api(`/api/v1/gamereplay/games?${filters}`),
+        api(`/api/v1/gamereplay/runs?limit=25&offset=${replayRunsOffset}`)
+      ]);
+      if (!idToken || generation !== replayGeneration) return;
+      const [games, runs] = results;
+      if (games.status === "fulfilled") {
+        const target = document.querySelector("#replay-games");
+        target.replaceChildren();
+        if (!games.value.items.length) target.append(element("p", "No past games match these filters.", "muted"));
+        for (const game of games.value.items) {
+          const button = element("button", `${game.away_team} at ${game.home_team} · ${game.commence_time} · ${game.home_score}-${game.away_score}`);
+          button.type = "button";
+          button.addEventListener("click", () => showReplayGame(game.game_id, generation));
+          target.append(button);
+        }
+        document.querySelector("#replay-previous").disabled = replayOffset === 0;
+        document.querySelector("#replay-next").disabled = !games.value.has_more || replayOffset >= 10000;
+        document.querySelector("#replay-page").textContent = `Page ${replayOffset / 25 + 1}`;
+      }
+      if (runs.status === "fulfilled") {
+        const target = document.querySelector("#replay-runs");
+        target.replaceChildren();
+        if (!runs.value.items.length) target.append(element("p", "No Gamehut runs yet.", "muted"));
+        for (const run of runs.value.items) {
+          const button = element("button", `${run.status} · ${run.created_at} · ${run.run_id}`);
+          button.type = "button";
+          button.addEventListener("click", () => showReplayRun(run.run_id, generation, 0));
+          const row = element("div");
+          row.append(button);
+          if (run.status === "failed") {
+            const retry = element("button", "Retry failed run");
+            retry.type = "button";
+            retry.addEventListener("click", async () => {
+              try {
+                await api(`/api/v1/gamereplay/runs/${encodeURIComponent(run.run_id)}/retry`, { method: "POST" });
+                await loadGameReplay();
+              } catch (error) {
+                if (!idToken || generation !== replayGeneration) return;
+                notice.textContent = error.message;
+                notice.className = "error";
+              }
+            });
+            row.append(retry);
+          }
+          target.append(row);
+        }
+        document.querySelector("#replay-runs-previous").disabled = replayRunsOffset === 0;
+        document.querySelector("#replay-runs-next").disabled = !runs.value.has_more || replayRunsOffset >= 10000;
+        document.querySelector("#replay-runs-page").textContent = `Page ${replayRunsOffset / 25 + 1}`;
+      }
+      const failed = results.some(result => result.status === "rejected");
+      notice.textContent = failed
+        ? "Some replay data could not be refreshed; displayed panels may be last-known. Retry."
+        : "Recorded-only replay loaded. No forecasts are reconstructed for quotes without a prior capture.";
+      notice.className = failed ? "error" : "muted";
+    }
+    document.querySelector("#replay-filters").addEventListener("submit", event => {
+      event.preventDefault();
+      replayOffset = 0;
+      loadGameReplay();
+    });
+    document.querySelector("#replay-previous").addEventListener("click", () => {
+      replayOffset = Math.max(0, replayOffset - 25);
+      loadGameReplay();
+    });
+    document.querySelector("#replay-next").addEventListener("click", () => {
+      replayOffset = Math.min(10000, replayOffset + 25);
+      loadGameReplay();
+    });
+    document.querySelector("#replay-runs-previous").addEventListener("click", () => {
+      replayRunsOffset = Math.max(0, replayRunsOffset - 25);
+      loadGameReplay();
+    });
+    document.querySelector("#replay-runs-next").addEventListener("click", () => {
+      replayRunsOffset = Math.min(10000, replayRunsOffset + 25);
+      loadGameReplay();
+    });
+    document.querySelector("#replay-ledger-previous").addEventListener("click", () => {
+      if (!selectedReplayRun) return;
+      showReplayRun(selectedReplayRun, replayGeneration, Math.max(0, replayLedgerOffset - 100));
+    });
+    document.querySelector("#replay-ledger-next").addEventListener("click", () => {
+      if (!selectedReplayRun) return;
+      showReplayRun(selectedReplayRun, replayGeneration, replayLedgerOffset + 100);
+    });
+    async function queueReplay(payload, generation) {
+      if (!idToken || generation !== replayGeneration) return;
+      try {
+        const result = await api("/api/v1/gamereplay/runs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (!idToken || generation !== replayGeneration) return;
+        document.querySelector("#replay-run-detail").textContent = JSON.stringify(result, null, 2);
+        selectedReplayRun = result.run_id;
+        replayLedgerOffset = 0;
+        await loadGameReplay();
+      } catch (error) {
+        if (!idToken || generation !== replayGeneration) return;
+        document.querySelector("#replay-notice").textContent = error.message;
+        document.querySelector("#replay-notice").className = "error";
+      }
+    }
+    document.querySelector("#replay-create").addEventListener("click", () => {
+      queueReplay(replayFilters(), replayGeneration);
+    });
+    function gamedayValue(value) {
+      return value === null || value === undefined || value === "" ? "unknown" : String(value);
+    }
+    function gamedayField(card, label, value) {
+      card.append(element("p", `${label}: ${gamedayValue(value)}`));
+    }
+    async function loadGamedayGames() {
+      if (!idToken) return;
+      const generation = ++gamedayGeneration;
+      const notice = document.querySelector("#gameday-notice");
+      notice.textContent = "Loading upcoming NCAAF matchups…";
+      notice.className = "muted";
+      document.querySelector("#gameday-output").replaceChildren();
+      try {
+        const data = await api("/api/v1/gameday/games?limit=100");
+        if (!idToken || generation !== gamedayGeneration) return;
+        const select = document.querySelector("#gameday-game");
+        const previous = select.value;
+        select.replaceChildren();
+        select.append(new Option(data.items.length ? "Select a matchup" : "No upcoming matchups", ""));
+        for (const game of data.items) {
+          select.append(new Option(
+            `${game.away_team} at ${game.home_team} · ${game.commence_time}`,
+            game.game_id
+          ));
+        }
+        notice.textContent = data.items.length
+          ? `Loaded ${data.items.length} upcoming matchup(s), as of ${data.as_of}.`
+          : `No upcoming NCAAF matchups were returned as of ${data.as_of}.`;
+        if (previous && data.items.some(game => game.game_id === previous)) select.value = previous;
+        else if (data.items.length) select.value = data.items[0].game_id;
+        if (select.value) await loadGamedayGame();
+        else document.querySelector("#gameday-output").replaceChildren();
+      } catch (error) {
+        if (!idToken || generation !== gamedayGeneration) return;
+        notice.textContent = `Gameday unavailable: ${error.message}`;
+        notice.className = "error";
+      }
+    }
+    async function loadGamedayGame() {
+      const gameId = document.querySelector("#gameday-game").value;
+      if (!idToken || !gameId) return;
+      const budget = Number(document.querySelector("#gameday-budget").value);
+      if (!Number.isFinite(budget) || budget <= 0 || budget > 100000) {
+        document.querySelector("#gameday-notice").textContent = "Budget must be finite and between $0.01 and $100,000.";
+        document.querySelector("#gameday-notice").className = "error";
+        return;
+      }
+      const generation = ++gamedayGeneration;
+      const notice = document.querySelector("#gameday-notice");
+      notice.textContent = "Loading selected matchup…";
+      notice.className = "muted";
+      document.querySelector("#gameday-output").replaceChildren();
+      try {
+        const data = await api(`/api/v1/gameday/games/${encodeURIComponent(gameId)}?budget=${encodeURIComponent(budget)}`);
+        if (!idToken || generation !== gamedayGeneration) return;
+        renderGameday(data);
+        notice.textContent = `Analysis as of ${data.as_of}. Refreshing does not guarantee current prices.`;
+        notice.className = "muted";
+      } catch (error) {
+        if (!idToken || generation !== gamedayGeneration) return;
+        document.querySelector("#gameday-output").replaceChildren();
+        notice.textContent = `Gameday unavailable: ${error.message}`;
+        notice.className = "error";
+      }
+    }
+    function renderGameday(data) {
+      const target = document.querySelector("#gameday-output");
+      target.replaceChildren();
+      const game = data.game;
+      const heading = element("article");
+      heading.append(element("h3", `${game.away_team} at ${game.home_team}`));
+      gamedayField(heading, "Game ID", game.game_id);
+      gamedayField(heading, "Kickoff (UTC)", game.commence_time);
+      gamedayField(heading, "Sport", game.sport);
+      target.append(heading);
+
+      const history = element("article");
+      history.append(element("h3", "Recent records and schedule context"));
+      for (const [side, team] of [["Home", data.history.home], ["Away", data.history.away]]) {
+        history.append(element("h4", `${side} · ${side === "Home" ? game.home_team : game.away_team}`));
+        gamedayField(history, "Record in available prior history", team.record);
+        gamedayField(history, "Last five (newest first)", team.last_five?.join(" · ") || "no prior games");
+        gamedayField(history, "Last-five net points", team.last_five_net_points);
+        gamedayField(history, "Schedule-strength proxy · opponents' average historical point margin", team.average_opponent_historical_margin);
+      }
+      gamedayField(history, "Prior completed games available", data.history.prior_games_used);
+      target.append(history);
+
+      const forecast = element("article");
+      forecast.append(element("h3", "Opponent-adjusted forecast"));
+      gamedayField(forecast, "Status", data.forecast.status);
+      gamedayField(forecast, "Method", data.forecast.method);
+      if (data.forecast.prediction) {
+        for (const [key, value] of Object.entries(data.forecast.prediction)) {
+          gamedayField(forecast, key.replaceAll("_", " "), value);
+        }
+        gamedayField(forecast, "Training games strictly before kickoff/as-of", data.forecast.training_games);
+        gamedayField(forecast, "Historical calibration margin error radius (90th percentile)", data.forecast.uncertainty?.margin_abs_error_90);
+        gamedayField(forecast, "Historical calibration score error radius (90th percentile)", data.forecast.uncertainty?.score_abs_error_90);
+        gamedayField(forecast, "Win probability", "not shown; available validation does not establish a calibrated probability");
+      } else {
+        gamedayField(forecast, "Explanation", data.forecast.message);
+      }
+      target.append(forecast);
+
+      const evaluation = element("article");
+      evaluation.append(element("h3", "Chronological held-out evaluation"));
+      gamedayField(evaluation, "Available", data.evaluation.available);
+      if (data.evaluation.available) {
+        gamedayField(evaluation, "Train / held-out game counts", `${data.evaluation.train_games} / ${data.evaluation.heldout_games}`);
+        gamedayField(evaluation, "Held-out period begins (UTC)", data.evaluation.heldout_from_utc_date);
+        for (const key of ["margin", "total_points", "per_team_score"]) {
+          gamedayField(evaluation, key.replaceAll("_", " "), JSON.stringify(data.evaluation[key]));
+        }
+        gamedayField(evaluation, "Held-out uncertainty", JSON.stringify(data.evaluation.heldout_uncertainty));
+        gamedayField(evaluation, "Caveat", data.evaluation.warning);
+      } else gamedayField(evaluation, "Reason", data.evaluation.reason);
+      target.append(evaluation);
+
+      const quotes = element("article");
+      quotes.append(element("h3", "Latest eligible bookmaker snapshots"));
+      quotes.append(element("p", "Observed snapshots are not execution guarantees; odds can move and stale quotes are not actionable.", "muted"));
+      if (!data.quotes.length) quotes.append(element("p", "No odds snapshot was observed by the as-of cutoff.", "muted"));
+      if (data.quotes.length) {
+        const table = document.createElement("table");
+        const head = document.createElement("thead");
+        const headerRow = document.createElement("tr");
+        for (const label of ["Bookmaker", "Observed (UTC)", "Freshness", "Home spread / price", "Away spread / price", "Moneyline home / away", "Model home spread edge (points)", "Market home probability (no vig)", "Execution"]) {
+          headerRow.append(element("th", label));
+        }
+        head.append(headerRow);
+        table.append(head);
+        const body = document.createElement("tbody");
+        for (const quote of data.quotes) {
+          const row = document.createElement("tr");
+          for (const value of [
+            quote.bookmaker_title || quote.bookmaker_key,
+            quote.snapshot_timestamp,
+            quote.freshness,
+            `${gamedayValue(quote.home_spread)} / ${gamedayValue(quote.home_spread_price)}`,
+            `${gamedayValue(quote.away_spread)} / ${gamedayValue(quote.away_spread_price)}`,
+            `${gamedayValue(quote.home_h2h_price)} / ${gamedayValue(quote.away_h2h_price)}`,
+            gamedayValue(quote.model_home_spread_edge_points),
+            gamedayValue(quote.market_home_probability_no_vig),
+            "not executable",
+          ]) row.append(element("td", gamedayValue(value)));
+          body.append(row);
+        }
+        table.append(body);
+        quotes.append(table);
+      }
+      target.append(quotes);
+
+      const candidates = element("article");
+      candidates.append(element("h3", "Cross-book hypothetical arbitrage candidates"));
+      candidates.append(element("p", "Allocations are mathematical illustrations only—not executable offers, wagering advice, or order instructions.", "muted"));
+      if (!data.arbitrage_candidates.length) candidates.append(element("p", "No qualifying cross-book, identical-market candidate at the selected budget.", "muted"));
+      for (const candidate of data.arbitrage_candidates) {
+        const card = element("div", undefined, "citation");
+        card.append(element("strong", `${candidate.market}${candidate.line === null ? "" : ` · home line ${candidate.line}`} · ${candidate.bookmaker_key}`));
+        gamedayField(card, "Hypothetical profit before fees/taxes/settlement risk", candidate.hypothetical_profit);
+        gamedayField(card, "Quote observed at / freshness", `${candidate.quote_timestamp} / ${candidate.freshness}`);
+        for (const leg of candidate.legs) {
+          gamedayField(card, `${leg.side} · ${leg.bookmaker_key} hypothetical allocation at ${leg.american_odds}`, leg.hypothetical_stake);
+          gamedayField(card, `${leg.side} quote observed at`, leg.quote_timestamp);
+        }
+        card.append(element("p", candidate.settlement_warning, "muted"));
+        candidates.append(card);
+      }
+      target.append(candidates);
+
+      const injuries = element("article");
+      injuries.append(element("h3", "Approved injury citations · context only"));
+      injuries.append(element("p", data.injury_temporal_policy, "muted"));
+      if (!data.injuries.length) injuries.append(element("p", "No eligible approved signals were found for the selected matchup.", "muted"));
+      for (const signal of data.injuries) {
+        const card = element("div", undefined, "citation");
+        card.append(element("strong", `${signal.player_name} · ${signal.team_name || "team unknown"} · ${signal.status_normalized}`));
+        gamedayField(card, "Observed at (UTC)", signal.observed_at);
+        gamedayField(card, "Applies to UTC game date", signal.affected_game_date || "undated; bounded to seven-day lookback");
+        gamedayField(card, "Claim / confidence", `${signal.claim_state} / ${signal.confidence}`);
+        card.append(element("blockquote", signal.evidence_quote));
+        card.append(element("p", `${signal.title || signal.publisher || "Report"} · ${signal.source_url || "source URL not recorded"}`));
+        if (signal.source_url) {
+          try {
+            const source = new URL(signal.source_url);
+            if (source.protocol === "https:") {
+              const link = element("a", "Open report");
+              link.href = source.href;
+              link.target = "_blank";
+              link.rel = "noopener noreferrer";
+              card.append(link);
+            }
+          } catch (_) { /* Do not render malformed citation links. */ }
+        }
+        injuries.append(card);
+      }
+      target.append(injuries);
+
+      const warnings = element("article");
+      warnings.append(element("h3", "Recommendation and limitations"));
+      warnings.append(element("p", "Use forecasts only as a comparison aid; no bet is recommended. Review the underlying historical evaluation and quote freshness. Numerical injury adjustments are intentionally deferred.", "muted"));
+      warnings.append(element("p", "Model roadmap: compare this opponent-adjusted ridge baseline with Elo and a boosted-tree model using rolling pre-game features and season-forward validation. Add injury effects only after labeled impact data and an ablation study.", "muted"));
+      warnings.append(element("p", "Quantitative checks: margin/score MAE and RMSE, uncertainty coverage, schedule-strength context, model-versus-spread gap, and no-vig market probabilities. Historical arbitrage candidates require live price, liquidity, and identical settlement verification; line differences alone are not arbitrage.", "muted"));
+      for (const warning of data.warnings) warnings.append(element("p", warning, "muted"));
+      target.append(warnings);
+    }
+    document.querySelector("#gameday-game").addEventListener("change", loadGamedayGame);
+    document.querySelector("#gameday-refresh").addEventListener("click", loadGamedayGame);
     document.addEventListener("visibilitychange", () => syncPipelineRefresh(true));
     window.addEventListener("load", () => {
       const wait = setInterval(() => {

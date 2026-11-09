@@ -12,6 +12,7 @@ dependencies = [
     "google-genai>=1.0",
     "cloud-sql-python-connector[pg8000]>=1.0",
     "pg8000>=1.30",
+    "numpy>=1.26,<3",
     "psycopg2-binary>=2.9",
     "python-multipart>=0.0.9",
     "pypdf>=5.0",

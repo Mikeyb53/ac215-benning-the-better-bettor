@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import os
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 from typing import Protocol
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Path as PathParam, Query, Request, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from market_intelligence.auth import (
     Principal,
@@ -41,6 +43,15 @@ from market_intelligence.deletion import (
     ReportNotFound,
 )
 from market_intelligence.gemini_client import create_gemini_client
+from market_intelligence.gameday import (
+    GamedayRepository,
+    GamedaySqlRepository,
+    build_gameday,
+)
+from market_intelligence.game_replay import (
+    GameReplayRepository,
+    capture_tick,
+)
 from market_intelligence.public_sources import (
     PublicSourceError,
     RetryableSourceError,
@@ -189,6 +200,40 @@ class SourceDecisionRequest(BaseModel):
     rationale: str
 
 
+class GameReplayRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    game_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^\S+$")
+    start_date: date | None = None
+    end_date: date | None = None
+    team: str | None = None
+    bookmaker: str | None = None
+    market: Literal["moneyline", "spread"] | None = None
+
+    @field_validator("team", "bookmaker")
+    @classmethod
+    def normalize_filter(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value or len(value) > 100:
+            raise ValueError("Filter values must contain 1 to 100 characters.")
+        return value
+
+    @field_validator("end_date")
+    @classmethod
+    def validate_end_date(cls, value: date | None) -> date | None:
+        if value == date.max:
+            raise ValueError("end_date is out of range.")
+        return value
+
+
+class GameReplayTickRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    capture_limit: int | None = Field(default=None, ge=1, le=500, strict=True)
+
+
 def create_app(
     *,
     settings: Settings | None = None,
@@ -200,6 +245,9 @@ def create_app(
     source_evaluator: SourceEvaluationService | None = None,
     content_storage: ContentStorage | None = None,
     pipeline_repository: PipelineRepository | None = None,
+    gameday_repository: GamedayRepository | None = None,
+    game_replay_repository: GameReplayRepository | None = None,
+    gameplan_repository=None,
     token_verifier: TokenVerifier = verify_google_id_token,
 ) -> FastAPI:
     runtime_settings = settings or Settings.from_env()
@@ -256,6 +304,9 @@ def create_app(
             database: Database | None = app.state.database
             if database is not None:
                 database.close()
+            gameday_database: Database | None = app.state.gameday_database
+            if gameday_database is not None and gameday_database is not database:
+                gameday_database.close()
 
     app = FastAPI(
         title="Better Bettor Market Intelligence",
@@ -272,12 +323,27 @@ def create_app(
     app.state.source_evaluator = source_evaluator
     app.state.content_storage = content_storage
     app.state.database = None
+    app.state.gameday_database = None
     app.state.pipeline_repository = pipeline_repository
+    app.state.gameday_repository = gameday_repository
+    app.state.game_replay_repository = game_replay_repository
+    app.state.gameplan_repository = gameplan_repository
+
+    from market_intelligence.gameplan import GameplanRepository, install_routes
+
+    def gameplan_store():
+        if app.state.gameplan_repository is None:
+            app.state.gameplan_repository = GameplanRepository(replay_store().database)
+        return app.state.gameplan_repository
+
+    install_routes(app, gameplan_store)
 
     @app.middleware("http")
     async def private_pipeline_responses(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith("/api/v1/pipelines/"):
+        if request.url.path.startswith(
+            ("/api/v1/pipelines/", "/api/v1/gameday/", "/api/v1/gamereplay/", "/api/v1/gameplan/")
+        ):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -300,6 +366,252 @@ def create_app(
             raise HTTPException(
                 status_code=503, detail="Pipeline monitoring is temporarily unavailable."
             ) from None
+
+    def gameday_store() -> GamedayRepository:
+        if app.state.gameday_repository is None:
+            separate_identity = bool(
+                runtime_settings.gameday_database_user
+                or runtime_settings.gameday_database_url
+            )
+            if separate_identity:
+                database = app.state.gameday_database
+                if database is None:
+                    database = Database(replace(
+                        runtime_settings,
+                        database_user=(
+                            runtime_settings.gameday_database_user
+                            or runtime_settings.database_user
+                        ),
+                        database_url=runtime_settings.gameday_database_url,
+                    ))
+                    app.state.gameday_database = database
+            else:
+                database = app.state.database
+                if database is None:
+                    database = Database(runtime_settings)
+                    app.state.database = database
+            app.state.gameday_repository = GamedaySqlRepository(database)
+        return app.state.gameday_repository
+
+    def gameday_read(operation):
+        try:
+            return operation(gameday_store())
+        except HTTPException:
+            raise
+        except Exception:
+            logger.warning("Gameday read unavailable")
+            raise HTTPException(
+                status_code=503,
+                detail="Gameday intelligence is temporarily unavailable.",
+            ) from None
+
+    def replay_store() -> GameReplayRepository:
+        if app.state.game_replay_repository is None:
+            database = app.state.database
+            if database is None:
+                database = Database(runtime_settings)
+                app.state.database = database
+            app.state.game_replay_repository = GameReplayRepository(database)
+        return app.state.game_replay_repository
+
+    def replay_read(operation):
+        try:
+            return operation(replay_store())
+        except HTTPException:
+            raise
+        except Exception:
+            logger.warning("Game replay read unavailable")
+            raise HTTPException(
+                status_code=503,
+                detail="Game replay is temporarily unavailable.",
+            ) from None
+
+    @app.get("/api/v1/gamereplay/games")
+    def game_replay_games(
+        start_date: date | None = None,
+        end_date: date | None = None,
+        team: str | None = Query(default=None, min_length=1, max_length=100),
+        bookmaker: str | None = Query(default=None, min_length=1, max_length=50),
+        market: Literal["moneyline", "spread"] | None = None,
+        limit: int = Query(default=50, ge=1, le=100),
+        offset: int = Query(default=0, ge=0, le=10000),
+        principal: Principal = Depends(require_team_member),
+    ):
+        del principal
+        if start_date and end_date and start_date > end_date:
+            raise HTTPException(status_code=422, detail="start_date must not follow end_date.")
+        def list_games(store):
+            items = store.game_list(
+                start_date=start_date, end_date=end_date, team=team,
+                bookmaker=bookmaker, market=market, limit=limit + 1, offset=offset,
+            )
+            return {"items": items[:limit], "has_more": len(items) > limit}
+
+        return replay_read(lambda store: {
+            **list_games(store),
+            "limit": limit,
+            "offset": offset,
+        })
+
+    @app.get("/api/v1/gamereplay/games/{game_id}")
+    def game_replay_game(
+        game_id: str,
+        principal: Principal = Depends(require_team_member),
+    ):
+        del principal
+        if not 1 <= len(game_id) <= 64:
+            raise HTTPException(status_code=422, detail="game_id must contain 1 to 64 characters.")
+        result = replay_read(lambda store: store.game_detail(game_id))
+        if result is None:
+            raise HTTPException(status_code=404, detail="Game replay game not found.")
+        return result
+
+    @app.get("/api/v1/gamereplay/runs")
+    def game_replay_runs(
+        limit: int = Query(default=25, ge=1, le=100),
+        offset: int = Query(default=0, ge=0, le=10000),
+        status_filter: Literal["queued", "running", "completed", "failed"] | None = Query(
+            default=None, alias="status"
+        ),
+        principal: Principal = Depends(require_team_member),
+    ):
+        del principal
+        def list_runs(store):
+            items = store.list_runs(limit=limit + 1, offset=offset, status=status_filter)
+            return {"items": items[:limit], "has_more": len(items) > limit}
+
+        return replay_read(lambda store: {
+            **list_runs(store),
+            "limit": limit,
+            "offset": offset,
+        })
+
+    @app.get("/api/v1/gamereplay/runs/{run_id}")
+    def game_replay_run(
+        run_id: uuid.UUID,
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0, le=1000000),
+        principal: Principal = Depends(require_team_member),
+    ):
+        del principal
+        result = replay_read(
+            lambda store: store.run_detail(str(run_id), limit=limit, offset=offset)
+        )
+        if result is None:
+            raise HTTPException(status_code=404, detail="Game replay run not found.")
+        return result
+
+    @app.get("/api/v1/gamereplay/runs/{run_id}/training-snapshots/{training_snapshot_id}")
+    def game_replay_training_snapshot(
+        run_id: uuid.UUID,
+        training_snapshot_id: int = PathParam(ge=1),
+        principal: Principal = Depends(require_team_member),
+    ):
+        del principal
+        result = replay_read(
+            lambda store: store.training_snapshot(str(run_id), training_snapshot_id)
+        )
+        if result is None:
+            raise HTTPException(status_code=404, detail="Game replay training snapshot not found.")
+        return result
+
+    @app.post("/api/v1/gamereplay/runs/{run_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+    def retry_game_replay_run(
+        run_id: uuid.UUID,
+        principal: Principal = Depends(require_team_member),
+    ):
+        del principal
+        queued = replay_read(lambda store: store.retry_run(str(run_id)))
+        if not queued:
+            raise HTTPException(
+                status_code=409,
+                detail="Only a failed replay run can be retried.",
+            )
+        return {"run_id": str(run_id), "status": "queued"}
+
+    @app.post("/api/v1/gamereplay/runs", status_code=status.HTTP_202_ACCEPTED)
+    def create_game_replay_run(
+        payload: GameReplayRunRequest,
+        principal: Principal = Depends(require_team_member),
+    ):
+        if payload.start_date and payload.end_date and payload.start_date > payload.end_date:
+            raise HTTPException(status_code=422, detail="start_date must not follow end_date.")
+        if payload.game_id is not None:
+            game = replay_read(lambda store: store.game_detail(payload.game_id))
+            if game is None:
+                raise HTTPException(status_code=404, detail="Game replay game not found.")
+        try:
+            run_id = replay_store().create_run(
+                created_by=principal.subject,
+                start_date=payload.start_date,
+                end_date=payload.end_date,
+                team=payload.team,
+                bookmaker=payload.bookmaker,
+                market=payload.market,
+                game_id=payload.game_id,
+            )
+        except Exception:
+            logger.warning("Game replay job creation failed")
+            raise HTTPException(
+                status_code=503,
+                detail="Game replay job could not be queued; no run was created.",
+            ) from None
+        return {"run_id": run_id, "status": "queued", "mode": "recorded_then_reconstructed"}
+
+    @app.post("/tasks/game-replay/tick")
+    def game_replay_tick(
+        payload: GameReplayTickRequest = GameReplayTickRequest(),
+        principal: Principal = Depends(require_task_invoker),
+    ):
+        del principal
+        capture_limit = payload.capture_limit or runtime_settings.game_replay_capture_limit
+        try:
+            store = replay_store()
+            captured = capture_tick(
+                store,
+                gameday_store(),
+                limit=capture_limit,
+                final_window=timedelta(
+                    minutes=runtime_settings.game_replay_final_window_minutes
+                ),
+            )
+            claimed_count = store.run_worker(max_runs=runtime_settings.game_replay_worker_runs)
+            return {"captured_games": len(captured), "queued_runs_processed": claimed_count}
+        except Exception:
+            logger.warning("Game replay scheduled tick failed")
+            raise HTTPException(
+                status_code=503,
+                detail="Game replay tick failed; eligible captures and queued jobs remain retriable.",
+            ) from None
+
+    @app.get("/api/v1/gameday/games")
+    def gameday_games(
+        limit: int = Query(default=50, ge=1, le=100),
+        principal: Principal = Depends(require_team_member),
+    ):
+        as_of = datetime.now(timezone.utc)
+        items = gameday_read(lambda store: store.list_upcoming(as_of=as_of, limit=limit))
+        return {"as_of": as_of, "items": items, "limit": limit}
+
+    @app.get("/api/v1/gameday/games/{game_id}")
+    def gameday_game(
+        game_id: str,
+        budget: float = Query(default=100.0, ge=0.01, le=100000),
+        principal: Principal = Depends(require_team_member),
+    ):
+        if not 1 <= len(game_id) <= 64:
+            raise HTTPException(status_code=422, detail="game_id must contain 1 to 64 characters.")
+        if not math.isfinite(budget):
+            raise HTTPException(status_code=422, detail="budget must be finite and positive.")
+        as_of = datetime.now(timezone.utc)
+
+        def load(store: GamedayRepository):
+            raw = store.load_game(game_id, as_of=as_of)
+            if raw is None:
+                raise HTTPException(status_code=404, detail="Upcoming game not found.")
+            return build_gameday(raw, as_of=as_of, budget=budget)
+
+        return gameday_read(load)
 
     @app.get("/api/v1/pipelines/summary", response_model=PipelineSummaryResponse)
     def pipeline_summary(
