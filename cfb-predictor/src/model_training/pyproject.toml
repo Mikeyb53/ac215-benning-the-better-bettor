@@ -1,0 +1,22 @@
+[project]
+name = "cfb-model-training"
+version = "0.1.0"
+description = "Trains the points-scored regression model, tracked in Weights & Biases, locally or on Vertex AI"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=2.2",
+    "numpy>=1.26",
+    "scikit-learn==1.6.1",   # must match src/regression_service, which loads the saved model
+    "joblib>=1.3",
+    "wandb>=0.18",
+    "google-cloud-storage>=2.18",
+    "google-cloud-secret-manager>=2.20",
+    "scipy>=1.13",
+    "requests>=2.31",
+]
+
+[dependency-groups]
+pipeline = [
+    "google-cloud-aiplatform>=1.70",
+    "kfp>=2.9",
+]

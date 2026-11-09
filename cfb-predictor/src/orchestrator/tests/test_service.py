@@ -1,5 +1,7 @@
+import datetime as dt
 import os
 import unittest
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -9,6 +11,7 @@ from fastapi import HTTPException
 os.environ.setdefault("ANTHROPIC_API_KEY", "test-key")
 
 import app.main as main
+from app import betting, config, portfolio, storage, tracking
 
 
 class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -64,6 +67,210 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as raised:
                 await main.predict(main.PredictRequest(home_team="Ohio State", away_team="Michigan"))
         self.assertEqual(raised.exception.status_code, 502)
+
+    async def test_week_predicts_and_analyzes_every_slate_game(self):
+        slate = {"season": 2026, "week": 9, "games": [
+            {"game_id": 1, "home_team": "Ohio State", "away_team": "Michigan",
+             "odds": {"home_spread": -3.5, "home_moneyline": -170, "away_moneyline": 145}},
+            {"game_id": 2, "home_team": "Texas", "away_team": "Rice", "odds": None},
+            {"game_id": 3, "home_team": "Navy", "away_team": "New Team", "odds": None},
+        ]}
+        batch = {
+            "predictions": [
+                {"home_team": "Ohio State", "away_team": "Michigan", "home_score": 28, "away_score": 21,
+                 "home_range_50": [24, 31], "away_range_50": [17, 25]},
+                {"home_team": "Texas", "away_team": "Rice", "home_score": 42, "away_score": 10,
+                 "home_range_50": [38, 46], "away_range_50": [7, 14]},
+            ],
+            "skipped": [{"home_team": "Navy", "away_team": "New Team", "reason": "No stats"}],
+        }
+        with (
+            patch.object(main.clients, "etl_refresh", new_callable=AsyncMock) as refresh,
+            patch.object(main.clients, "etl_slate", new_callable=AsyncMock, return_value=slate) as get_slate,
+            patch.object(main.clients, "regression_predict_batch", new_callable=AsyncMock, return_value=batch),
+        ):
+            result = await main.predict_week(main.WeekRequest())
+
+        refresh.assert_not_awaited()
+        get_slate.assert_awaited_once_with(2026, None)
+        self.assertEqual(result["week"], 9)
+        self.assertEqual([g["game_id"] for g in result["games"]], [1, 2])
+        self.assertEqual(result["games"][0]["betting_analysis"]["spread"]["pick"], "Ohio State")
+        self.assertIsNone(result["games"][1]["betting_analysis"])
+        self.assertEqual(len(result["skipped"]), 1)
+        self.assertEqual([(o["game_id"], o["market"], o["pick"]) for o in result["opportunities"]],
+                         [(1, "spread", "Ohio State")])
+
+
+class BettingTests(unittest.TestCase):
+    pred = {"home_score": 28, "away_score": 21}
+    odds = {"home_spread": -3.5, "home_moneyline": -170, "away_moneyline": 145}
+
+    def game(self, game_id, analysis, **extra):
+        return {"game_id": game_id, "home_team": "H", "away_team": "A", "betting_analysis": analysis, **extra}
+
+    def test_analyze_adds_home_field_except_at_neutral_sites(self):
+        home = betting.analyze("H", "A", self.pred, self.odds)
+        neutral = betting.analyze("H", "A", self.pred, self.odds, neutral_site=True)
+        self.assertEqual(home["predicted_margin_home"], 7 + config.HOME_FIELD_PTS)
+        self.assertEqual(neutral["predicted_margin_home"], 7)
+
+    def test_best_bet_skips_moneylines_beyond_price_limit(self):
+        analysis = betting.analyze("H", "A", {"home_score": 20, "away_score": 21},
+                                   {"home_spread": 14.0, "home_moneyline": 900, "away_moneyline": -1500})
+        self.assertEqual(betting.best_bet(analysis)["market"], "spread")
+
+    def test_rank_drops_low_ev_and_sorts_caution_games_last(self):
+        modest = betting.analyze("H", "A", self.pred, self.odds)                       # 6.5-pt edge
+        huge = betting.analyze("H", "A", {"home_score": 45, "away_score": 10}, self.odds)  # 34.5-pt edge
+        none = betting.analyze("H", "A", {"home_score": 21, "away_score": 21},
+                               {"home_spread": -3.0, "home_moneyline": None, "away_moneyline": None})
+        ranked = betting.rank_opportunities([
+            self.game(1, huge), self.game(2, none), self.game(3, modest),
+            self.game(4, modest, completed=True), self.game(5, None),
+        ])
+        self.assertEqual([(b["game_id"], b["rank"], b["caution"]) for b in ranked], [(3, 1, False), (1, 2, True)])
+
+
+class PortfolioTests(unittest.TestCase):
+    def opp(self, game_id, win_prob, price=-110, caution=False):
+        ev = betting.expected_value(win_prob, price)
+        return {"game_id": game_id, "rank": game_id, "win_prob": win_prob, "price": price,
+                "expected_value_per_$1": ev, "caution": caution}
+
+    def test_full_kelly(self):
+        # 55% at -110: (0.909 * 0.55 - 0.45) / 0.909 = 5.5% of bankroll
+        self.assertAlmostEqual(portfolio.full_kelly(0.55, -110), 0.055, places=3)
+        self.assertEqual(portfolio.full_kelly(0.40, -110), 0.0)
+
+    def test_allocate_caps_each_bet_and_skips_caution_games(self):
+        plan = portfolio.allocate([self.opp(1, 0.70), self.opp(2, 0.55), self.opp(3, 0.70, caution=True)],
+                                  bankroll=1000, max_total_pct=1.0)
+        stakes = {b["game_id"]: b["stake"] for b in plan["bets"]}
+        self.assertEqual(stakes, {1: 30, 2: 14})     # 1 hits the 3% cap; 2 is a quarter of 5.5%
+        self.assertEqual(plan["total_staked"], 44)
+
+    def test_allocate_scales_down_to_the_weekly_cap(self):
+        plan = portfolio.allocate([self.opp(i, 0.70) for i in range(1, 11)], bankroll=1000)
+        self.assertEqual(plan["kelly_total_pct"], 0.3)
+        self.assertEqual(plan["total_staked"], 150)
+        self.assertTrue(0 <= plan["prob_losing_week"] <= 1)
+
+    def test_allocate_endpoint_passes_settings_through(self):
+        req = main.AllocateRequest(bankroll=500, opportunities=[self.opp(1, 0.60)], kelly_multiplier=0.5)
+        plan = main.allocate(req)
+        self.assertEqual(plan["settings"]["kelly_multiplier"], 0.5)
+        self.assertEqual(plan["bets"][0]["stake"], 15)   # half Kelly is 8%, capped at 3% of $500
+
+
+def _analysis(margin, home_spread, pick, pick_line):
+    return {"predicted_margin_home": margin, "spread": {"home_spread": home_spread, "pick": pick, "pick_line": pick_line}}
+
+
+WEEK = {"season": 2026, "week": 9, "games": [
+    {"game_id": 1, "home_team": "H1", "away_team": "A1", "start_date": "2026-10-31T16:00:00.000Z",
+     "betting_analysis": _analysis(10.0, -3.5, "H1", -3.5)},
+    {"game_id": 2, "home_team": "H2", "away_team": "A2", "start_date": "2026-10-31T19:00:00.000Z",
+     "betting_analysis": _analysis(-2.0, 1.5, "A2", -1.5)},
+    {"game_id": 3, "home_team": "H3", "away_team": "A3", "start_date": "2026-10-27T23:00:00.000Z",
+     "betting_analysis": _analysis(3.0, -7.0, "A3", 7.0)},
+]}
+ALLOCATION = {"bankroll": 1000, "settings": {"kelly_multiplier": 0.25}, "bets": [
+    {"game_id": 1, "market": "spread", "pick": "H1", "line": -3.5, "price": -110, "stake": 30},
+    {"game_id": 2, "market": "moneyline", "pick": "A2", "line": None, "price": 150, "stake": 20},
+    {"game_id": 3, "market": "spread", "pick": "A3", "line": 7.0, "price": -110, "stake": 10},
+]}
+LOCK_TIME = dt.datetime(2026, 10, 29, tzinfo=dt.timezone.utc)   # Thursday: game 3 (Tuesday) has started
+
+
+def _final(game_id, home, away, home_points, away_points, odds):
+    return {"game_id": game_id, "home_team": home, "away_team": away, "completed": True,
+            "home_points": home_points, "away_points": away_points, "odds": odds}
+
+
+FINAL = [
+    _final(1, "H1", "A1", 31, 24, {"home_spread": -5.0}),                          # H1 -3.5 covers; closed -5
+    _final(2, "H2", "A2", 20, 17, {"home_spread": -1.5, "home_moneyline": -125, "away_moneyline": 105}),
+]
+
+
+class StorageTests(unittest.TestCase):
+    def test_local_store_is_write_once_unless_overwriting(self):
+        with TemporaryDirectory() as d:
+            store = storage.LocalStore(d)
+            store.write("weeks/2026/week-09/plan.json", b"1", "application/json")
+            with self.assertRaises(FileExistsError):
+                store.write("weeks/2026/week-09/plan.json", b"2", "application/json")
+            store.write("weeks/2026/week-09/results.json", b"3", "application/json", overwrite=True)
+            store.write("weeks/2026/week-09/results.json", b"4", "application/json", overwrite=True)
+            self.assertEqual(store.read("weeks/2026/week-09/plan.json"), b"1")
+            self.assertEqual(store.read("weeks/2026/week-09/results.json"), b"4")
+            self.assertIsNone(store.read("weeks/2026/week-10/plan.json"))
+            self.assertEqual(store.list("weeks/2026/"),
+                             ["weeks/2026/week-09/plan.json", "weeks/2026/week-09/results.json"])
+
+
+class TrackingTests(unittest.TestCase):
+    def test_build_plan_drops_games_that_already_kicked_off(self):
+        plan = tracking.build_plan(WEEK, ALLOCATION, LOCK_TIME, None)
+        self.assertEqual([b["game_id"] for b in plan["bets"]], [1, 2])
+        self.assertEqual([g["game_id"] for g in plan["games"]], [1, 2])
+        self.assertEqual((plan["excluded_started"], plan["total_staked"]), ([3], 50))
+        self.assertEqual(plan["model_settings"]["HOME_FIELD_PTS"], config.HOME_FIELD_PTS)
+
+    def test_grade_scores_bets_closing_line_and_model(self):
+        plan = tracking.build_plan(WEEK, ALLOCATION, LOCK_TIME, None)
+        results = tracking.grade(plan, FINAL, LOCK_TIME)
+        spread, ml = results["bets"]
+        self.assertEqual((spread["result"], spread["profit"], spread["closing_line_value"]), ("win", 27.27, 1.5))
+        self.assertEqual((ml["result"], ml["profit"]), ("loss", -20))
+        self.assertAlmostEqual(ml["closing_line_value"], round(betting.implied_prob(105) - betting.implied_prob(150), 3))
+        self.assertEqual(results["record"], {"win": 1, "loss": 1, "push": 0, "pending": 0})
+        self.assertEqual((results["staked"], results["profit"], results["roi"]), (50, 7.27, 0.145))
+        self.assertTrue(results["complete"])
+        # game 1: model +10, line +3.5, actual +7 (errors 3 and 3.5); game 2: model -2, line -1.5, actual +3 (5 and 4.5)
+        self.assertEqual(results["model"], {"games": 2, "model_mae": 4.0, "market_mae": 4.0, "ats_win_pct": 0.5})
+
+    def test_grade_leaves_unfinished_games_pending(self):
+        plan = tracking.build_plan(WEEK, ALLOCATION, LOCK_TIME, None)
+        results = tracking.grade(plan, FINAL[:1], LOCK_TIME)
+        self.assertEqual(results["bets"][1]["result"], "pending")
+        self.assertFalse(results["complete"])
+        self.assertEqual(results["staked"], 30)
+
+    def test_spread_push(self):
+        game = _final(1, "H1", "A1", 24, 21, None)
+        self.assertEqual(tracking._result("spread", "A1", 3.0, game), "push")
+
+
+class LockAndGradeEndpointTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.dir = TemporaryDirectory()
+        patcher = patch.object(storage, "_store", storage.LocalStore(self.dir.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.dir.cleanup)
+        week = {**WEEK, "games": [{**g, "start_date": "2099-01-01T00:00:00.000Z"} for g in WEEK["games"]]}
+        self.lock_request = main.LockRequest(week=week, allocation=ALLOCATION)
+
+    async def test_lock_once_then_grade(self):
+        with patch.object(main, "_data_version", return_value=None):
+            locked = main.lock_plan(self.lock_request)
+            self.assertEqual((locked["path"], locked["bets"]), ("weeks/2026/week-09/plan.json", 3))
+            with self.assertRaises(HTTPException) as raised:
+                main.lock_plan(self.lock_request)
+        self.assertEqual(raised.exception.status_code, 409)
+
+        before = main.performance(2026)
+        self.assertEqual(before["weeks"], [{"week": 9, "graded": False, "bets": 3, "total_staked": 60}])
+
+        final = {"season": 2026, "week": 9, "games": FINAL + [_final(3, "H3", "A3", 30, 27, None)]}
+        with patch.object(main.clients, "etl_slate", new_callable=AsyncMock, return_value=final) as slate:
+            summary = await main.grade_weeks(main.GradeRequest())
+            await main.grade_weeks(main.GradeRequest())     # complete weeks aren't fetched again
+        slate.assert_awaited_once_with(2026, 9)
+        self.assertEqual(summary["weeks"][0]["record"], {"win": 2, "loss": 1, "push": 0, "pending": 0})
+        self.assertEqual(summary["totals"]["profit"], 16.36)
 
 
 if __name__ == "__main__":

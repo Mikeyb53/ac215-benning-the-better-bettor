@@ -1,9 +1,12 @@
 """et.py scrapes and merges 3 datatables from collegefootballdata.com
 data is returned as a dataframe named complete_df"""
 
-import requests
 import os
+
 import pandas as pd
+import requests
+
+from cfbd import cfbd_get
 
 # 1. Configuration & External Environment Extraction
 CFBD_API_KEY = os.getenv("CFBD_API_KEY")
@@ -11,7 +14,6 @@ if not CFBD_API_KEY:
     raise ValueError("CRITICAL: CFBD_API_KEY environmental variable is missing!")
 
 CURRENT_SEASON = 2026
-REQUEST_TIMEOUT = (5, 30)
 
 # Pull Table 1: Advanced Team Stats Aggregated by Game
 def get_season_advanced_stats_api(year: int = 2026):
@@ -24,12 +26,7 @@ def get_season_advanced_stats_api(year: int = 2026):
         'year': year
     }
     try:
-        response = requests.get(
-            url, 
-            headers = headers, 
-            params = params, 
-            timeout = REQUEST_TIMEOUT
-            )
+        response = cfbd_get(url, headers, params)
         if response.status_code == 200:
             print('CFBD Table 1 Successfully Downloaded')
             df_table_1 = pd.DataFrame(response.json())
@@ -79,7 +76,7 @@ def get_season_advanced_stats_api(year: int = 2026):
         else:
             raise RuntimeError(f'CFBD Table 1 request failed with HTTP {response.status_code}.')
     except requests.Timeout as e:
-        raise RuntimeError('CFBD Table 1 request timed out (5s connect / 30s read).') from e
+        raise RuntimeError('CFBD Table 1 request timed out after retries.') from e
     except requests.RequestException as e:
         raise RuntimeError('CFBD Table 1 request failed before data could be downloaded.') from e
 
@@ -94,12 +91,7 @@ def get_historical_game_data_api(year: int = 2026):
         'year': year
     }
     try:
-        response = requests.get(
-            url, 
-            headers = headers, 
-            params = params, 
-            timeout = REQUEST_TIMEOUT
-            )
+        response = cfbd_get(url, headers, params)
         if response.status_code == 200:
             print('CFBD Table 2 Successfully Downloaded')
 
@@ -125,7 +117,7 @@ def get_historical_game_data_api(year: int = 2026):
         else:
             raise RuntimeError(f'CFBD Table 2 request failed with HTTP {response.status_code}.')
     except requests.Timeout as e:
-        raise RuntimeError('CFBD Table 2 request timed out (5s connect / 30s read).') from e
+        raise RuntimeError('CFBD Table 2 request timed out after retries.') from e
     except requests.RequestException as e:
         raise RuntimeError('CFBD Table 2 request failed before data could be downloaded.') from e
 
@@ -140,12 +132,7 @@ def get_ppa_game_data_api(year: int = 2026):
         'year': year
     }
     try:
-        response = requests.get(
-            url, 
-            headers = headers, 
-            params = params, 
-            timeout = REQUEST_TIMEOUT
-            )
+        response = cfbd_get(url, headers, params)
         if response.status_code == 200:
             print('CFBD Table 3 Successfully Downloaded')
             df_table_3 = pd.DataFrame(response.json())
@@ -173,7 +160,7 @@ def get_ppa_game_data_api(year: int = 2026):
         else:
             raise RuntimeError(f'CFBD Table 3 request failed with HTTP {response.status_code}.')
     except requests.Timeout as e:
-        raise RuntimeError('CFBD Table 3 request timed out (5s connect / 30s read).') from e
+        raise RuntimeError('CFBD Table 3 request timed out after retries.') from e
     except requests.RequestException as e:
         raise RuntimeError('CFBD Table 3 request failed before data could be downloaded.') from e
 
@@ -181,6 +168,11 @@ def scrape_me_some_data(year: int = 2026):
     df_table_1 = get_season_advanced_stats_api(year)
     df_table_2 = get_historical_game_data_api(year)
     df_table_3 = get_ppa_game_data_api(year)
+
+    # Each download returns an empty table when it fails; stop with a clear reason, not a KeyError
+    for name, table in (('advanced game stats', df_table_1), ('games', df_table_2), ('game PPA', df_table_3)):
+        if table.empty:
+            raise RuntimeError(f'CFBD {name} download failed (the log above says why); try again in a minute')
 
     merged_df = pd.merge(
         df_table_1, df_table_3, 

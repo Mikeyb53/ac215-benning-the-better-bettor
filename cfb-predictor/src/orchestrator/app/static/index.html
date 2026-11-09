@@ -33,6 +33,18 @@ img{max-width:100%;height:auto;border-radius:6px}
 .tags span{display:inline-block;margin:0 6px 6px 0;padding:2px 10px;border:1px solid var(--line);border-radius:999px;font-size:.8rem;color:var(--muted)}
 .narr h3{margin:16px 0 4px;font-size:1rem}
 .note{font-size:.85rem;color:var(--muted)}
+
+.scroll{overflow-x:auto}
+.board th{text-align:left;font-size:.8rem;font-weight:600;color:var(--muted);padding:6px 4px;border-bottom:1px solid var(--line)}
+.board td{vertical-align:top}
+.board td:last-child{font-weight:400}
+button.small{padding:4px 10px;font-size:.85rem}
+
+select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
+.planform{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:12px;align-items:end}
+@media (max-width:560px){.planform{grid-template-columns:1fr 1fr}}
+
+.banner{border:1px solid var(--bad);color:var(--bad);border-radius:6px;padding:10px 14px}
 a{color:var(--accent)}
 [hidden]{display:none !important}
 @media (max-width:560px){form{grid-template-columns:1fr}}
@@ -42,6 +54,54 @@ a{color:var(--accent)}
 <main>
   <h1>CFB Predictor</h1>
   <p class="sub">Model score prediction compared with sportsbook lines, with a betting coach. Educational class project, not betting or financial advice.</p>
+  <p class="banner" id="paper" hidden></p>
+  <div class="card" id="codecard" hidden><label for="accesscode">Access code (needed to load predictions or save plans)</label>
+    <input id="accesscode" type="password" autocomplete="off"></div>
+
+  <section class="card">
+    <h2>This week's best bets</h2>
+    <div class="row2">
+      <button id="weekbtn" type="button">Load this week</button>
+      <label><input id="weekrefresh" type="checkbox"> Refresh data first (slower; reloads stats)</label>
+    </div>
+    <p class="note" id="weeknote"></p>
+    <div class="scroll"><table id="board" class="board" hidden></table></div>
+  </section>
+
+  <section class="card" id="plancard" hidden>
+    <h2>Suggested budget allocation</h2>
+    <div class="planform">
+      <div><label for="bankroll">Bankroll ($)</label><input id="bankroll" type="number" value="1000" min="1" step="1"></div>
+      <div><label for="kelly">Kelly sizing</label>
+        <select id="kelly">
+          <option value="0.25" selected>Quarter</option>
+          <option value="0.5">Half</option>
+          <option value="1">Full</option>
+        </select></div>
+      <div><label for="maxbet">Max per bet (%)</label><input id="maxbet" type="number" value="3" min="0.5" max="100" step="0.5"></div>
+      <div><label for="maxweek">Max for the week (%)</label><input id="maxweek" type="number" value="15" min="1" max="100" step="1"></div>
+    </div>
+    <div class="row2">
+      <button id="planbtn" type="button">Suggest stakes</button>
+      <label><input id="caution" type="checkbox"> Include &#9888; games</label>
+    </div>
+    <p class="note">Kelly sizing bets more when the edge is bigger; quarter Kelly bets a quarter of that, which is the usual cautious choice.</p>
+    <p class="note" id="plannote"></p>
+    <div class="scroll"><table id="plan" class="board" hidden></table></div>
+    <div class="row2" id="lockrow" hidden>
+      <button id="lockbtn" type="button">Lock in this plan</button>
+      <span class="note">Saves these picks, stakes and every game's prediction so they can be graded after the games. Each week can be locked once.</span>
+    </div>
+    <p class="note" id="locknote"></p>
+  </section>
+
+  <section class="card">
+    <h2>Track record</h2>
+    <div class="row2"><button id="gradebtn" type="button">Update results</button></div>
+    <p class="note" id="recordnote"></p>
+    <div class="scroll"><table id="record" class="board" hidden></table></div>
+    <p class="note">Beat close: share of bets locked at a better number than the final line before kickoff. Error: average miss on the final margin, in points, for the model and for the sportsbook line. ATS: how often the model's side covered, across every game.</p>
+  </section>
 
   <form id="form" class="card">
     <div><label for="home">Home team</label><input id="home" type="text" value="Ohio State" required></div>
@@ -141,6 +201,178 @@ function render(req, d) {
   $("results").hidden = false;
 }
 
+async function postJSON(url, body) {
+  const headers = { "Content-Type": "application/json", "X-Access-Code": $("accesscode").value };
+  const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => null);
+  if (!r.ok) {
+    const detail = data && data.detail ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : r.status + " " + r.statusText;
+    throw new Error(detail);
+  }
+  return data;
+}
+
+const price = p => (p > 0 ? "+" : "") + p;
+const betLabel = b => b.market === "spread"
+  ? b.pick + " " + signed(b.line) + " (" + price(b.price) + ")"
+  : b.pick + " moneyline " + price(b.price);
+const kickoff = s => s ? new Date(s).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "";
+
+function renderWeek(d) {
+  const ops = d.opportunities || [];
+  $("weeknote").textContent = "Week " + d.week + ": " + d.games.length + " FBS games predicted, " + ops.length +
+    " bets with a positive expected return" + (d.skipped.length ? "; " + d.skipped.length + " games skipped (no stats yet)" : "") +
+    ". \u26A0 marks games where the model and the line differ by a touchdown or more; check injury news before trusting those.";
+  $("board").innerHTML =
+    "<thead><tr><th>#</th><th>Game</th><th>Bet</th><th>Win prob</th><th>Expected return</th><th></th></tr></thead><tbody>" +
+    ops.map((b, i) =>
+      "<tr><td>" + b.rank + "</td><td>" + esc(b.matchup) + '<div class="note">' + esc(kickoff(b.start_date)) + "</div></td>" +
+      "<td>" + esc(betLabel(b)) + (b.caution ? " \u26A0" : "") + "</td><td>" + pct(b.win_prob) + "</td>" +
+      "<td>" + signed((b["expected_value_per_$1"] * 100).toFixed(1)) + "%</td>" +
+      '<td><button type="button" class="small" data-i="' + i + '">Analyze</button></td></tr>').join("") +
+    "</tbody>";
+  $("board").hidden = !ops.length;
+  $("board").querySelectorAll("button[data-i]").forEach(btn => btn.addEventListener("click", () => {
+    const b = ops[btn.dataset.i];
+    $("home").value = b.home_team; $("away").value = b.away_team; $("season").value = d.season;
+    $("form").scrollIntoView({ behavior: "smooth" });
+    $("form").requestSubmit();
+  }));
+  week = d;
+  $("plancard").hidden = !ops.length; $("plan").hidden = true; $("plannote").textContent = "";
+  $("lockrow").hidden = true; $("locknote").textContent = "";
+}
+
+let week = null;   // the last /week response; its opportunities feed /allocate
+const money = x => (x < 0 ? "-$" : "$") +
+  Math.abs(x).toLocaleString(undefined, { minimumFractionDigits: Number.isInteger(x) ? 0 : 2, maximumFractionDigits: 2 });
+
+function renderPlan(p) {
+  const s = p.settings;
+  let note = "Stake " + money(p.total_staked) + " of your " + money(p.bankroll) + " bankroll (" + pct(p.pct_of_bankroll) +
+    ") across " + p.bets.length + " bets.";
+  if (p.kelly_total_pct > s.max_total_pct) {
+    note += " Kelly sizing asked for " + pct(p.kelly_total_pct) + " of the bankroll, so every stake was scaled down to the " +
+      pct(s.max_total_pct) + " weekly cap.";
+  }
+  if (p.bets.length) {
+    note += " Expected profit " + money(p.expected_profit) + ", but the model gives a " + pct(p.prob_losing_week) +
+      " chance of a losing week; 8 weeks in 10 land between " + money(p.profit_10th_percentile) + " and " +
+      money(p.profit_90th_percentile) + ". Holding money back, or passing entirely, is always fine.";
+  }
+  $("plannote").textContent = note;
+  $("plan").innerHTML =
+    "<thead><tr><th>#</th><th>Bet</th><th>Stake</th><th>To win</th><th>Expected profit</th></tr></thead><tbody>" +
+    p.bets.map(b =>
+      "<tr><td>" + b.rank + "</td><td>" + esc(betLabel(b)) + (b.caution ? " \u26A0" : "") + '<div class="note">' + esc(b.matchup) + "</div></td>" +
+      "<td>" + money(b.stake) + "</td><td>" + money(b.to_win) + "</td><td>" + money(b.expected_profit) + "</td></tr>").join("") +
+    "</tbody>";
+  $("plan").hidden = !p.bets.length;
+  plan = p;
+  $("lockrow").hidden = false; $("locknote").textContent = "";
+}
+
+let plan = null;   // the last /allocate response, which "Lock in this plan" saves
+
+$("lockbtn").addEventListener("click", async () => {
+  $("lockbtn").disabled = true;
+  try {
+    const r = await postJSON("/lock", { week: week, allocation: plan });
+    $("locknote").textContent = "Locked " + r.bets + " bets (" + money(r.total_staked) + ") in " + r.path + "." +
+      (r.excluded_started.length ? " Left out " + r.excluded_started.length + " games that had already kicked off." : "");
+    loadRecord();
+  } catch (err) {
+    $("locknote").textContent = "Error: " + err.message;
+  } finally {
+    $("lockbtn").disabled = false;
+  }
+});
+
+const pctOrDash = x => x == null ? "\u2013" : pct(x);
+const recordText = r => r.win + "-" + r.loss + (r.push ? "-" + r.push : "") + (r.pending ? " (" + r.pending + " pending)" : "");
+
+function renderRecord(s) {
+  const row = (label, w) => !w.record
+    ? "<tr><td>" + label + "</td><td colspan=\"7\">Locked: " + w.bets + " bets, " + money(w.total_staked) + ". Not graded yet.</td></tr>"
+    : "<tr><td>" + label + "</td><td>" + recordText(w.record) + "</td><td>" + money(w.staked) +
+      (w.pending_staked ? '<div class="note">+' + money(w.pending_staked) + " pending</div>" : "") + "</td><td>" + money(w.profit) +
+      "</td><td>" + pctOrDash(w.roi) + "</td><td>" + pctOrDash(w.beat_closing_line_pct) + "</td><td>" +
+      (w.model.model_mae == null ? "\u2013" : w.model.model_mae + " vs " + w.model.market_mae) + "</td><td>" + pctOrDash(w.model.ats_win_pct) + "</td></tr>";
+  const t = s.totals;
+  $("record").innerHTML =
+    "<thead><tr><th>Week</th><th>Bets W-L</th><th>Staked</th><th>Profit</th><th>ROI</th><th>Beat close</th><th>Error: model vs line</th><th>Model ATS</th></tr></thead><tbody>" +
+    s.weeks.map(w => row("Week " + w.week, w)).join("") +
+    (s.weeks.some(w => w.graded) ? row("<strong>Season</strong>", t) : "") + "</tbody>";
+  $("record").hidden = !s.weeks.length;
+  $("recordnote").textContent = s.weeks.length ? "" : "No weeks locked yet for " + s.season + ". Lock a plan above to start the record.";
+}
+
+async function loadRecord() {
+  try {
+    const r = await fetch("/performance?season=" + parseInt($("season").value, 10));
+    if (!r.ok) throw new Error(r.status + " " + r.statusText);
+    renderRecord(await r.json());
+  } catch (err) {
+    $("recordnote").textContent = "Error loading the track record: " + err.message;
+  }
+}
+
+$("gradebtn").addEventListener("click", async () => {
+  $("gradebtn").disabled = true;
+  $("recordnote").textContent = "Fetching final scores and closing lines...";
+  try {
+    renderRecord(await postJSON("/grade", { season: parseInt($("season").value, 10) }));
+  } catch (err) {
+    $("recordnote").textContent = "Error: " + err.message;
+  } finally {
+    $("gradebtn").disabled = false;
+  }
+});
+
+loadRecord();
+
+
+$("planbtn").addEventListener("click", async () => {
+  $("planbtn").disabled = true;
+  try {
+    renderPlan(await postJSON("/allocate", {
+      bankroll: parseFloat($("bankroll").value),
+      opportunities: week.opportunities,
+      kelly_multiplier: parseFloat($("kelly").value),
+      max_bet_pct: parseFloat($("maxbet").value) / 100,
+      max_total_pct: parseFloat($("maxweek").value) / 100,
+      include_caution: $("caution").checked
+    }));
+  } catch (err) {
+    $("plannote").textContent = "Error: " + err.message; $("plan").hidden = true;
+  } finally {
+    $("planbtn").disabled = false;
+  }
+});
+
+async function loadStatus() {
+  const s = await fetch("/status").then(r => r.json()).catch(() => null);
+  if (!s) return;
+  $("codecard").hidden = !s.access_code_required;
+  if (s.paper_mode) {
+    $("paper").textContent = "Paper picks only: the " + s.backtest_season + " backtest found no edge over the market, so treat these as a tracked experiment, not bets to place.";
+    $("paper").hidden = false;
+  }
+}
+loadStatus();
+
+$("weekbtn").addEventListener("click", async () => {
+  $("weekbtn").disabled = true; $("board").hidden = true;
+  $("weeknote").textContent = "Predicting every FBS game this week. This takes a few seconds, or several minutes with a refresh.";
+  try {
+    renderWeek(await postJSON("/week", { season: parseInt($("season").value, 10), refresh: $("weekrefresh").checked }));
+  } catch (err) {
+    $("weeknote").textContent = "Error: " + err.message;
+  } finally {
+    $("weekbtn").disabled = false;
+  }
+});
+
 $("form").addEventListener("submit", async e => {
   e.preventDefault();
   const req = {
@@ -152,12 +384,7 @@ $("form").addEventListener("submit", async e => {
   $("btn").disabled = true; $("results").hidden = true;
   setStatus("Running prediction. This can take up to a minute while the model and the LLM work.");
   try {
-    const r = await fetch("/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) });
-    const data = await r.json().catch(() => null);
-    if (!r.ok) {
-      const detail = data && data.detail ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : r.status + " " + r.statusText;
-      throw new Error(detail);
-    }
+    const data = await postJSON("/predict", req);
     render(req, data);
     setStatus("");
   } catch (err) {

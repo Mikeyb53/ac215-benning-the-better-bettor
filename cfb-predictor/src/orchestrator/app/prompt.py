@@ -16,7 +16,7 @@ def build_prompt(home: str, away: str, season: int, pred: dict, odds: dict, anal
                  home_ctx: list[str], away_ctx: list[str], guidance = None,
                  home_news = None, away_news = None) -> str:
     guidance = guidance or []
-    fmt = lambda xs: "\n".join(f"- {x}" for x in xs) or "- (no stats retrieved)"
+    fmt = lambda xs, empty="no stats retrieved": "\n".join(f"- {x}" for x in xs) or f"- ({empty})"
     fmt_news = lambda xs: "\n".join(
         f"- [{n['date']}] {n['title']} ({n['url']}): {n['snippet']}" for n in xs or []
     ) or "- (no recent news retrieved)"
@@ -48,7 +48,7 @@ RECENT NEWS - {away}
 {fmt_news(away_news)}
 
 BETTING GUIDANCE
-{fmt(guidance)}
+{fmt(guidance, "no guidance retrieved")}
 
 Write four short sections:
 1. **Prediction narrative** - the key factors and statistics (cite the stats above) behind the predicted score,

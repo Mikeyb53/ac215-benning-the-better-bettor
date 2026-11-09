@@ -1,0 +1,6 @@
+.venv
+outputs
+wandb
+tests
+__pycache__
+pipeline.yaml

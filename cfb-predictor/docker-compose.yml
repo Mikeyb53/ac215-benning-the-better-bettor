@@ -39,6 +39,10 @@ services:
       - QDRANT_URL=http://vector-db:6333
       - ETL_URL=http://etl-worker:8001
       - REGRESSION_URL=http://regression-service:8002
+      - GCS_BUCKET=${GCS_BUCKET:-}   # empty = save locked plans in the plans_data volume
+    volumes:
+      - plans_data:/app/plans
+      - cfb_data:/app/data:ro       # reads data_version.json and snapshots complete_df.csv
     ports:
       - "8003:8000"
     depends_on:
@@ -52,3 +56,4 @@ services:
 volumes:
   qdrant_data:
   cfb_data:
+  plans_data:

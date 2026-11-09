@@ -1,3 +1,4 @@
+import datetime as dt
 import unittest
 import os
 from pathlib import Path
@@ -11,12 +12,14 @@ from fastapi import HTTPException
 os.environ.setdefault("CFBD_API_KEY", "test-key")
 
 import main
+import odds
 
 
 class EtlServiceTests(unittest.TestCase):
     def test_cfbd_timeout_stops_ingestion_before_merge(self):
         with (
             patch.object(main.etl.requests, "get", side_effect=requests.Timeout("slow")),
+            patch("cfbd.time.sleep"),
             patch.object(main.etl.pd, "merge") as merge,
         ):
             with self.assertRaisesRegex(RuntimeError, "Table 1.*timed out"):
@@ -85,6 +88,56 @@ class EtlServiceTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as raised:
                 main.odds(home="Ohio State", away="Michigan", season=2026)
         self.assertEqual(raised.exception.status_code, 404)
+
+    def test_slate_defaults_to_upcoming_week(self):
+        games = [{"game_id": 1, "home_team": "Ohio State", "away_team": "Michigan", "odds": None}]
+        with (
+            patch.object(main, "current_week", return_value=9),
+            patch.object(main, "fetch_slate", return_value=games) as fetch,
+        ):
+            result = main.slate(season=2026)
+        fetch.assert_called_once_with(2026, 9)
+        self.assertEqual(result, {"season": 2026, "week": 9, "games": games})
+
+    def test_slate_maps_cfbd_failure_to_bad_gateway(self):
+        with patch.object(main, "fetch_slate", side_effect=RuntimeError("offline")):
+            with self.assertRaises(HTTPException) as raised:
+                main.slate(season=2026, week=9)
+        self.assertEqual(raised.exception.status_code, 502)
+
+
+class SlateTests(unittest.TestCase):
+    def test_current_week_is_first_unfinished_regular_week(self):
+        calendar = [
+            {"week": 9, "seasonType": "regular", "endDate": "2026-11-02T07:59:00.000Z"},
+            {"week": 8, "seasonType": "regular", "endDate": "2026-10-26T06:59:00.000Z"},
+            {"week": 1, "seasonType": "postseason", "endDate": "2027-01-20T07:59:00.000Z"},
+        ]
+        now = dt.datetime(2026, 10, 27, tzinfo=dt.timezone.utc)
+        with patch.object(odds, "_get", return_value=calendar):
+            self.assertEqual(odds.current_week(2026, now), 9)
+
+    def test_fetch_slate_keeps_fbs_matchups_and_attaches_lines(self):
+        games = [
+            {"id": 1, "homeTeam": "Ohio State", "awayTeam": "Michigan",
+             "homeClassification": "fbs", "awayClassification": "fbs",
+             "completed": True, "homePoints": 27, "awayPoints": 24},
+            {"id": 2, "homeTeam": "Texas", "awayTeam": "Idaho State",
+             "homeClassification": "fbs", "awayClassification": "fcs"},
+            {"id": 3, "homeTeam": "Rice", "awayTeam": "Navy",
+             "homeClassification": "fbs", "awayClassification": "fbs"},
+        ]
+        lines = [{"id": 1, "lines": [
+            {"provider": "Bovada", "spread": -3.0},
+            {"provider": "DraftKings", "spread": -3.5, "homeMoneyline": -170, "awayMoneyline": 145},
+        ]}]
+        with patch.object(odds, "_get", side_effect=[games, lines]):
+            slate = odds.fetch_slate(2026, 9)
+        self.assertEqual([g["game_id"] for g in slate], [1, 3])
+        self.assertEqual(slate[0]["odds"]["provider"], "DraftKings")
+        self.assertIsNone(slate[1]["odds"])
+        self.assertEqual((slate[0]["home_points"], slate[0]["away_points"]), (27, 24))
+        self.assertIsNone(slate[1]["home_points"])
 
 
 if __name__ == "__main__":

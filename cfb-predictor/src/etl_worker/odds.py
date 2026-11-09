@@ -1,11 +1,19 @@
-"""Spread/moneyline lookup via the CFBD /lines endpoint (no sportsbook scraping)."""
+"""The script looks up spread/moneyline information in CFBD"""
 import datetime as dt
 import os
 
-import requests
+from cfbd import cfbd_get
 
 CFBD_API_KEY = os.getenv("CFBD_API_KEY")
+CFBD_URL = "https://api.collegefootballdata.com"
 PREFERRED = ["DraftKings", "FanDuel"]   # providers to prefer, in order
+
+
+def _get(path: str, **params) -> list[dict]:
+    headers = {"Authorization": f"Bearer {CFBD_API_KEY}", "accept": "application/json"}
+    r = cfbd_get(f"{CFBD_URL}{path}", headers, params)
+    r.raise_for_status()
+    return r.json()
 
 
 def _provider_rank(name: str | None) -> int:
@@ -15,24 +23,8 @@ def _provider_rank(name: str | None) -> int:
     return len(PREFERRED)
 
 
-def fetch_odds(home: str, away: str, season: int) -> dict | None:
-    r = requests.get(
-        "https://api.collegefootballdata.com/lines",
-        headers={"Authorization": f"Bearer {CFBD_API_KEY}", "accept": "application/json"},
-        params={"year": season, "team": home},
-        timeout=20,
-    )
-    r.raise_for_status()
-
-    games = [
-        g for g in r.json()
-        if (g.get("homeTeam") or "").casefold() == home.casefold()
-        and (g.get("awayTeam") or "").casefold() == away.casefold()
-    ]
-    if not games:
-        return None
-    game = games[-1]
-
+def _best_line(game: dict) -> dict | None:
+    """Pick one sportsbook line for a CFBD /lines game record."""
     lines = [l for l in game.get("lines", []) if l.get("spread") is not None]
     if not lines:
         return None
@@ -53,3 +45,54 @@ def fetch_odds(home: str, away: str, season: int) -> dict | None:
         "game_start": game.get("startDate"),
         "game_id": game.get("id"),
     }
+
+
+def fetch_odds(home: str, away: str, season: int) -> dict | None:
+    games = [
+        g for g in _get("/lines", year=season, team=home)
+        if (g.get("homeTeam") or "").casefold() == home.casefold()
+        and (g.get("awayTeam") or "").casefold() == away.casefold()
+    ]
+    if not games:
+        return None
+    return _best_line(games[-1])
+
+
+def _parse_date(s: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def current_week(season: int, now: dt.datetime | None = None) -> int | None:
+    """The first regular-season week whose window hasn't ended yet."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    weeks = sorted(
+        (w for w in _get("/calendar", year=season) if w.get("seasonType") == "regular"),
+        key=lambda w: w["week"],
+    )
+    for w in weeks:
+        if _parse_date(w["endDate"]) >= now:
+            return w["week"]
+    return None
+
+
+def fetch_slate(season: int, week: int) -> list[dict]:
+    """Every FBS-vs-FBS game in one regular-season week, with its best available line."""
+    games = _get("/games", year=season, week=week, seasonType="regular", classification="fbs")
+    lines = {g["id"]: _best_line(g) for g in _get("/lines", year=season, week=week, seasonType="regular")}
+    return [
+        {
+            "game_id": g["id"],
+            "home_team": g["homeTeam"],
+            "away_team": g["awayTeam"],
+            "start_date": g.get("startDate"),
+            "neutral_site": g.get("neutralSite", False),
+            # "completed": g.get("completed", False),
+            # "odds": lines.get(g["id"]),     # None when no book has posted a spread
+            "completed": g.get("completed", False),
+            "home_points": g.get("homePoints"),    # None until the game is played
+            "away_points": g.get("awayPoints"),
+            "odds": lines.get(g["id"]),     # None when no book has posted a spread; after kickoff, the closing line
+        }
+        for g in games
+        if g.get("homeClassification") == "fbs" and g.get("awayClassification") == "fbs"
+    ]
