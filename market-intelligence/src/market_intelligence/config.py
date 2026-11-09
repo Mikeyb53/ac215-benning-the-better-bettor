@@ -26,6 +26,9 @@ class Settings:
     task_service_account: str | None
     gameday_database_user: str | None = None
     gameday_database_url: str | None = None
+    game_replay_final_window_minutes: int = 10
+    game_replay_capture_limit: int = 100
+    game_replay_worker_runs: int = 2
     max_upload_bytes: int = 10 * 1024 * 1024
     max_pdf_pages: int = 50
     excerpt_max_chars: int = 1200
@@ -57,6 +60,15 @@ class Settings:
             task_service_account=_optional_env("TASK_SERVICE_ACCOUNT"),
             gameday_database_user=_optional_env("GAMEDAY_DATABASE_USER"),
             gameday_database_url=_optional_env("GAMEDAY_DATABASE_URL"),
+            game_replay_final_window_minutes=_positive_int_env(
+                "GAME_REPLAY_FINAL_WINDOW_MINUTES", 10
+            ),
+            game_replay_capture_limit=_positive_int_env(
+                "GAME_REPLAY_CAPTURE_LIMIT", 25
+            ),
+            game_replay_worker_runs=_positive_int_env(
+                "GAME_REPLAY_WORKER_RUNS", 2
+            ),
             max_upload_bytes=_positive_int_env("MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
             max_pdf_pages=_positive_int_env("MAX_PDF_PAGES", 50),
             excerpt_max_chars=_positive_int_env("EXCERPT_MAX_CHARS", 1200),

@@ -63,3 +63,27 @@ def test_dashboard_javascript_parses():
         text=True, capture_output=True, timeout=15,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_gamehut_branding_preserves_replay_technical_identifiers():
+    html = HTML.read_text()
+    assert '<button data-panel="gamereplay">Gamehut</button>' in html
+    assert "<h2>Gamehut " in html
+    assert "Queue Gamehut for current filters" in html
+    assert "Queue Gamehut:" in html
+    assert "Game Replay" not in html
+    assert "/api/v1/gamereplay/runs" in html
+    assert 'id="replay-create"' in html
+
+
+def test_gameplan_ui_exposes_immutable_review_and_shared_gamehut_results():
+    html = HTML.read_text()
+    parser = DashboardParser()
+    parser.feed(html)
+    assert any(button.get("data-panel") == "gameplan" for button in parser.buttons)
+    assert {"plan-confirm", "plan-confirm-all", "plan-exposure", "plan-prev", "plan-next",
+            "plan-parent", "plan-save", "hut-plan-load", "hut-plan-result"} <= set(parser.ids)
+    assert 'name="snapshot_mode"' in html and 'name="forecast"' in html
+    assert "function renderPaperPlan(" in html
+    assert "renderPaperPlan(result, planNode(\"hut-plan-result\"))" in html
+    assert "resetPaperWorkspace();" in html

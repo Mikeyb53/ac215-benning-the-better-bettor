@@ -224,6 +224,66 @@ class SubmissionApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {"status": "ok"})
 
+    def test_queue_single_replay_game_validates_and_forwards_exact_id(self):
+        class ReplayStore:
+            def __init__(self):
+                self.requests = []
+
+            def game_detail(self, game_id):
+                return {"game": {"game_id": "canonical"}} if game_id == "source-id" else None
+
+            def create_run(self, **kwargs):
+                self.requests.append(kwargs)
+                return "selected-run"
+
+            def training_snapshot(self, run_id, training_snapshot_id):
+                return {
+                    "run_id": run_id,
+                    "training_snapshot_id": training_snapshot_id,
+                    "training_data_snapshot": [],
+                }
+
+        store = ReplayStore()
+        self.app.state.game_replay_repository = store
+        headers = {"Authorization": "Bearer analyst-token"}
+        response = self.client.post(
+            "/api/v1/gamereplay/runs", headers=headers,
+            json={"game_id": "source-id", "market": "spread"},
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(response.json()["mode"], "recorded_then_reconstructed")
+        self.assertEqual(store.requests[0]["game_id"], "source-id")
+        self.assertEqual(store.requests[0]["market"], "spread")
+        snapshot = self.client.get(
+            "/api/v1/gamereplay/runs/00000000-0000-0000-0000-000000000001/training-snapshots/1",
+            headers=headers,
+        )
+        self.assertEqual(snapshot.status_code, 200, snapshot.text)
+        self.assertEqual(snapshot.json()["training_data_snapshot"], [])
+        for invalid in ("", " ", "two games", "x" * 65):
+            response = self.client.post(
+                "/api/v1/gamereplay/runs", headers=headers, json={"game_id": invalid},
+            )
+            self.assertEqual(response.status_code, 422, response.text)
+        response = self.client.post(
+            "/api/v1/gamereplay/runs", headers=headers, json={"game_id": "missing"},
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(len(store.requests), 1)
+
+    def test_game_replay_reads_and_run_creation_require_team_authentication(self):
+        requests = [
+            self.client.get("/api/v1/gamereplay/games"),
+            self.client.get("/api/v1/gamereplay/games/game-1"),
+            self.client.post("/api/v1/gamereplay/runs", json={}),
+        ]
+        self.assertTrue(all(response.status_code == 401 for response in requests))
+        denied = self.client.get(
+            "/api/v1/gamereplay/games",
+            headers={"Authorization": "Bearer not-allowlisted"},
+        )
+        self.assertEqual(denied.status_code, 403)
+
     def test_analyst_dashboard_and_public_sign_in_config(self):
         dashboard = self.client.get("/")
         config = self.client.get("/api/v1/config")
