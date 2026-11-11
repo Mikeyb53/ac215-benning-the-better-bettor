@@ -87,3 +87,23 @@ def test_gameplan_ui_exposes_immutable_review_and_shared_gamehut_results():
     assert "function renderPaperPlan(" in html
     assert "renderPaperPlan(result, planNode(\"hut-plan-result\"))" in html
     assert "resetPaperWorkspace();" in html
+
+
+def test_weekly_rl_ui_keeps_manual_paper_approval_and_gamehut_results_separate():
+    html = HTML.read_text()
+    parser = DashboardParser()
+    parser.feed(html)
+    assert {
+        "agent-model-refresh", "agent-recommend", "agent-confirm", "agent-approve",
+        "agent-view-results", "hut-agent-portfolio-id", "hut-agent-load",
+        "hut-agent-results",
+    } <= set(parser.ids)
+    assert "/api/v1/betting-agent/recommendations" in html
+    assert "/api/v1/betting-agent/recommendations/${encodeURIComponent(weeklyRecommendation.recommendation_id)}/approve" in html
+    assert "/api/v1/betting-agent/portfolios/${encodeURIComponent(id)}/results" in html
+    assert "confirm_paper_only: true" in html
+    assert "not a hard maximum-loss guarantee" in html
+    assert "This does not change legacy Gameplan plans." in html
+    assert "linear Thompson-sampling challenger" in html
+    assert "deterministic posterior means (no exploration)" in html
+    assert "configured strategy" in html

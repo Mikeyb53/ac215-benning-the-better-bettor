@@ -22,6 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["httpx>=0.27", "pytest>=8"]
+cloud-training = ["kfp>=2.13,<3"]
 
 [build-system]
 requires = ["hatchling>=1.26"]

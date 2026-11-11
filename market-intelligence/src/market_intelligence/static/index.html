@@ -191,9 +191,28 @@
       <button id="plan-list-refresh">Refresh plans</button><div id="plan-list"></div>
       <button id="plan-list-prev" disabled>Previous plans</button><button id="plan-list-next" disabled>Next plans</button>
       <div id="plan-detail"></div>
+      <hr>
+      <h3>Weekly risk-aware paper challenger · separate ledger</h3>
+      <p class="muted">The configured strategy is shown with its artifact status; incompatible or research-only artifacts fail closed and never fall back to another policy. The contextual linear Thompson-sampling challenger selects home, away, or abstain at each fresh quoted market/book opportunity; serving uses deterministic posterior means (no exploration). A separate identical 1–5 unit allocator applies the independent $100 bankroll and estimated weekly CVaR95 ≤ $30 gate. The limit is a budget check, not a hard maximum-loss guarantee. Same-contest books/markets share outcome scenarios; intercontest outcomes are approximated as independent. Every approved paper unit requires explicit confirmation. No provider is configured and real execution is blocked. This does not change legacy Gameplan plans.</p>
+      <button id="agent-model-refresh" type="button">Check model status</button>
+      <button id="agent-recommend" type="button">Generate seven-day paper review</button>
+      <p id="agent-notice" role="status" class="muted">Model status has not been checked.</p>
+      <div id="agent-model-status"></div>
+      <div id="agent-recommendation"></div>
+      <div id="agent-candidates"></div>
+      <p id="agent-selection-summary" class="muted"></p>
+      <label><input id="agent-confirm" type="checkbox"> I approve exactly the selected $1 units for paper tracking only; no real wager will be submitted.</label>
+      <button id="agent-approve" type="button" disabled>Approve selected paper units</button>
+      <pre id="agent-approval-result"></pre>
+      <button id="agent-view-results" type="button" disabled>View portfolio results in Gamehut</button>
     </section>
     <section id="gamereplay-panel" class="hidden">
       <h2>Gamehut · immutable pregame projections</h2>
+      <h3>Weekly paper-agent portfolio results</h3>
+      <p class="muted">Settles only approved immutable $1 paper units against the current canonical score source. Mapping or score conflicts remain unresolved; the panel does not modify recorded commitments.</p>
+      <label>Paper portfolio ID <input id="hut-agent-portfolio-id" placeholder="Portfolio UUID from Gameplan review"></label>
+      <button id="hut-agent-load" type="button">Refresh paper portfolio results</button>
+      <div id="hut-agent-results"></div>
       <h3>Saved Gameplan results</h3>
       <p class="muted">Evaluate only frozen plan selections against current actual score revisions. No reconstructed or replacement forecasts.</p>
       <label>Saved plan ID <input id="hut-plan-id"></label><button id="hut-plan-load">View saved plan results</button>
@@ -384,22 +403,36 @@
       document.getElementById("gameadmin-menu").open = false;
       syncPipelineRefresh(true);
       if (button.dataset.panel === "gameday") loadGamedayGames();
-      if (button.dataset.panel === "gamereplay") loadGameReplay();
-      if (button.dataset.panel === "gameplan") loadPaperPlans().catch(planError);
+      if (button.dataset.panel === "gamereplay") {
+        loadGameReplay();
+        if (planNode("hut-agent-portfolio-id").value) loadAgentPortfolioResults().catch(weeklyPortfolioError);
+      }
+      if (button.dataset.panel === "gameplan") {
+        loadPaperPlans().catch(planError);
+        loadWeeklyModelStatus().catch(weeklyAgentError);
+      }
     }));
     let paperPreview = null, paperOffset = 0, paperListOffset = 0, paperSaving = false;
     let paperSession = 0, paperGeneration = 0;
     let paperSelected = new Set(), paperSaveKey = null;
+    let weeklyRecommendation = null, weeklySelected = new Set();
+    let weeklyRecommendationKey = null, weeklyApprovalKey = null, weeklyAgentBusy = false;
     const planNode = id => document.querySelector(`#${id}`);
     function resetPaperWorkspace() {
       paperSession++; paperGeneration++;
       paperPreview = null; paperSelected.clear(); paperSaveKey = null;
+      weeklyRecommendation = null; weeklySelected.clear();
+      weeklyRecommendationKey = weeklyApprovalKey = null; weeklyAgentBusy = false;
       paperOffset = paperListOffset = 0;
-      for (const id of ["plan-contests", "plan-list", "plan-detail", "hut-plan-result", "plan-exposure"]) planNode(id).replaceChildren();
-      for (const id of ["plan-name", "plan-parent", "hut-plan-id"]) planNode(id).value = "";
+      for (const id of ["plan-contests", "plan-list", "plan-detail", "hut-plan-result", "plan-exposure", "agent-model-status", "agent-recommendation", "agent-candidates", "hut-agent-results"]) planNode(id).replaceChildren();
+      for (const id of ["plan-name", "plan-parent", "hut-plan-id", "hut-agent-portfolio-id"]) planNode(id).value = "";
       planNode("plan-confirm").checked = planNode("plan-confirm-all").checked = false;
+      planNode("agent-confirm").checked = false;
       planNode("plan-save").disabled = true;
+      planNode("agent-approve").disabled = true;
+      planNode("agent-view-results").disabled = true;
       planNode("plan-notice").textContent = "Load a new Gameplan preview for this session.";
+      planNode("agent-notice").textContent = "Model status has not been checked.";
     }
     const paperPost = body => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     async function paperApi(path, options) {
@@ -408,6 +441,193 @@
       if (session !== paperSession || token !== idToken) throw new Error("Gameplan session changed; reload.");
       return result;
     }
+    const weeklyAgentError = error => {
+      planNode("agent-notice").textContent = error.message || "Weekly paper agent unavailable.";
+      planNode("agent-notice").className = "error";
+    };
+    const weeklyPortfolioError = error => {
+      planNode("hut-agent-results").textContent = error.message || "Paper portfolio results unavailable.";
+      planNode("hut-agent-results").className = "error";
+    };
+    function renderWeeklyModel(model) {
+      const target = planNode("agent-model-status");
+      target.replaceChildren();
+      const card = element("article");
+      card.append(element("h4", `${model.strategy_name || "Configured strategy"} · ${model.strategy_status || model.status}`));
+      card.append(element("p", model.reason, model.status === "promoted" ? "good" : "muted"));
+      card.append(element("p", `Strategy ${model.strategy_id || "unknown"} / ${model.strategy_version || "unknown"} · ${model.selection_method || "selection unavailable"}`));
+      card.append(element("p", model.unit_allocator || "Independent unit allocation unavailable."));
+      card.append(element("p", `Data vintage ${model.data_vintage_policy}; source SHA-256 ${model.data_sha256 || "unavailable"}`));
+      card.append(element("pre", JSON.stringify({
+        training: model.training,
+        probability_metrics: model.probability_metrics,
+        strategy_training: model.strategy_training,
+        strategy_evaluation: model.strategy_evaluation,
+        training_risk_uncertainty: model.training_risk_uncertainty,
+        promotion_gates: model.promotion_gates,
+        week_block_uncertainty: model.week_block_uncertainty
+      }, null, 2)));
+      card.append(element("p", "Provider unset · real execution disabled · human paper approval required.", "muted"));
+      target.append(card);
+    }
+    async function loadWeeklyModelStatus() {
+      if (!idToken) return;
+      const note = planNode("agent-notice");
+      note.textContent = "Checking the configured calibrated model artifact…";
+      note.className = "muted";
+      try {
+        const model = await paperApi("/api/v1/betting-agent/model");
+        renderWeeklyModel(model);
+        note.textContent = `Model status loaded: ${model.status}.`;
+        note.className = model.status === "promoted" ? "good" : "muted";
+      } catch (error) { weeklyAgentError(error); }
+    }
+    function weeklyAgentSelectionChanged() {
+      const candidates = weeklyRecommendation?.candidates || [];
+      const actionable = candidates.filter(row =>
+        weeklySelected.has(row.row_key) && row.stake_units > 0 && row.risk_gate === "accepted"
+      );
+      const units = actionable.reduce((sum, row) => sum + row.stake_units, 0);
+      planNode("agent-selection-summary").textContent = `Selected ${actionable.length} opportunities, ${units} $1 units ($${units} total stake). Quantities are frozen; the risk gate is rechecked at approval.`;
+      planNode("agent-approve").disabled =
+        !actionable.length || !planNode("agent-confirm").checked || weeklyAgentBusy;
+    }
+    function renderWeeklyRecommendation(result) {
+      weeklyRecommendation = result;
+      weeklySelected.clear();
+      const overview = planNode("agent-recommendation");
+      overview.replaceChildren();
+      overview.append(element("article",
+        `Recommendation ${result.recommendation_id} · ${result.status}\nPortfolio ${result.portfolio_id}\nExpires ${result.expires_at}\nRolling risk window ${result.risk_window.start}–${result.risk_window.end}; estimated 95% CVaR limit $${result.risk_window.limit}, not a hard maximum loss.\nExisting future stake $${result.risk_snapshot.prior_reserved_stake_units ?? result.risk_snapshot.prior_pending_bets}; prior unresolved results ${result.risk_snapshot.prior_unresolved_bets}.`));
+      overview.append(element("p", result.notice, "muted"));
+      planNode("hut-agent-portfolio-id").value = result.portfolio_id;
+      planNode("agent-view-results").disabled = false;
+      const target = planNode("agent-candidates");
+      target.replaceChildren();
+      if (!result.candidates.length) {
+        target.append(element("p", "No eligible quote candidates in the rolling seven-day window.", "muted"));
+        weeklyAgentSelectionChanged();
+        return;
+      }
+      const table = element("table"), heading = element("tr");
+      for (const label of ["Paper unit", "Contest / kickoff", "Market / pick / price", "Calibrated probability / push", "EV baseline / configured strategy", "Risk gate / projected CVaR", "Reason / data vintage"]) {
+        heading.append(element("th", label));
+      }
+      table.append(heading);
+      for (const candidate of result.candidates) {
+        const tr = element("tr"), select = element("td");
+        const checkbox = element("input");
+        checkbox.type = "checkbox";
+        checkbox.disabled = candidate.stake_units < 1 || candidate.risk_gate !== "accepted";
+        checkbox.setAttribute("aria-label", `Select ${candidate.stake_units} paper units ${candidate.row_key}`);
+        checkbox.addEventListener("change", () => {
+          checkbox.checked ? weeklySelected.add(candidate.row_key) : weeklySelected.delete(candidate.row_key);
+          planNode("agent-confirm").checked = false;
+          weeklyApprovalKey = null;
+          weeklyAgentSelectionChanged();
+        });
+        select.append(checkbox, element("span", ` $${candidate.stake_units}`));
+        tr.append(select,
+          element("td", `${candidate.away_team} at ${candidate.home_team}\n${candidate.kickoff}`),
+          element("td", `${candidate.market} · ${candidate.side || "abstain"} · ${candidate.american_odds ?? "no price"}\n${candidate.bookmaker_key || "book unknown"} · quote ${candidate.quote_timestamp}`),
+          element("td", `${candidate.p_win === null ? "unavailable" : `${(candidate.p_win * 100).toFixed(1)}%`}\npush ${(candidate.p_push * 100).toFixed(1)}% · EV ${candidate.expected_value === null ? "unavailable" : `$${candidate.expected_value.toFixed(3)}`}`),
+          element("td", `EV ${candidate.baseline_ev_action} · ${result.model.strategy_name || candidate.strategy_id} ${candidate.rl_action} · proposed ${candidate.proposed_stake_units} units`),
+          element("td", `${candidate.risk_gate} · ${candidate.projected_cvar95_loss === null ? "unavailable" : `$${candidate.projected_cvar95_loss.toFixed(2)}`}`),
+          element("td", `${candidate.reason || "eligible for review"}\n${candidate.data_vintage_policy} · ${candidate.forecast_origin}`));
+        table.append(tr);
+      }
+      target.append(table);
+      weeklyAgentSelectionChanged();
+    }
+    planNode("agent-model-refresh").onclick = () => loadWeeklyModelStatus();
+    planNode("agent-recommend").onclick = async () => {
+      if (weeklyAgentBusy || !idToken) return;
+      weeklyAgentBusy = true;
+      planNode("agent-recommend").disabled = planNode("agent-approve").disabled = true;
+      planNode("agent-notice").textContent = "Building a frozen seven-day Gameplan preview and applying the existing-commitment risk gate…";
+      planNode("agent-notice").className = "muted";
+      weeklyRecommendationKey ||= crypto.randomUUID();
+      try {
+        const result = await paperApi("/api/v1/betting-agent/recommendations", paperPost({
+          idempotency_key: weeklyRecommendationKey, filters: {}
+        }));
+        weeklyRecommendationKey = null;
+        planNode("agent-confirm").checked = false;
+        planNode("agent-approval-result").textContent = "";
+        renderWeeklyRecommendation(result);
+        planNode("agent-notice").textContent = `Review ${result.candidates.length} candidate(s). Only accepted quantities can be selected.`;
+      } catch (error) { weeklyAgentError(error); }
+      finally {
+        weeklyAgentBusy = false;
+        planNode("agent-recommend").disabled = false;
+        weeklyAgentSelectionChanged();
+      }
+    };
+    planNode("agent-confirm").onchange = weeklyAgentSelectionChanged;
+    planNode("agent-approve").onclick = async () => {
+      if (!weeklyRecommendation || weeklyAgentBusy) return;
+      const selected = (weeklyRecommendation.candidates || []).filter(row =>
+        weeklySelected.has(row.row_key) && row.stake_units > 0 && row.risk_gate === "accepted"
+      );
+      if (!selected.length || !planNode("agent-confirm").checked) {
+        return weeklyAgentError(new Error("Select eligible paper stakes and confirm paper-only intent."));
+      }
+      weeklyAgentBusy = true;
+      weeklyAgentSelectionChanged();
+      weeklyApprovalKey ||= crypto.randomUUID();
+      try {
+        const result = await paperApi(
+          `/api/v1/betting-agent/recommendations/${encodeURIComponent(weeklyRecommendation.recommendation_id)}/approve`,
+          paperPost({
+            row_keys: selected.map(row => row.row_key).sort(),
+            idempotency_key: weeklyApprovalKey, confirm_paper_only: true
+          })
+        );
+        weeklyApprovalKey = null;
+        weeklySelected.clear();
+        planNode("agent-confirm").checked = false;
+        planNode("agent-approval-result").textContent = JSON.stringify(result, null, 2);
+        planNode("agent-notice").textContent = `Recorded ${result.row_keys.length} opportunities totaling ${selected.reduce((sum, row) => sum + row.stake_units, 0)} immutable $1 units. Execution status: ${result.execution_status}; no provider call occurred.`;
+        planNode("hut-agent-portfolio-id").value = result.portfolio_id;
+        planNode("agent-view-results").disabled = false;
+      } catch (error) { weeklyAgentError(error); }
+      finally { weeklyAgentBusy = false; weeklyAgentSelectionChanged(); }
+    };
+    async function loadAgentPortfolioResults() {
+      const id = planNode("hut-agent-portfolio-id").value.trim();
+      if (!id) throw new Error("Enter a paper portfolio UUID from a recommendation.");
+      const target = planNode("hut-agent-results");
+      target.replaceChildren(element("p", "Loading immutable paper results from canonical score sources…", "muted"));
+      const results = await paperApi(`/api/v1/betting-agent/portfolios/${encodeURIComponent(id)}/results`);
+      target.replaceChildren();
+      const summary = element("article");
+      summary.append(element("h4", `Paper portfolio ${results.portfolio_id}`));
+      summary.append(element("p", `Bankroll $${results.bankroll.toFixed(2)} of $${results.initial_bankroll.toFixed(2)} · settled net ${results.settled_net} · reserved future stakes $${results.reserved_future_stake} · available $${results.available_bankroll.toFixed(2)}.`));
+      summary.append(element("p", `Pending ${results.pending_count} · unresolved ${results.unresolved_count} · rolling risk estimate ${results.risk_estimate?.cvar_loss ?? "unavailable"}; $30 budget is not a hard loss cap.`));
+      summary.append(element("pre", JSON.stringify({
+        as_of: results.as_of, risk_window: results.risk_window,
+        risk_estimate: results.risk_estimate, data_vintage_policy: results.data_vintage_policy
+      }, null, 2)));
+      target.append(summary);
+      if (!results.bets.length) target.append(element("p", "No paper units have been approved for this portfolio.", "muted"));
+      const table = element("table"), heading = element("tr");
+      for (const label of ["Contest / kickoff", "Market / side / odds", "Paper stake", "Settlement", "Net / score provenance"]) heading.append(element("th", label));
+      table.append(heading);
+      for (const bet of results.bets) {
+        const row = element("tr");
+        row.append(element("td", `${bet.away_team} at ${bet.home_team}\n${bet.kickoff}`),
+          element("td", `${bet.market} · ${bet.side} · ${bet.american_odds}`),
+          element("td", `$${bet.stake_units}`),
+          element("td", bet.outcome),
+          element("td", `${bet.net ?? "pending"}\n${bet.score_provenance ? JSON.stringify(bet.score_provenance) : "score source unavailable"}`));
+        table.append(row);
+      }
+      target.append(table);
+    }
+    planNode("agent-view-results").onclick = () => {
+      document.querySelector('nav button[data-panel="gamereplay"]').click();
+    };
+    planNode("hut-agent-load").onclick = () => loadAgentPortfolioResults().catch(weeklyPortfolioError);
     const planError = error => { planNode("plan-notice").textContent = error.message; };
     const paperAmount = value => value === null || value === undefined ? "unavailable" : `$${value}`;
     function paperSelectionChanged() {

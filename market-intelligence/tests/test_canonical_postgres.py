@@ -8,11 +8,16 @@ import os
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+import numpy as np
 import psycopg2
 import pytest
 
+from market_intelligence.betting_agent import (
+    BettingAgentRepository, RecommendationApprovalRequest,
+)
 from market_intelligence.game_replay import GameReplayRepository
 from market_intelligence.gameday import GamedaySqlRepository
+from market_intelligence.weekly_agent import ACTION_ORDER, DATA_VINTAGE_POLICY
 
 UTC = timezone.utc
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,6 +64,7 @@ def stores():
                 "006_hybrid_game_replay.sql",
                 "007_contest_24_hour_window.sql",
                 "008_gameplan.sql",
+                "009_weekly_betting_agent.sql",
             ):
                 if name == "004_canonical_contests.sql":
                     cursor.execute("""
@@ -734,7 +740,8 @@ def test_gameplan_pg8000_and_authenticated_api_use_real_store(paper):
         def connection(self):
             connection = pg8000.dbapi.connect(
                 user=unquote(parsed.username or ""), host=parsed.hostname,
-                port=parsed.port, database=parsed.path.lstrip("/"))
+                port=parsed.port, database=parsed.path.lstrip("/"),
+                password=unquote(parsed.password or ""))
             try:
                 yield connection
             finally:
@@ -744,7 +751,7 @@ def test_gameplan_pg8000_and_authenticated_api_use_real_store(paper):
     api = client(store=store)
     headers = {"Authorization": "Bearer offline-test"}
     preview = api.post("/api/v1/gameplan/preview", json={"team": "Plan Away", "limit": 1}, headers=headers)
-    assert preview.status_code == 200
+    assert preview.status_code == 200, preview.text
     request = paper_request(preview.json()).model_dump(mode="json")
     saved = api.post("/api/v1/gameplan/plans", json=request, headers=headers)
     assert saved.status_code == 201
@@ -947,3 +954,279 @@ def test_gameplan_runtime_grants_need_no_source_write_permissions(paper):
         with database.connection() as connection, connection.cursor() as c:
             c.execute("DROP OWNED BY gameplan_fixture_writer; DROP ROLE gameplan_fixture_writer")
             connection.commit()
+
+
+def test_weekly_postgres_settles_multiple_units_for_win_loss_and_push(paper):
+    from uuid import uuid4, UUID
+    from market_intelligence.game_replay import net_profit
+
+    database, _ = paper
+    owner = "weekly-settlements@example.com"
+    portfolio, recommendation, approval = (str(uuid4()) for _ in range(3))
+    kickoff = datetime.now(UTC) - timedelta(days=5)
+    with database.connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO market_intel.betting_agent_portfolios (portfolio_id,owner) VALUES (%s,%s)",
+            (portfolio, owner),
+        )
+        cursor.execute(
+            """INSERT INTO market_intel.betting_agent_recommendations
+               (recommendation_id,portfolio_id,created_by,expires_at,idempotency_key,request_hash,payload,risk_model)
+               VALUES (%s,%s,%s,%s,'settle-rec','hash','{}','{}')""",
+            (recommendation, portfolio, owner, datetime.now(UTC)),
+        )
+        cursor.execute(
+            """INSERT INTO market_intel.betting_agent_approvals
+               (approval_id,portfolio_id,recommendation_id,created_by,idempotency_key,request_hash,payload)
+               VALUES (%s,%s,%s,%s,'settle-approval','hash','{}')""",
+            (approval, portfolio, recommendation, owner),
+        )
+        for i, (home, away, market, units) in enumerate(((21, 7, "moneyline", 3), (7, 21, "moneyline", 4), (7, 7, "spread", 5))):
+            game_id = f"weekly-settlement-{i}"
+            cursor.execute(
+                """INSERT INTO game_tracker.games (game_id,sport_key,home_team,away_team,commence_time)
+                   VALUES (%s,'americanfootball_ncaaf',%s,%s,%s)""",
+                (game_id, f"Settlement Home {i}", f"Settlement Away {i}", kickoff),
+            )
+            cursor.execute(
+                "INSERT INTO game_tracker.scores VALUES (%s,%s,%s,true,%s)",
+                (game_id, home, away, kickoff + timedelta(hours=4)),
+            )
+            cursor.execute("SELECT canonical_contest_id FROM market_intel.contest_scores_at(%s) WHERE %s=ANY(source_game_ids)",
+                           (datetime.now(UTC), game_id))
+            contest_id = cursor.fetchone()[0]
+            row_key = f"settlement-row-{i}"
+            payload = {
+                "row_key": row_key, "canonical_contest_id": contest_id,
+                "kickoff": kickoff.isoformat(), "source_game_ids": [game_id],
+                "home_team": f"Settlement Home {i}", "away_team": f"Settlement Away {i}",
+                "market": market, "side": "home", "american_odds": -110,
+                "home_spread": 0 if market == "spread" else None, "stake_units": units,
+            }
+            cursor.execute(
+                """INSERT INTO market_intel.betting_agent_paper_bets
+                   (bet_id,approval_id,recommendation_id,portfolio_id,row_key,canonical_contest_id,kickoff,payload)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb)""",
+                (str(uuid4()), approval, recommendation, portfolio, row_key, contest_id, kickoff, json.dumps(payload)),
+            )
+        connection.commit()
+    result = BettingAgentRepository(database).results(UUID(portfolio), owner)
+    bets = {row["row_key"]: row for row in result["bets"]}
+    assert [(bets[f"settlement-row-{i}"]["outcome"], Decimal(bets[f"settlement-row-{i}"]["net"])) for i in range(3)] == [
+        ("win", net_profit(-110, "win") * 3), ("loss", Decimal(-4)), ("push", Decimal(0))
+    ]
+    assert Decimal(result["settled_net"]) == net_profit(-110, "win") * 3 - 4
+    assert result["reserved_future_stake"] == 0
+
+
+def test_weekly_concurrent_reservations_cannot_resize_frozen_approval(paper, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from uuid import UUID
+    from fastapi import HTTPException
+    from market_intelligence import betting_agent as agent
+    from market_intelligence.gameplan import PreviewRequest
+
+    database, gameplan = paper
+    owner = "weekly-concurrent@example.com"
+    preview = gameplan.preview(PreviewRequest(team="Plan Away", limit=10), owner)
+    rows = [r for r in preview["rows"] if r["market"] == "moneyline"]
+    assert len(rows) == 2
+    contest_id = rows[0]["canonical_contest_id"]
+    preview["contests"] = {contest_id: preview["contests"][contest_id]}
+    preview["contests"][contest_id]["projection"]["forecast"] = {"home_margin": 30.0}
+    q = np.zeros((8, 8, 8, 6), dtype=np.float64)
+    q[:, :, :, 5] = 1
+    model = {
+        "status": "promoted", "data_vintage_policy": DATA_VINTAGE_POLICY,
+        "data_sha256": "a" * 64, "calibrator": {"status": "promoted", "residuals": [-2, 2] * 25},
+        "q_policy": {"status": "research_only", "state_shape": [8, 8, 8],
+                     "action_order": ACTION_ORDER, "q_values": q.tolist()},
+    }
+    original_gate = agent.gate_new_bets
+
+    def limited_gate(*args, **kwargs):
+        # Simulate an $8 available bankroll while exercising the actual gate.
+        kwargs["bankroll"] = 8
+        return original_gate(*args, **kwargs)
+
+    monkeypatch.setattr(agent, "gate_new_bets", limited_gate)
+    repository = BettingAgentRepository(database)
+    recommendations = []
+    for i, row in enumerate(rows):
+        one = {**preview, "rows": [row]}
+        recommendations.append(repository.recommend(
+            one, owner=owner, request_hash=str(i), idempotency_key=f"concurrent-rec-{i}", model=model,
+        ))
+        assert recommendations[-1]["candidates"][0]["stake_units"] == 5
+    barrier = Barrier(2)
+
+    def approve(index):
+        request = RecommendationApprovalRequest(
+            row_keys=[rows[index]["key"]], idempotency_key=f"concurrent-approval-{index}",
+            confirm_paper_only=True,
+        )
+        barrier.wait()
+        try:
+            return index, repository.approve(UUID(recommendations[index]["recommendation_id"]), request, owner=owner)
+        except HTTPException as error:
+            return index, error
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(approve, range(2)))
+    winners = [(i, r) for i, r in results if isinstance(r, dict)]
+    losers = [r for _, r in results if isinstance(r, HTTPException)]
+    assert len(winners) == len(losers) == 1
+    assert losers[0].status_code == 409
+    index, approval = winners[0]
+    assert approval["stakes"] == {rows[index]["key"]: 5}
+    again = repository.approve(
+        UUID(recommendations[index]["recommendation_id"]),
+        RecommendationApprovalRequest(row_keys=[rows[index]["key"]],
+                                      idempotency_key=f"concurrent-approval-{index}", confirm_paper_only=True),
+        owner=owner,
+    )
+    assert again == approval
+    state = repository.results(UUID(recommendations[0]["portfolio_id"]), owner)
+    assert state["reserved_future_stake"] == 5
+    assert state["available_bankroll"] == 95
+    assert [b["stake_units"] for b in state["bets"]] == [5]
+    second_owner = "weekly-idempotent-concurrent@example.com"
+    rec = repository.recommend(
+        {**preview, "rows": [rows[0]]}, owner=second_owner,
+        request_hash="same-hash", idempotency_key="idempotent-rec", model=model,
+    )
+    request = RecommendationApprovalRequest(
+        row_keys=[rows[0]["key"]], idempotency_key="idempotent-approval", confirm_paper_only=True,
+    )
+    duplicate_barrier = Barrier(2)
+
+    def same_approval(_):
+        duplicate_barrier.wait()
+        return repository.approve(UUID(rec["recommendation_id"]), request, owner=second_owner)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        duplicates = list(pool.map(same_approval, range(2)))
+    assert duplicates[0] == duplicates[1]
+    state = repository.results(UUID(rec["portfolio_id"]), second_owner)
+    assert state["reserved_future_stake"] == 5
+    assert len(state["bets"]) == 1
+
+
+def test_weekly_agent_atomic_manual_approval_rolling_reservation_and_settlement(paper, monkeypatch):
+    from uuid import UUID
+
+    from fastapi import HTTPException
+
+    from market_intelligence.gameplan import PreviewRequest
+
+    database, gameplan = paper
+    owner = "weekly-agent@example.com"
+    preview = gameplan.preview(PreviewRequest(team="Plan Away", limit=10), owner)
+    selected = next(
+        row for row in preview["rows"]
+        if row["quote"]["bookmaker_key"] == "fixture" and row["market"] == "moneyline"
+    )
+    canonical_id = selected["canonical_contest_id"]
+    preview["rows"] = [selected]
+    preview["contests"] = {canonical_id: preview["contests"][canonical_id]}
+    preview["contests"][canonical_id]["projection"]["forecast"] = {
+        "home_margin": 30.0, "home_points": 40.0, "away_points": 10.0,
+    }
+
+    q_values = np.zeros((8, 8, 8, 6), dtype=np.float64)
+    q_values[7, 0, 0, 3] = 1.0
+    model = {
+        "model_version": "postgres-fixture", "status": "promoted",
+        "reason": "fixture",
+        "data_vintage_policy": DATA_VINTAGE_POLICY, "data_sha256": "a" * 64,
+        "promotion_gates": {
+            "calibration_passed": True, "at_least_200_heldout_rows": True,
+            "at_least_12_heldout_weeks": True, "positive_rl_net_profit": True,
+            "rl_beats_ev_allocator": True, "positive_week_block_lower_bound": True,
+            "estimated_weekly_cvar_within_budget": True,
+        },
+        "calibrator": {
+            "status": "promoted", "residuals": [-2.0, 2.0] * 25,
+            "training": {"games": 300},
+            "probability_metrics": {"moneyline_model": {"brier": 0.1}},
+        },
+        "q_policy": {"status": "research_only", "state_shape": [8, 8, 8],
+                     "action_order": ACTION_ORDER, "q_values": q_values.tolist()},
+    }
+    repository = BettingAgentRepository(database)
+    request_hash = "b" * 64
+    first = repository.recommend(
+        preview, owner=owner, request_hash=request_hash,
+        idempotency_key="agent-recommend-one", model=model,
+    )
+    assert first["candidates"][0]["stake_units"] == 3
+    assert first["candidates"][0]["risk_gate"] == "accepted"
+    assert first["risk_window"]["limit"] == 30
+    assert first["risk_window"]["limit_is_hard_max_loss"] is False
+    assert repository.lookup(owner, "agent-recommend-one", request_hash) == first
+
+    request = RecommendationApprovalRequest(
+        row_keys=[selected["key"]], idempotency_key="agent-approve-one",
+        confirm_paper_only=True,
+    )
+    approval = repository.approve(UUID(first["recommendation_id"]), request, owner=owner)
+    assert approval["execution_status"] == "blocked"
+    assert repository.approve(UUID(first["recommendation_id"]), request, owner=owner) == approval
+
+    portfolio_id = UUID(first["portfolio_id"])
+    results = repository.results(portfolio_id, owner)
+    assert results["initial_bankroll"] == 100
+    assert results["reserved_future_stake"] == 3
+    assert results["available_bankroll"] == 97
+    assert results["pending_count"] == 1
+
+    duplicate = repository.recommend(
+        preview, owner=owner, request_hash="c" * 64,
+        idempotency_key="agent-recommend-two", model=model,
+    )
+    assert duplicate["candidates"][0]["stake_units"] == 3
+    with pytest.raises(HTTPException) as duplicate_approval:
+        repository.approve(
+            UUID(duplicate["recommendation_id"]),
+            RecommendationApprovalRequest(
+                row_keys=[selected["key"]], idempotency_key="agent-approve-two",
+                confirm_paper_only=True,
+            ),
+            owner=owner,
+        )
+    assert duplicate_approval.value.status_code == 409
+    with database.connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT count(*),count(DISTINCT row_key) FROM market_intel.betting_agent_paper_bets WHERE portfolio_id=%s",
+            (str(portfolio_id),)
+        )
+        assert cursor.fetchone() == (1, 1)
+        cursor.execute("SELECT kickoff FROM market_intel.betting_agent_paper_bets WHERE portfolio_id=%s", (str(portfolio_id),))
+        kickoff = cursor.fetchone()[0]
+        cursor.execute(
+            """INSERT INTO game_tracker.scores
+               (game_id,home_score,away_score,completed,last_update)
+               VALUES ('plan-upcoming-00',40,10,true,%s)""",
+            (kickoff + timedelta(hours=1),),
+        )
+        connection.commit()
+
+    final_as_of = kickoff + timedelta(hours=2)
+    monkeypatch.setattr(
+        BettingAgentRepository, "_cursor_now",
+        staticmethod(lambda _cursor: final_as_of),
+    )
+    settled = repository.results(portfolio_id, owner)
+    assert settled["pending_count"] == 0
+    assert settled["bets"][0]["outcome"] == "win"
+    from market_intelligence.game_replay import net_profit
+    assert Decimal(settled["settled_net"]) == net_profit(settled["bets"][0]["american_odds"], "win") * 3
+    assert settled["bets"][0]["score_provenance"]["mapping_status"] in {"exact", "reconciled"}
+    with database.connection() as connection, connection.cursor() as cursor:
+        with pytest.raises(psycopg2.Error, match="immutable"):
+            cursor.execute(
+                "UPDATE market_intel.betting_agent_paper_bets SET payload=payload WHERE portfolio_id=%s",
+                (str(portfolio_id),),
+            )
+        connection.rollback()

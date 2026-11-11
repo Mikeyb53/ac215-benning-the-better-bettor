@@ -560,9 +560,11 @@ Local validation: use an **empty disposable PostgreSQL database only**, set
 `CANONICAL_TEST_DATABASE_URL`, then run
 `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_canonical_postgres.py`.
 The opt-in fixture installs base schemas, metadata-only embedding table stand-ins,
-and migrations 002–005 without invoking embedding integrations. It checks split
+and migrations 002–009 without invoking embedding integrations. It checks split
 IDs, all versus latest quotes, one-row training, source projections, ambiguity,
-UTC boundaries, frozen quotes/scores, immutable ledgers, captures and injuries.
+UTC boundaries, frozen quotes/scores, immutable ledgers, captures and injuries,
+plus the weekly agent's manual approval, duplicate-exposure, bankroll-reservation,
+settlement and append-only record lifecycle.
 The database is disposable and must be destroyed after verification.
 
 ### Gameplan: upcoming immutable paper plans
@@ -663,7 +665,7 @@ Immutable previews accumulate; a retention/archive policy is an explicit future
 administrative decision, not an automatic deletion of audit evidence.
 
 Local regression tests add `tests/test_gameplan.py` and Gameplan cases in
-`tests/test_canonical_postgres.py` (fixture now installs migrations 002–008).
+`tests/test_canonical_postgres.py` (fixture now installs migrations 002–009).
 They exercise actual PostgreSQL psycopg2 and pg8000 writes/reads, API auth and
 validation, split source IDs, snapshot filters/pagination, freeze/immutability,
 concurrent idempotency, expiry, database-clock kickoff rejection, and frozen
@@ -681,3 +683,524 @@ first have `Sql/setup_bb_historical_odds.sql` and
 `Sql/pipeline_ops/001_observability.sql` installed. This includes the existing
 dashboard JavaScript syntax check; no deployed browser or production
 authentication is required for offline validation.
+
+### Separate application and model releases
+
+`bash scripts/deploy.sh` remains the application build/deploy command. It uses
+`--update-env-vars` so existing model settings and other unlisted environment
+variables survive an app release. Its existing auth and Cloud Tasks queue
+configuration behavior is unchanged; review those settings before running it.
+It does not train models, select an artifact, or run database migrations.
+
+Release a model separately, using the same installed application code for
+artifact validation:
+
+```bash
+bash scripts/deploy-model.sh \
+  --project ac215-l3d-labs --region us-east1 --service market-intel \
+  --model-uri "gs://BUCKET/TRAINING_OUTPUT/model.json" \
+  --sha256 "EXPECTED_64_CHARACTER_LOWERCASE_SHA256" \
+  --strategy linear_contextual_ts \
+  --mode research
+```
+
+The script uses the current `gcloud` identity for storage and Cloud Run access.
+It downloads and checks the artifact hash, validates the selected strategy
+with the application loader, and copies it to a content-addressed release
+object in the same bucket without overwriting an existing object. An existing
+release is downloaded and hash-checked before reuse. Restrict write/delete
+access to release objects; the application currently reads by object name,
+not a generation-pinned URI, so a content-addressed name alone is not a storage
+immutability guarantee.
+
+It updates only `BETTING_AGENT_MODEL_PATH` and `BETTING_AGENT_STRATEGY`, stages
+a **no-traffic** Cloud Run revision, and prints its promotion command. It does
+not rebuild the app, alter authentication, train, or promote an artifact's
+evaluation status. The runtime needs object-read permission. The deployed app
+must already support the selected artifact schema.
+
+Inspect the staged revision through an authorized tagged URL or revision
+testing workflow, verify authenticated `/api/v1/betting-agent/model` and paper
+recommendation behavior, then run the printed traffic command. A health check
+or 401 alone is not proof the model loaded. For rollback, route traffic to the
+previous revision; it retains the previous code and model configuration.
+`--mode research` requires a research-only artifact and keeps actionable
+recommendations blocked. `--mode approved-paper` requires the existing loader's
+promotion checks to pass; it does not override them or enable real wagers.
+Both current trained artifacts remain research-only.
+
+### Weekly risk-aware paper betting agent
+
+The weekly agent is a separate, authenticated research/paper workflow; it does
+not alter Gameplan's existing $1 plan semantics. The API accepts only moneyline
+and spread paper rows. Its learned action space is abstention or 1–5 integer
+$1 units per opportunity. This finite action bound is **not a risk guarantee**;
+the model remains an initial research prototype. A human
+must explicitly approve paper intent. The execution provider is unset and all
+real execution is blocked. Approvals create immutable audit records; they do not
+place orders or call a provider.
+
+Every owner has one $100 portfolio across daily refreshes. The independent
+serving gate recomputes proposed exposure together with existing unsettled
+commitments over the rolling next seven days. It only approves when estimated
+95% weekly CVaR is no more than $30; this is a model-based risk threshold, **not
+a hard maximum-loss guarantee**. If existing or proposed exposure breaches the
+estimate, no new bets are approved; otherwise the gate can reduce a proposed
+quantity to an affordable, risk-eligible integer. Current commitments reserve bankroll. A
+sampled contest outcome is shared across its moneyline/spread/book rows;
+different contests are approximated as independent, and CVaR remains an
+estimate. The UI presents these limitations and portfolio results separately
+from saved Gameplan plans.
+
+All routes below require the existing Google verified-email team allowlist:
+
+* `GET /api/v1/betting-agent/model` — model status and promotion-gate evidence.
+* `POST /api/v1/betting-agent/recommendations` — a bounded next-seven-day
+  preview with an idempotency key.
+* `GET /api/v1/betting-agent/recommendations/{id}` — owner-scoped immutable
+  recommendation.
+* `POST /api/v1/betting-agent/recommendations/{id}/approve` — selected
+  recommendation row keys, a unique idempotency key, and explicit
+  `confirm_paper_only: true`.
+* `GET /api/v1/betting-agent/portfolios/{id}/results` — reserved/settled
+  bankroll, pending or unresolved outcomes, and provenance.
+
+Recommendations and approvals are immutable and idempotent. Approval rechecks
+quote identity, kickoff, bankroll, rolling risk, and duplicate exposure within
+the database transaction; only server-frozen, risk-approved quantities can be
+selected. A changed gate rejects approval rather than silently resizing it.
+Client requests contain row keys, not quantities. An
+unresolved prior result blocks subsequent approvals rather than being treated
+as a win, loss, or zero. Final-score revisions cannot settle a bet before
+kickoff. The source mapping and revision are returned with settlement results.
+
+**Manual database prerequisite; not applied by deployment:** after explicit
+administrative approval, apply
+[`009_weekly_betting_agent.sql`](../Sql/market_intel/009_weekly_betting_agent.sql)
+only to the intended environment, after 001–008. The migration creates
+append-only portfolio, recommendation, approval, and paper-bet tables. Grant
+the API runtime role only `SELECT, INSERT` on these four tables and retain its
+pre-existing read access to canonical contests, quote history, and
+`contest_scores_at(timestamptz)`. Do not grant UPDATE, DELETE, TRUNCATE,
+ownership, or trigger-management rights. This task did not apply the migration
+to production or modify any deployed Cloud Run service.
+
+#### Training, evidence, and promotion
+
+The forecast layer uses chronological score-margin-only history with a
+24-hour completion guard, followed by chronological probability calibration.
+The CFB regression CSV is not used as a pregame input because its numeric
+features contain same-game statistics. Historical final scores are available
+only as current revisions, so this dataset is explicitly
+`current_revision_backtest`, **not** a point-in-time historical score-vintage
+backtest. The immutable snapshot excludes unresolved/ineligible mappings.
+Models that fail calibration, held-out sample/week, observed or modeled CVaR,
+training-risk uncertainty, benchmark, or week-block uncertainty gates remain
+research-only and cannot be served for approval.
+
+For reproducible CPU training, `weekly_training` defaults to seed `42` and
+3,000 Q-learning episodes and trains the linear contextual Thompson-sampling
+challenger alongside the legacy policy. Its artifact records the source-dataset SHA-256,
+image digest, model-data SHA-256, Python/NumPy versions, seed, episodes, vintage
+policy, calibration/probability metrics, RL and EV evaluation, week-block
+uncertainty, exceedances, drawdown, and promotion gates. `weekly_agent_pipeline.py`
+compiles validate → train → verify components against a SHA-pinned image.
+Evaluation splits on unique canonical contests, so all quotes and markets for a
+contest stay together. The current benchmark, EV allocator, Q-learning matched
+selector, and contextual challenger receive the same quote opportunities and
+the same independent $100 bankroll, 1–5 unit allocator, shared contest-outcome
+scenarios, and estimated weekly CVaR95 ≤ $30 gate. The legacy Q-learning unit
+size remains a separate `q_learning` reference; `q_learning_matched` uses the
+Q policy only as a selector and receives the common unit allocator. Incompatible
+legacy two-action policies are blocked from serving, not translated.
+The bounded training CustomJob uses one `n1-standard-2` worker, one-hour
+timeouts, no retries, and Vertex AI Experiments for tracking (no W&B upload).
+For a future approved run, the exporter reads the canonical score/quote views
+in a repeatable read-only database transaction and writes a generation-protected
+immutable GCS object:
+
+```bash
+uv run python scripts/export_weekly_agent_dataset.py \
+  --credentials-file "$GOOGLE_APPLICATION_CREDENTIALS"
+uv run python -m market_intelligence.weekly_training validate \
+  --input-uri "$DATASET_URI" --output-uri "$VALIDATION_REPORT_URI"
+uv run python -m market_intelligence.weekly_training train \
+  --input-uri "$DATASET_URI" --output-uri "$MODEL_URI" \
+  --validation-report-uri "$VALIDATION_REPORT_URI" --seed 42 --episodes 3000
+uv run python -m market_intelligence.weekly_training verify \
+  --model-uri "$MODEL_URI" --output-uri "$VERIFICATION_URI"
+```
+
+#### Linear contextual Thompson-sampling challenger
+
+The challenger is a separate `linear_contextual_ts` strategy artifact; it does
+not replace Q-learning. Configure an API instance with
+`BETTING_AGENT_STRATEGY=linear_contextual_ts` to select it explicitly. The
+default remains `q_learning`. The API validates the strategy ID, version,
+artifact schema, feature/scaler declaration, finite posterior matrices, and
+positive-definite regularized precision matrices. Missing or incompatible
+challenger artifacts fail closed and never fall back to Q-learning. Until a
+strategy-specific artifact and all its gates are promotable, recommendations
+remain blocked/research-only. Paper preview selection uses posterior means
+deterministically (no serving exploration); approval still requires manual
+confirmation and cannot submit a real wager.
+
+At each fresh pregame quote/book/market opportunity, posterior sampling in
+offline evaluation selects `home`, `away`, or `abstain`. Features are bounded
+and normalized from the quote-time forecast margin, calibrated side
+probability, de-vigged market probability (or the selected side's implied
+probability if its opposite quote is unavailable), expected net value,
+logarithmic win payout, side, market, and push probability. No final score,
+settled outcome, future quote, or postgame feature enters the context. The
+artifact records the exact feature schema and fixed scalers. It uses a
+regularized Gaussian linear reward model with a zero-mean isotropic prior and
+market-implied heteroskedastic observation-variance weighting. Betting returns
+are unbounded and heteroskedastic in principle; this finite-variance Gaussian
+approximation is only a research model, not a calibrated generative law or a
+risk guarantee. Numerical matrices are checked for finiteness and positive
+definiteness before serving.
+
+The reward is the settled net return per $1 unit (`-1` loss, `0` push, and the
+American-odds net profit for a win), not correctness. Offline training is
+explicitly **full-information outcome-assisted**: after a canonical contest
+settles, both quoted sides' valid outcomes can update their side reward
+posteriors. This is not a logged-bandit dataset and makes no IPS/OPE claim
+without action propensities. Updates are released only at kickoff plus the
+24-hour completion guard and are processed before a later quote cutoff; no
+future labels are used. Multiple books and markets for one contest share one
+fractional information weight during posterior updates and one sampled contest
+outcome in portfolio risk scenarios.
+
+Side selection and stake sizing are intentionally separate. The challenger
+selects a side or abstains; the common independent allocator then proposes
+between one and five $1 units under each strategy's own $100 bankroll and
+the same estimated 95% CVaR ≤ $30 gate. The matched Q-learning comparison
+uses the Q policy only for bet/abstain selection and the same allocator. The
+legacy `q_learning` metric still reflects Q's learned unit-size action and is
+reported separately, not conflated with a matched-selector comparison.
+Promotion evidence additionally requires at least 200 unique held-out contests,
+200 opportunities, 12 weeks, positive net and week-block lower bound, beating
+both matched Q-learning and EV allocation, observed **and** modeled CVaR within
+budget, bounded training-posterior uncertainty, and an untouched temporal
+holdout. Since current historical scores are revised in place, the existing
+`current_revision_backtest` cannot satisfy the untouched-data gate; the
+challenger therefore remains `research_only` even if its backtest metrics
+improve. Vertex Experiment metrics are named
+`heldout/linear_contextual_ts/<metric>` and
+`promotion/linear_contextual_ts/<gate>` for the fresh run.
+
+Treat these as research commands, not deployment instructions: a verified
+artifact is not automatically promotable, and `BETTING_AGENT_MODEL_PATH` must
+not point at research-only output. The current immutable cloud dataset is
+`gs://mega-pipeline-l3d-bucket/weekly-risk-agent/datasets/20261111T053040Z-c6712ec0886105cb.json`
+(SHA-256 `c6712ec0886105cb98b68f1f7b2b845af4f4457c5b963909af6e5b9dd204b4a6`;
+export-query SHA-256
+`42e0806ea99d8d0a1e5fa32e22b0aed46350dc494aef70b473ddeca3c6f47e82`).
+The pushed training image is
+`us-east1-docker.pkg.dev/ac215-l3d-labs/market-intel/market-intel@sha256:6b01c08fd827debe82550c0e230694d0f86719e3f861f9849e60cad61389d20f`.
+The local research model SHA-256 is
+`7a3574bb0cd280b3757b3028b8679c812ab42a8639e5034758d428b90a0bdab5`;
+its training-data hash is
+`941998e4dd3235bc59c604fc00f3334e79ee5fb5ce15d90ef238a7d5013aff8f`.
+The local model did **not** pass its calibration/promotion gates. Its
+week-block uncertainty included zero; the observed local Q-learning result
+does not support a profitability claim.
+
+These image/model hashes and local evaluation numbers describe the initial
+preflight, before subsequent fixes to bankroll accounting and Q-learning's
+next-opportunity transition and this multi-unit change. They do not validate the current source revision.
+Rebuild the image, retrain, and repeat verification before using any artifact;
+the initial artifact remains research-only.
+
+On 2026-11-11, the authorized submitter could read Cloud Quotas: the us-east1
+N1/E2 training CPU limit was 42, with 300 concurrent pipeline jobs and 1,000
+pipeline tasks allowed. No active CustomJobs or PipelineJobs were listed, but
+the allocation usage metric returned no time series, not a measured zero.
+Runtime impersonation, dataset hash, storage read/write/delete and Experiment
+access were verified. Experiment `weekly-risk-agent-paper-v1` contains
+`access-check-9dd4e99fc737`, a **preflight-only** run, not training evidence.
+Experiment initialization also created Tensorboard
+`projects/473303516748/locations/us-east1/tensorboards/8191731062838132736`.
+
+The explicitly authorized fresh retry at **2026-11-11 07:05:56 UTC** also
+failed at submission: the project permission check returned no granted
+`cloudbuild.builds.create`, `cloudbuild.builds.get`, or `cloudbuild.builds.list`
+permissions for `llm-svc-sa@ac215-l3d-labs.iam.gserviceaccount.com`, and the
+us-east1 Cloud Build create request returned HTTP **403 PERMISSION_DENIED**.
+The requested tag was
+`us-east1-docker.pkg.dev/ac215-l3d-labs/market-intel/market-intel:weekly-paper-multiunit-20261111t070556z`;
+the current-source archive was 374,632 bytes and its generation-protected
+upload was deleted after rejection. The default build service-account lookup
+also returned 403, so **no build-worker execution identity can be established**;
+this is a submitter/project permission blocker, not an observed worker failure.
+The current weekly-agent and training test suites passed **20 tests**.
+
+At that failed attempt there was **no build ID or fresh image digest**, and no
+new training evidence. The launcher was not run against the stale image, and
+no new pipeline was compiled without a successful fresh digest. Attempt evidence, including
+source-file hashes and the actual API responses, is saved in the session's
+`files/weekly-rl/build-attempt-20261111T070556Z.json`.
+This historical permission blocker was resolved in the verified retry below.
+Existing preflight runs are not training evidence; the older image and local
+model remain stale and research-only.
+No IAM writes, quota changes, migration, or serving deployment were performed.
+
+#### Verified cloud execution — 2026-11-11
+
+Using the same authorized submitter
+`llm-svc-sa@ac215-l3d-labs.iam.gserviceaccount.com`, Cloud Build
+`0594f449-a096-424d-be65-9345e8d661a7` succeeded. The initial pipeline's training
+job `1012869218154053632` then failed with an actual worker traceback:
+`weekly_training.py:108` passed an `Experiment` object to `aiplatform.init`,
+ending in `TypeError: expected string or bytes-like object, got 'Experiment'`.
+The narrow fix passes the existing experiment's **name**, not its object.
+Launcher fixes also supply the authorized staging bucket, generate lowercase
+Vertex IDs, and report the configured pipeline root without accessing the
+SDK's nonexistent `PipelineJob.pipeline_root` property.
+
+The corrected training image was rebuilt successfully as Cloud Build
+`a10fb182-784a-484e-8666-d63bec4574dc` (20-minute build timeout), using the
+platform-selected build worker `473303516748-compute@developer.gserviceaccount.com`.
+Its pinned URI is
+`us-east1-docker.pkg.dev/ac215-l3d-labs/market-intel/market-intel@sha256:c8a36399840f224d4761094e75d6856968200c7e3d41b6d0ed41284f75760e6a`.
+The separately approved small-step pipeline
+`weekly-risk-agent-20261111t072931z-a7a7b76f-pipeline` reached
+**PIPELINE_STATE_SUCCEEDED**; validate, train, and verify all succeeded.
+Its training CustomJob `6372434249701654528` independently reports
+**JOB_STATE_SUCCEEDED**. It ran with runtime identity
+`market-intel-runtime-648@ac215-l3d-labs.iam.gserviceaccount.com`,
+seed **42**, and **3,000 episodes**, without a duplicate submission.
+
+The exact standalone CustomJob request remains blocked:
+**400 `Machine type "n1-standard-2" is not supported.`**
+No larger/different worker was substituted. A different standalone machine
+requires separate approval; successful pipeline training is not evidence that
+the unsupported standalone request succeeded.
+
+Experiment `weekly-risk-agent-paper-v1` contains the actual training run
+`pipeline-20261111t072931z-a7a7b76f-pipeline`, with verified dataset/image
+parameters and heldout metrics:
+
+| Strategy | Net profit (paper units) | Maximum drawdown | Observed weekly CVaR95 loss |
+| --- | ---: | ---: | ---: |
+| Q-learning | -166.740787 | 180.219115 | 41.369034 |
+| EV allocator | -272.773291 | 380.034477 | 88.545455 |
+| Current benchmark | -52.451400 | 82.416166 | 27.510368 |
+| Abstain | 0 | 0 | 0 |
+
+Downloaded artifact hashes were independently verified against pipeline
+verification and validation outputs:
+
+- Frozen dataset SHA-256:
+  `c6712ec0886105cb98b68f1f7b2b845af4f4457c5b963909af6e5b9dd204b4a6`.
+- Model SHA-256:
+  `0cb5c771c0fb8dbdbfda0ab18034f2876aa60de91a12ea45eac13b50910aca4b`.
+- Training-data SHA-256:
+  `b9fd78328e95537a500b16d4a2d8e4bac5941e384b4d4d5ac96a89f6c9d3f27d`.
+- Verification artifact SHA-256:
+  `325218f484bfd7dbe76c4ae071d46127c7364709aa9469b47d747536a5706af5`.
+
+The model is **research_only**, not promoted. Calibration, positive RL net
+profit, and positive week-block lower-confidence-bound gates failed.
+Sample-size, estimated weekly CVaR budget, and RL-versus-EV gates passed.
+The current-revision backtest contains **32 heldout weeks / 2,555 rows**;
+these negative results are not a profitability claim.
+Focused training, betting-agent, and launcher regressions passed **35 tests**.
+Exact worker logs, terminal job responses, Experiment metrics, and artifact
+hashes are preserved in the session's `files/weekly-rl/`, including
+`worker-traceback-1012869218154053632.json` and
+`verified-execution-20261111t072931z.json`.
+No new Tensorboard, IAM write, quota change, production migration, serving
+deployment, or commit was performed.
+
+For an eventual **isolated demo service only**, use the pinned image digest and
+explicitly approved IAM, verify an authenticated model/status response and
+paper-only route behavior, and keep the provider unset. Roll back by routing
+that isolated service to its previous immutable image revision and unsetting
+`BETTING_AGENT_MODEL_PATH`; leave immutable portfolio/audit records and schema
+untouched. No production service replacement, database migration, or deployment
+is authorized by this documentation.
+
+```
+uv run python scripts/run_weekly_agent_vertex.py \
+  --project ac215-l3d-labs \
+  --region us-east1 \
+  --bucket mega-pipeline-l3d-bucket \
+  --credentials-file "$GOOGLE_APPLICATION_CREDENTIALS" \
+  --runtime-service-account "market-intel-runtime-648@ac215-l3d-labs.iam.gserviceaccount.com" \
+  --dataset-uri "$DATASET_URI" \
+  --image-uri "$IMAGE_URI" \
+  --pipeline-spec "$PIPELINE_SPEC" \
+  --seed 42 \
+  --episodes 3000 \
+  --run both
+```
+
+### Authorized rollout attempt — 2026-11-11 18:35 UTC
+
+**Staging was attempted and denied by Cloud Run authorization.** The authorized
+submitter `llm-svc-sa@ac215-l3d-labs.iam.gserviceaccount.com` submitted an
+image-only `gcloud run services update` using the approved immutable digest
+below, `--no-traffic`, and staging tag `weekly-agent-20261111`. The exact failure:
+
+```text
+PERMISSION_DENIED: Permission 'run.services.update' denied on resource
+'namespaces/ac215-l3d-labs/services/market-intel' (or resource may not exist).
+```
+
+No new revision or tag was created, and no traffic shift was attempted.
+Production remains **`market-intel-00014-qsh`, 100%**, image
+`us-east1-docker.pkg.dev/ac215-l3d-labs/market-intel/market-intel:ee2e0b0`
+(previously verified digest
+`sha256:3efc3ca540c3cfc7725c542cde9d228ee9285fcd77cef4fd8c4c64187a1432c0`).
+Service Ready/ConfigurationsReady/RoutesReady conditions remain true.
+Post-attempt fingerprints confirm unchanged runtime specification excluding
+image, environment/secret references, resources, task URLs, and template/service
+annotations; the image also remains unchanged. No IAM or SQL writes occurred.
+
+Fresh checks at `https://market-intel-473303516748.us-east1.run.app` used a
+legitimate ID token issued directly from the authorized submitter key, without
+impersonation: `/health` **200** (`{"status":"ok"}`), `/` **200**,
+`/api/v1/betting-agent/model` **404**, `/api/v1/gameday/games` **401**, and
+`/weekly-agent` **404**. The five existing dashboard tabs remain present;
+the weekly-agent UI is not deployed. Without IAM authentication, health is
+**403**. Existing-production ERROR+ logs over the five-minute query window
+returned zero entries. No staged revision exists to validate startup or new routes.
+
+Cloud Run IAM authentication does not establish application-user authentication.
+The existing user credential requires interactive reauthentication, has no
+cached user ID token, and its earlier ID-token audience did not match the app
+client. No authenticated analyst-data success or production inference is claimed.
+`BETTING_AGENT_*` remains absent; the default model artifact stays unset.
+Q and contextual TS remain research-only; no promotion, training, live wagers,
+migration, rebuild, or commit occurred. The previous **123 passed** test result
+is retained; only deployment documentation changed.
+
+The administrator's EXECUTE grant and migration 001–009 table checks were
+already verified. Preexisting elevated database privileges are a separate
+operator concern, **not this rollout's gate**. The actual blocker is the
+submitter's denied `run.services.update`; an authorized operator must resolve
+that permission or perform the approved rollout. No other identity was used
+to bypass the denial. Rollback was unnecessary because production did not change.
+Session evidence: `rollout-baseline-20261111.json` and
+`rollout-attempt-20261111.json` in `files/weekly-rl/deployment/`.
+
+### Historical deployment attempt — 2026-11-11 18:21 UTC (superseded above)
+
+**Built successfully; deployment blocked before staging or traffic changes.**
+Fresh Cloud Build `4c63305c-abc7-4879-af32-5609233e0c33` used the current
+dirty working tree (including the weekly paper selector and contextual-TS UI),
+`E2_MEDIUM`, and a 1,200-second build timeout. Its verified immutable image is:
+
+```text
+us-east1-docker.pkg.dev/ac215-l3d-labs/market-intel/market-intel@sha256:2807fb4e787a6c5eb5f7752bf6dd4d7de6dad192ced82c90b60af7ffd9b8beb7
+```
+
+The focused betting-agent, weekly-agent/training/Vertex, Gameplan, Gameday,
+dashboard, and API regression suites passed: **123 passed**, exit code 0.
+Read-only production catalog checks, authenticated as the impersonated runtime
+database role, found all migration 001–009 tables, including all four
+`betting_agent_*` tables, with runtime table privileges and required view access.
+However, the runtime lacks `EXECUTE` on
+`market_intel.gameplan_lock_sources()`, which Gameplan saving actually calls.
+An authorized database administrator must review and execute, in `bettor_db`:
+
+```sql
+GRANT EXECUTE ON FUNCTION market_intel.gameplan_lock_sources()
+TO "market-intel-runtime-648@ac215-l3d-labs.iam";
+```
+
+No SQL migration, grant, IAM, environment, secret, resource, or traffic changes
+were applied. Do not shift traffic until this prerequisite has been rechecked,
+then stage the immutable image with no traffic and verify that revision.
+No new revision was created; production remains
+`market-intel-00014-qsh` at **100%**, image digest
+`sha256:3efc3ca540c3cfc7725c542cde9d228ee9285fcd77cef4fd8c4c64187a1432c0`.
+The existing service retains its runtime service account, 1 CPU / 512 MiB,
+environment, IAM-only access, and other settings.
+
+Baseline checks at
+`https://market-intel-473303516748.us-east1.run.app` used a legitimate
+runtime-service-account Cloud Run IAM OIDC token in
+`X-Serverless-Authorization`: `/health`, `/api/v1/config`, and `/` returned 200;
+the dashboard contains Gamechat, Gameday, Gameplan, Gamehut, and Gameadmin.
+Missing application login returned 401, not 500, for Gameday, Gameplan,
+Gamehut, and pipeline APIs; an invalid application bearer also returned 401.
+The **old revision** returns 404 for `/api/v1/betting-agent/model`, so the new
+weekly feature is **not deployed**. Without Cloud Run IAM credentials,
+`/health` returns the expected infrastructure 403.
+
+The existing user ID token has the wrong audience for this application's
+Google sign-in client. No authenticated analyst-data success or browser login
+is claimed; service-account IAM tokens do not substitute for an allowlisted
+Google user login. No new-revision startup/model logs exist because staging was
+blocked. The current service has no `BETTING_AGENT_*` model environment, and
+the new source's model loader returns `blocked` with
+`BETTING_AGENT_MODEL_PATH is unset; paper recommendations abstain.`
+Both Q and contextual TS remain research-only; no artifact was promoted,
+no training was run, and real wagering remains disabled.
+
+Rollback command for a later deployment, if needed (not executed here):
+
+```bash
+gcloud run services update-traffic market-intel \
+  --project ac215-l3d-labs --region us-east1 \
+  --to-revisions market-intel-00014-qsh=100
+```
+
+Verified JSON evidence and the build-source hash manifest are under the
+requested session artifact directory `files/weekly-rl/deployment/`.
+
+### Contextual Thompson-sampling comparison — 2026-11-11
+
+The approved fresh Cloud Build `3580b46b-c4c2-4b2f-a14b-b613d123d30a`
+succeeded. The bounded Vertex pipeline
+`weekly-risk-agent-pipeline-20261111t174757z-5323a2f0-pipeline` reached
+`PIPELINE_STATE_SUCCEEDED`; its `weekly-risk-agent-paper-v1` Experiment run
+`pipeline-20261111t174757z-5323a2f0-pipeline` is `COMPLETE`. No standalone
+CustomJob was submitted. The pipeline used the current-revision dataset
+`gs://mega-pipeline-l3d-bucket/weekly-risk-agent/datasets/20261111T053040Z-c6712ec0886105cb.json`.
+
+The immutable image is
+`us-east1-docker.pkg.dev/ac215-l3d-labs/market-intel/market-intel@sha256:71287004ee3ff85bb6fd231eefbc642f5d8517d69fcb7317f61bc122aec82dd9`.
+The verified model SHA-256 is
+`3e30e32d91a7eb62b3b02718e2870780aa428fdc0f4f97dd9903f219af9f02dc`,
+the training-data SHA-256 is
+`36b1b3a28356b477fdf75035f0f2587e70da396235f110c5b8c40984c8d5f075`,
+and the source-dataset SHA-256 is
+`c6712ec0886105cb98b68f1f7b2b845af4f4457c5b963909af6e5b9dd204b4a6`.
+An independent local verification of the downloaded artifact reproduced its
+model and source-dataset hashes and confirmed its `research_only` status.
+
+The heldout slice contains 32 weeks, 1,335 canonical contests, and 2,555 quote
+rows. The contextual TS, matched Q selector, EV selector, and current benchmark
+share the quote opportunities, contest outcomes, independent $100 bankroll,
+1–5 unit allocator, and modeled $30 weekly CVaR95 limit. The legacy Q-learning
+row retains its learned sizing and is reported separately.
+
+| Strategy | Net paper P&L | Modeled CVaR95 loss | Observed weekly CVaR95 loss | Week-block 95% lower bound |
+| --- | ---: | ---: | ---: | ---: |
+| Linear contextual TS | -$87.33 | $30.00 | $45.71 | -$11.50 |
+| Matched Q selector | -$146.97 | $29.98 | $48.00 | -$12.66 |
+| EV allocator | -$272.77 | $29.96 | $88.55 | -$23.34 |
+| Current benchmark | $36.51 | $29.98 | $40.73 | -$5.09 |
+| Legacy Q-learning (learned sizing) | -$166.74 | $29.99 | $41.37 | -$11.24 |
+
+The training posterior reward standard deviation was 0.0801 on average and
+0.3532 at maximum; its training-risk uncertainty gate passed. TS beat both
+matched selectors in this backtest, but its net P&L was negative, observed
+CVaR95 exceeded the $30 limit, its week-block lower bound was negative,
+calibration failed, and the data-vintage gate confirmed there is no untouched
+temporal test set. The artifact therefore remains **research-only**; these
+historical comparisons are not evidence of future profitability and do not
+authorize promotion, live exploration, or wager execution. The detailed
+pipeline and Experiment evidence is retained in the session artifacts under
+`files/weekly-rl/bandit/`.
+
+```
+bash scripts/deploy-model.sh \
+  --model-uri "gs://BUCKET/PATH/model.json" \
+  --sha256 "EXPECTED_SHA256" \
+  --strategy linear_contextual_ts \
+  --mode research
+```

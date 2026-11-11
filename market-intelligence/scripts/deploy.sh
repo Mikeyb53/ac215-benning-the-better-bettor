@@ -72,7 +72,7 @@ gcloud run deploy "${SERVICE}" \
   --image "${IMAGE}" \
   --service-account "${RUNTIME_SA}" \
   --add-cloudsql-instances "${CLOUD_SQL_INSTANCE}" \
-  --set-env-vars "${ENV_VARS}" \
+  --update-env-vars "${ENV_VARS}" \
   "${AUTH_FLAG}"
 
 # Bound Cloud Tasks retries; the worker marks the report failed on the last attempt.

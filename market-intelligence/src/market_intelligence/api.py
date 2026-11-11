@@ -248,6 +248,7 @@ def create_app(
     gameday_repository: GamedayRepository | None = None,
     game_replay_repository: GameReplayRepository | None = None,
     gameplan_repository=None,
+    betting_agent_repository=None,
     token_verifier: TokenVerifier = verify_google_id_token,
 ) -> FastAPI:
     runtime_settings = settings or Settings.from_env()
@@ -328,8 +329,12 @@ def create_app(
     app.state.gameday_repository = gameday_repository
     app.state.game_replay_repository = game_replay_repository
     app.state.gameplan_repository = gameplan_repository
+    app.state.betting_agent_repository = betting_agent_repository
 
     from market_intelligence.gameplan import GameplanRepository, install_routes
+    from market_intelligence.betting_agent import (
+        BettingAgentRepository, install_routes as install_betting_agent_routes,
+    )
 
     def gameplan_store():
         if app.state.gameplan_repository is None:
@@ -338,11 +343,23 @@ def create_app(
 
     install_routes(app, gameplan_store)
 
+    def betting_agent_store():
+        if app.state.betting_agent_repository is None:
+            database = app.state.database
+            if database is None:
+                database = Database(runtime_settings)
+                app.state.database = database
+            app.state.betting_agent_repository = BettingAgentRepository(database)
+        return app.state.betting_agent_repository
+
+    install_betting_agent_routes(app, betting_agent_store, gameplan_store)
+
     @app.middleware("http")
     async def private_pipeline_responses(request: Request, call_next):
         response = await call_next(request)
         if request.url.path.startswith(
-            ("/api/v1/pipelines/", "/api/v1/gameday/", "/api/v1/gamereplay/", "/api/v1/gameplan/")
+            ("/api/v1/pipelines/", "/api/v1/gameday/", "/api/v1/gamereplay/",
+             "/api/v1/gameplan/", "/api/v1/betting-agent/")
         ):
             response.headers["Cache-Control"] = "no-store"
         return response
