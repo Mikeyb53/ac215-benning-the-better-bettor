@@ -87,6 +87,8 @@ What changed moving from Compose to Cloud Run:
 - **The model.** The regression service loads whatever the pipeline last promoted to `gs://bettor-project-ml/production/`, rather than a model file baked into the image.
 - **Security.** The ETL and regression services accept calls only from the orchestrator's service account (Google ID tokens). API keys and the access code live in Secret Manager.
 
+From a functionality perspective, Milestone 3 adds the opportunity for users to view a prioritized list of the week's college football betting opportunities (versus one individual matchup), accompanied by suggested individual bets.  In addition, Milestone 3 enables tracking of betting outcomes from week to week.
+
 ## 3. Model Training with Weights & Biases on Vertex AI
 
 The Milestone 2 model was trained in a Jupyter notebook. For Milestone 3, that notebook became a script, `train.py`, packaged in a container (`cfb-predictor/src/model_training/`) that runs the same way on a laptop, as a Vertex AI custom job, or as a step of the pipeline.
