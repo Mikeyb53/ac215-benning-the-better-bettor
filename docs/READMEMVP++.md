@@ -361,14 +361,14 @@ proxy on `127.0.0.1:5433`.
    ```
 
    Then select `bettor_db` in Studio and run
-   [`Sql/setup_bb_historical_odds.sql`](./Sql/setup_bb_historical_odds.sql)
+   [`Sql/setup_bb_historical_odds.sql`](../Sql/setup_bb_historical_odds.sql)
    to create the `game_tracker` schema and tables. If the database or schema
    already exists, do not rerun the `CREATE DATABASE` statement; run the setup
    script only once for an empty database because its table creation statements
    are not idempotent.
 
    For an existing database, run
-   [`Sql/update_game_split_category.sql`](./Sql/update_game_split_category.sql)
+   [`Sql/update_game_split_category.sql`](../Sql/update_game_split_category.sql)
    to refresh the generated split flag on `game_tracker.games`. It classifies
    games from June 6, 2020 through 2023 as `TRAIN`, 2024–2025 as `VALIDATION`,
    and 2026 as `TEST`; earlier games and other years are `OTHER`.

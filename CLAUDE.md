@@ -22,7 +22,7 @@ They do not import each other.
   injury signals, Vertex AI RAG Engine for cited Q&A, Cloud Tasks for async processing, Google Identity
   allowlisted dashboard. Design doc: `docs/market-intelligence-mvp.md`.
 - **`Sql/`** — Postgres schemas/migrations for the odds DB (`market_intel/`, `pipeline_ops/` observability tables).
-- `READMEMVP++.md`, `Betting101.md` — longer-term vision (multi-agent system) and domain background.
+- `docs/READMEMVP++.md`, `docs/Betting101.md` — longer-term vision (multi-agent system) and domain background.
 
 ## cfb-predictor architecture
 
