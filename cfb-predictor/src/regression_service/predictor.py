@@ -3,6 +3,7 @@ and a plot of probabalistic scores based on a monte carlo simulation.
 """
 
 import os
+import zlib
 import numpy as np
 import pandas as pd
 import joblib
@@ -25,6 +26,9 @@ class NotEnoughGames(ValueError):
 
 
 def team_prediction_builder(df: pd.DataFrame, team: str, opponent: str, n_samples: int = 500):
+    # Seeded per matchup (like the backtest's generator), so the same game and data always give
+    # the same prediction: /week and a later /predict agree, and results can be reproduced.
+    rng = np.random.default_rng(zlib.crc32(f"{team}|{opponent}".encode()))
     # 'df' is the merged output of the downloads from collegefootballdata.com (for the current year only):
     exclude_cols = ['GameId', 'Season', 'SeasonType', 'Week', 'Opponent',
                     'Season_metrics', 'Week_metrics', 'SeasonType_metrics', 'Conference',
@@ -54,7 +58,7 @@ def team_prediction_builder(df: pd.DataFrame, team: str, opponent: str, n_sample
             pdf = norm.pdf(x, m, sd)
             pdf2 = norm.pdf(x, n, sd)
             cum_pdf = cum_pdf + pdf + pdf2
-        samples = np.random.choice(len(cum_pdf), n_samples, p = (cum_pdf / cum_pdf.sum()))
+        samples = rng.choice(len(cum_pdf), n_samples, p = (cum_pdf / cum_pdf.sum()))
         team_model_inputs[feature] = x[samples]
 
     # Load GB Predictor:
