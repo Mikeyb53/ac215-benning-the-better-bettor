@@ -348,6 +348,7 @@ $("planbtn").addEventListener("click", async () => {
     }));
   } catch (err) {
     $("plannote").textContent = "Error: " + err.message; $("plan").hidden = true;
+    plan = null; $("lockrow").hidden = true;   // never lock the previous plan by mistake (a lock is final)
   } finally {
     $("planbtn").disabled = false;
   }
