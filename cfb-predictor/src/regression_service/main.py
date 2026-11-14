@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 import cloud_logging
-from predictor import build_matchup_distributions, predict_matchup
+from predictor import NotEnoughGames, build_matchup_distributions, predict_matchup
 
 cloud_logging.setup()
 class _HideHealth(logging.Filter):
@@ -87,7 +87,8 @@ def _summary(home: str, away: str, preds_h, preds_a) -> dict:
 
 @app.post("/predict", summary="Predict one game, with a plot")
 def predict(req: PredictRequest):
-    """Median scores and 50% ranges for both teams. 404 for an unknown team, 400 for a season
+    """Median scores and 50% ranges for both teams. 404 for an unknown team (or one without enough
+    FBS games yet to simulate), 400 for a season
     not in the data, 503 before the ETL has written any data."""
     df = _load_df()
     _check_season(df, req.season)
@@ -100,7 +101,10 @@ def predict(req: PredictRequest):
 
     # Lock mitigates the risk of producing multiple plots with matplotlib (a known issue)
     with _lock:
-        preds_h, preds_a, fig = build_matchup_distributions(df, req.home_team, req.away_team)
+        try:
+            preds_h, preds_a, fig = build_matchup_distributions(df, req.home_team, req.away_team)
+        except NotEnoughGames as e:
+            raise HTTPException(404, str(e))
         plot_b64 = None
         if req.include_plot:
             buf = io.BytesIO()
@@ -135,7 +139,11 @@ def predict_batch(req: BatchRequest):
             skipped.append({"home_team": g.home_team, "away_team": g.away_team,
                             "reason": f"No stats for {missing}"})
             continue
-        preds_h, preds_a = predict_matchup(df, g.home_team, g.away_team)
+        try:
+            preds_h, preds_a = predict_matchup(df, g.home_team, g.away_team)
+        except NotEnoughGames as e:
+            skipped.append({"home_team": g.home_team, "away_team": g.away_team, "reason": str(e)})
+            continue
         predictions.append(_summary(g.home_team, g.away_team, preds_h, preds_a))
     seconds = round(time.monotonic() - started, 1)
     cloud_logging.event(log, "batch_predicted", f"predicted {len(predictions)} games in {seconds}s, skipped {len(skipped)}",
