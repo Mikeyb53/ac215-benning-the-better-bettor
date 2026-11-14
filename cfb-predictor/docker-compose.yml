@@ -12,6 +12,8 @@ services:
       - CFBD_API_KEY=${CFBD_API_KEY}
     volumes:
       - cfb_data:/app/data          # ETL writes complete_df.csv here
+    ports:
+      - "127.0.0.1:8001:8001"   # optional: API docs at http://localhost:8001/docs (this machine only)
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
       interval: 5s
@@ -24,6 +26,8 @@ services:
       - DATA_PATH=/app/data/complete_df.csv
     volumes:
       - cfb_data:/app/data:ro       # regression reads the same CSV
+    ports:
+      - "127.0.0.1:8002:8002"   # optional: API docs at http://localhost:8002/docs (this machine only)
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
       interval: 5s
