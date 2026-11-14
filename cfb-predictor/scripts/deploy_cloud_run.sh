@@ -65,13 +65,18 @@ if wanted bettor-orchestrator; then
     gcloud run services add-iam-policy-binding "$service" --project="$PROJECT_ID" --region="$REGION" \
       --member="serviceAccount:$(account bettor-orchestrator)" --role=roles/run.invoker > /dev/null
   done
+  SECRETS="ANTHROPIC_API_KEY=anthropic-api-key:latest,ACCESS_CODE=app-access-code:latest"
+  # Optional: recent team news in the matchup analysis (app/news.py), if setup stored an Exa key
+  if gcloud secrets describe exa-api-key --project="$PROJECT_ID" > /dev/null 2>&1; then
+    SECRETS+=",EXA_API_KEY=exa-api-key:latest"
+  fi
   # --max-instances=1: the vector store lives in this one process (see app/vectorstore.py).
   # An empty QDRANT_URL selects that embedded store.
   gcloud run deploy bettor-orchestrator "${COMMON[@]}" --image="$(image bettor-orchestrator)" --port=8000 \
     --allow-unauthenticated --service-account="$(account bettor-orchestrator)" \
     --memory=2Gi --cpu=2 --max-instances=1 \
     --set-env-vars="LOG_FORMAT=json,QDRANT_URL=,SERVICE_AUTH=true,ETL_URL=${ETL_URL},REGRESSION_URL=${REGRESSION_URL},GCS_BUCKET=${PLANS_BUCKET},ANTHROPIC_MODEL=${ANTHROPIC_MODEL},DATA_DIR=/app/data,CALIBRATION_PATH=/app/production/calibration.json" \
-    --set-secrets=ANTHROPIC_API_KEY=anthropic-api-key:latest,ACCESS_CODE=app-access-code:latest \
+    --set-secrets="$SECRETS" \
     --add-volume="${DATA_VOLUME},readonly=true" --add-volume-mount=volume=data,mount-path=/app/data \
     --add-volume="$PRODUCTION_VOLUME" --add-volume-mount=volume=production,mount-path=/app/production
 fi

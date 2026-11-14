@@ -71,6 +71,33 @@ class RegressionServiceTests(unittest.TestCase):
         self.assertNotIn("plot_png_base64", result["predictions"][0])
         self.assertEqual(result["skipped"][0]["away_team"], "Unknown U")
 
+    def test_predict_batch_skips_games_without_opponent_data(self):
+        # Early season: Arkansas's only game was against an FCS team, which has no row in the data,
+        # so there's nothing to pair with Alabama's games. That game is skipped, not a 500.
+        frame = pd.DataFrame({
+            "Team": ["Alabama", "Georgia", "Arkansas"],
+            "GameId": [2, 2, 1],
+            "Season": [2026, 2026, 2026],
+            "yards": [400.0, 350.0, 300.0],
+            "turnovers": [1.0, 2.0, 0.0],
+        })
+        request = main.BatchRequest(season=2026, games=[
+            {"home_team": "Alabama", "away_team": "Arkansas"},
+            {"home_team": "Alabama", "away_team": "Georgia"},
+        ])
+        model = Mock()
+        model.predict.side_effect = lambda inputs: np.full(len(inputs), 24.0)
+        with patch.object(main, "_load_df", return_value=frame), patch("predictor.load_model", return_value=model):
+            result = main.predict_batch(request)
+            with self.assertRaises(HTTPException) as raised:
+                main.predict(main.PredictRequest(home_team="Alabama", away_team="Arkansas", season=2026,
+                                                 include_plot=False))
+
+        self.assertEqual([p["away_team"] for p in result["predictions"]], ["Georgia"])
+        self.assertEqual(result["skipped"][0]["away_team"], "Arkansas")
+        self.assertIn("Arkansas", result["skipped"][0]["reason"])
+        self.assertEqual(raised.exception.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()
