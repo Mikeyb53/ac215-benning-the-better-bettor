@@ -88,13 +88,14 @@ def ingest(req: IngestRequest):
     """Re-scrape CFBD (refreshing complete_df.csv for the regression service)
     and return text documents for the requested teams."""
     df = _scrape(req.season)
+    # Record the version before any 404: the scrape has already rewritten complete_df.csv
+    version = _record_version(df, req.season)
     docs, unknown = build_documents(df, req.teams, req.season)
     if unknown:
         raise HTTPException(404, {
             "unknown_teams": unknown,   # maps each bad name to close matches
             "hint": "Use CFBD team names, e.g. 'Ohio State'",
         })
-    version = _record_version(df, req.season)
     for d in docs:
         d.setdefault("metadata", {})["data_version"] = version["id"]
     return {"documents": docs, "rows": len(df), "data_version": version}

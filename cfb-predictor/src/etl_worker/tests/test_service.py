@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 import unittest
 import os
 from pathlib import Path
@@ -75,12 +76,19 @@ class EtlServiceTests(unittest.TestCase):
 
     def test_ingest_rejects_unknown_teams(self):
         frame = pd.DataFrame({"Team": ["Ohio State"]})
-        with (
-            patch.object(main.etl, "scrape_me_some_data", return_value=frame),
-            patch.object(main, "build_documents", return_value=([], ["Unknown U"])),
-        ):
-            with self.assertRaises(HTTPException) as raised:
-                main.ingest(main.IngestRequest(teams=["Unknown U"]))
+        with TemporaryDirectory() as temp_dir:
+            latest = Path(temp_dir) / "data_version.json"
+            latest.write_text(json.dumps({"id": "cfbd-2026-oldhash"}))
+            with (
+                patch.object(main.etl, "scrape_me_some_data", return_value=frame),
+                patch.object(main, "build_documents", return_value=([], ["Unknown U"])),
+                patch.object(main, "MANIFEST_PATH", str(Path(temp_dir) / "manifest.jsonl")),
+                patch.object(main, "LATEST_PATH", str(latest)),
+            ):
+                with self.assertRaises(HTTPException) as raised:
+                    main.ingest(main.IngestRequest(teams=["Unknown U"]))
+            # The scrape already rewrote complete_df.csv, so its version must be recorded too
+            self.assertNotEqual(json.loads(latest.read_text())["id"], "cfbd-2026-oldhash")
         self.assertEqual(raised.exception.status_code, 404)
 
     def test_odds_maps_missing_lines_to_not_found(self):
