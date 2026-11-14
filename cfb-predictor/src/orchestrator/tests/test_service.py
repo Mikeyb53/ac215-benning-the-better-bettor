@@ -2,6 +2,7 @@ import datetime as dt
 import os
 import threading
 import unittest
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -326,6 +327,24 @@ class LockAndGradeEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.dir.cleanup)
         week = {**WEEK, "games": [{**g, "start_date": "2099-01-01T00:00:00.000Z"} for g in WEEK["games"]]}
         self.lock_request = main.LockRequest(week=week, allocation=ALLOCATION)
+
+    def test_lock_rejects_a_malformed_week_without_writing_anything(self):
+        bad_weeks = [
+            {**self.lock_request.week, "season": "../../escaped"},   # would become the storage path
+            {**self.lock_request.week, "week": "9"},
+            {**self.lock_request.week, "week": True},
+            {k: v for k, v in self.lock_request.week.items() if k != "games"},
+        ]
+        with patch.object(main, "_data_version", return_value=None):
+            for week in bad_weeks:
+                with self.assertRaises(HTTPException) as raised:
+                    main.lock_plan(main.LockRequest(week=week, allocation=ALLOCATION))
+                self.assertEqual(raised.exception.status_code, 422, week.get("season"))
+            with self.assertRaises(HTTPException) as raised:
+                main.lock_plan(main.LockRequest(week=self.lock_request.week, allocation={}))
+            self.assertEqual(raised.exception.status_code, 422)
+        self.assertEqual(storage.list_paths(""), [])
+        self.assertFalse((Path(self.dir.name).parent / "escaped").exists())
 
     async def test_lock_once_then_grade(self):
         with patch.object(main, "_data_version", return_value=None):
