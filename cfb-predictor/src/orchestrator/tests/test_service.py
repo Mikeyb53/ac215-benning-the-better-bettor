@@ -56,6 +56,18 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("RECENT NEWS - Michigan\n- (no recent news retrieved)", prompt)
         self.assertEqual(result["news"]["Ohio State"][0]["title"], "QB update")
 
+    async def test_predict_maps_upstream_http_error_to_bad_gateway(self):
+        request = httpx.Request("POST", "http://regression-service:8002/predict")
+        with patch.object(
+            main.clients,
+            "regression_predict",
+            new_callable=AsyncMock,
+            side_effect=httpx.ConnectError("offline", request=request),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                await main.predict(main.PredictRequest(home_team="Ohio State", away_team="Michigan"))
+        self.assertEqual(raised.exception.status_code, 502)
+
     async def test_predict_adds_no_home_field_points_at_a_neutral_site(self):
         response = SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")])
         margins = {}
@@ -73,18 +85,6 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
                 result = await main.predict(main.PredictRequest(home_team="Army", away_team="Navy"))
             margins[neutral] = result["betting_analysis"]["predicted_margin_home"]
         self.assertEqual(margins, {True: 7, False: 7 + config.HOME_FIELD_PTS})
-
-    async def test_predict_maps_upstream_http_error_to_bad_gateway(self):
-        request = httpx.Request("POST", "http://regression-service:8002/predict")
-        with patch.object(
-            main.clients,
-            "regression_predict",
-            new_callable=AsyncMock,
-            side_effect=httpx.ConnectError("offline", request=request),
-        ):
-            with self.assertRaises(HTTPException) as raised:
-                await main.predict(main.PredictRequest(home_team="Ohio State", away_team="Michigan"))
-        self.assertEqual(raised.exception.status_code, 502)
 
     async def test_week_predicts_and_analyzes_every_slate_game(self):
         slate = {"season": 2026, "week": 9, "games": [
