@@ -56,6 +56,28 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("RECENT NEWS - Michigan\n- (no recent news retrieved)", prompt)
         self.assertEqual(result["news"]["Ohio State"][0]["title"], "QB update")
 
+    async def test_predict_passes_upstream_404_through_with_its_message(self):
+        request = httpx.Request("GET", "http://etl-worker:8001/odds")
+        message = "No betting lines found for Michigan at Ohio St in 2026"
+        not_found = httpx.HTTPStatusError(
+            "404", request=request, response=httpx.Response(404, json={"detail": message}, request=request))
+        with (
+            patch.object(main.clients, "regression_predict", new_callable=AsyncMock,
+                         return_value={"home_score": 28, "away_score": 21}),
+            patch.object(main.clients, "etl_odds", new_callable=AsyncMock, side_effect=not_found),
+            patch.object(main.cloud_logging, "event") as event,
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                await main.predict(main.PredictRequest(home_team="Ohio St", away_team="Michigan"))
+        self.assertEqual((raised.exception.status_code, raised.exception.detail), (404, message))
+        event.assert_not_called()      # a typo is not an outage, so no upstream_error alert
+
+    def test_upstream_sign_in_failure_stays_bad_gateway(self):
+        request = httpx.Request("POST", "https://bettor-etl.run.app/slate")
+        forbidden = httpx.HTTPStatusError(
+            "403", request=request, response=httpx.Response(403, text="Forbidden", request=request))
+        self.assertEqual(main._upstream_error(forbidden).status_code, 502)
+
     async def test_predict_maps_upstream_http_error_to_bad_gateway(self):
         request = httpx.Request("POST", "http://regression-service:8002/predict")
         with patch.object(
