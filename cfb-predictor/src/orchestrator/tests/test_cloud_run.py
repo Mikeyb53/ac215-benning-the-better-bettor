@@ -75,6 +75,25 @@ class ServiceAuthTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(c.headers["authorization"], "Bearer tok")
         token.assert_called_once_with("https://etl")
 
+    async def test_calls_that_wait_on_cfbd_get_the_long_timeout(self):
+        timeouts = {}
+
+        async def fake_client(url, timeout):
+            body = {"documents": [], "games": [], "rows": 0}
+            transport = httpx.MockTransport(lambda r: (timeouts.__setitem__(r.url.path, timeout),
+                                                       httpx.Response(200, json=body))[1])
+            return httpx.AsyncClient(transport=transport)
+
+        with patch.object(clients, "_client", fake_client):
+            await clients.etl_ingest(["Ohio State"], 2026)
+            await clients.etl_refresh(2026)
+            await clients.etl_slate(2026, None)
+            await clients.etl_odds("Ohio State", "Michigan", 2026)
+        # /ingest and /refresh re-scrape CFBD; /slate makes several CFBD calls, each retried
+        for path in ("/ingest", "/refresh", "/slate"):
+            self.assertIs(timeouts[path], clients.SLATE_TIMEOUT, path)
+        self.assertIs(timeouts["/odds"], clients.TIMEOUT)
+
     def test_id_tokens_are_reused_until_they_near_expiry(self):
         clients._tokens["https://etl"] = ("cached", 9e12)
         self.addCleanup(clients._tokens.clear)
