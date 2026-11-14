@@ -66,6 +66,21 @@ printf 'NEW_CODE' | gcloud secrets versions add app-access-code --data-file=- --
 bash scripts/deploy_cloud_run.sh bettor-orchestrator
 ```
 
+## Turning on team news (Exa)
+
+The matchup analysis can add recent injury, suspension and weather news from [Exa](https://exa.ai).
+It's off until an `exa-api-key` secret exists; the deploy script passes it to the orchestrator when it does.
+
+```bash
+printf 'EXA_KEY' | gcloud secrets create exa-api-key --data-file=- --project=bettor-project
+gcloud secrets add-iam-policy-binding exa-api-key --project=bettor-project \
+  --member=serviceAccount:bettor-orchestrator@bettor-project.iam.gserviceaccount.com \
+  --role=roles/secretmanager.secretAccessor
+bash scripts/deploy_cloud_run.sh bettor-orchestrator
+```
+
+`setup_cloud_run.sh` also offers to store the key (press Enter to skip).
+
 ## Logs
 
 Each service's logs are under Cloud Run > the service > Logs, and in Cloud Logging.
