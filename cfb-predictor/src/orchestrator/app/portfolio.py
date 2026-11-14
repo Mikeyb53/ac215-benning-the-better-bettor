@@ -1,5 +1,6 @@
 """Turns the week's ranked opportunities into suggested stakes: fractional Kelly with caps.
 Like betting.py, this is deterministic math the LLM never computes."""
+import math
 import random
 
 from .betting import ml_to_decimal
@@ -45,7 +46,8 @@ def allocate(opportunities: list[dict], bankroll: float, kelly_multiplier: float
     scale = min(1.0, max_total_pct / total) if total else 1.0
     bets = []
     for o, f in picks:
-        stake = round(bankroll * f * scale)          # whole dollars
+        # Whole dollars, rounded down so a stake never exceeds its caps (1e-9 absorbs float error)
+        stake = math.floor(bankroll * f * scale + 1e-9)
         if stake < MIN_STAKE:
             continue
         bets.append({

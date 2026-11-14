@@ -169,14 +169,20 @@ class PortfolioTests(unittest.TestCase):
         plan = portfolio.allocate([self.opp(1, 0.70), self.opp(2, 0.55), self.opp(3, 0.70, caution=True)],
                                   bankroll=1000, max_total_pct=1.0)
         stakes = {b["game_id"]: b["stake"] for b in plan["bets"]}
-        self.assertEqual(stakes, {1: 30, 2: 14})     # 1 hits the 3% cap; 2 is a quarter of 5.5%
-        self.assertEqual(plan["total_staked"], 44)
+        self.assertEqual(stakes, {1: 30, 2: 13})     # 1 hits the 3% cap; 2 is a quarter of 5.5% ($13.75, rounded down)
+        self.assertEqual(plan["total_staked"], 43)
 
     def test_allocate_scales_down_to_the_weekly_cap(self):
         plan = portfolio.allocate([self.opp(i, 0.70) for i in range(1, 11)], bankroll=1000)
         self.assertEqual(plan["kelly_total_pct"], 0.3)
         self.assertEqual(plan["total_staked"], 150)
         self.assertTrue(0 <= plan["prob_losing_week"] <= 1)
+
+    def test_stakes_never_round_past_the_caps(self):
+        one = portfolio.allocate([self.opp(1, 0.70)], bankroll=1017)              # 3% cap = $30.51
+        self.assertEqual(one["bets"][0]["stake"], 30)
+        week = portfolio.allocate([self.opp(i, 0.70) for i in range(1, 11)], bankroll=1035)  # 15% = $155.25
+        self.assertLessEqual(week["total_staked"], 155.25)
 
     def test_allocate_endpoint_passes_settings_through(self):
         req = main.AllocateRequest(bankroll=500, opportunities=[self.opp(1, 0.60)], kelly_multiplier=0.5)
