@@ -19,6 +19,11 @@ from functools import lru_cache
 def load_model():
     return joblib.load(GB_PATH)
 
+class NotEnoughGames(ValueError):
+    """Nothing to sample from yet: early in the season, a team's opponents so far may all be FCS
+    teams, which have no rows in the data (backtest.sample_inputs skips these games too)."""
+
+
 def team_prediction_builder(df: pd.DataFrame, team: str, opponent: str, n_samples: int = 500):
     # 'df' is the merged output of the downloads from collegefootballdata.com (for the current year only):
     exclude_cols = ['GameId', 'Season', 'SeasonType', 'Week', 'Opponent',
@@ -35,6 +40,8 @@ def team_prediction_builder(df: pd.DataFrame, team: str, opponent: str, n_sample
     # Create temporary df for defensive team:
     opposition_ids = df[df['Team'] == opponent]['GameId'].to_list()
     temp_df2 = df[(df['GameId'].isin(opposition_ids)) & (df['Team'] != opponent)][selected_features]
+    if min(len(temp_df), len(temp_df2)) == 0:
+        raise NotEnoughGames(f"Not enough FBS games yet to simulate {team} against {opponent}")
 
     # Calculate PDFs for each feature:
     team_model_inputs = {}
