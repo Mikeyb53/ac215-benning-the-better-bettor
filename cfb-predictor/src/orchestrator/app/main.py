@@ -159,7 +159,7 @@ async def predict(req: PredictRequest):
             docs = await clients.etl_ingest([h, a], s)
             n = await asyncio.to_thread(vectorstore.upsert_documents, docs)
             # n = vectorstore.upsert_documents(docs)
-            ingest_guidance()
+            await asyncio.to_thread(ingest_guidance)
             log.info("ingested %d documents", n)
 
         pred = await clients.regression_predict(h, a, s)
@@ -169,11 +169,13 @@ async def predict(req: PredictRequest):
 
     analysis = analyze(h, a, pred, odds, odds.get("neutral_site", False))   # as /week does
     topics = guidance_topics(analysis)
-    guidance = vectorstore.get_guidance(topics)
+    # Embedding and vector-store calls are synchronous: run them off the event loop so one
+    # /predict doesn't stall every other request (Cloud Run runs a single instance)
+    guidance = await asyncio.to_thread(vectorstore.get_guidance, topics)
     q = "offense defense scoring efficiency recent form strength of schedule"
     home_ctx = await asyncio.to_thread(vectorstore.search_team, h, s, q)
     # home_ctx = vectorstore.search_team(h, s, q)
-    away_ctx = vectorstore.search_team(a, s, q)
+    away_ctx = await asyncio.to_thread(vectorstore.search_team, a, s, q)
     home_news, away_news = await asyncio.gather(news.team_news(h), news.team_news(a))
     prompt = build_prompt(h, a, s, pred, odds, analysis, home_ctx, away_ctx, guidance, home_news, away_news)
 

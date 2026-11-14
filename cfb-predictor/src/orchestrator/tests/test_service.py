@@ -1,5 +1,6 @@
 import datetime as dt
 import os
+import threading
 import unittest
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -17,6 +18,33 @@ from app import betting, config, portfolio, storage, tracking
 class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
     def test_health(self):
         self.assertEqual(main.health(), {"status": "ok"})
+
+    async def test_predict_runs_vector_store_calls_off_the_event_loop(self):
+        on_loop_thread = []     # the test's event loop runs on the main thread
+
+        def record(result):
+            def call(*args):
+                on_loop_thread.append(threading.current_thread() is threading.main_thread())
+                return result
+            return call
+
+        response = SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")])
+        with (
+            patch.object(main.clients, "etl_ingest", new_callable=AsyncMock, return_value=[]),
+            patch.object(main.clients, "regression_predict", new_callable=AsyncMock,
+                         return_value={"home_score": 28, "away_score": 21}),
+            patch.object(main.clients, "etl_odds", new_callable=AsyncMock, return_value={
+                "home_spread": -3.5, "home_moneyline": None, "away_moneyline": None}),
+            patch.object(main.vectorstore, "upsert_documents", record(0)),
+            patch.object(main, "ingest_guidance", record(0)),
+            patch.object(main.vectorstore, "get_guidance", record([])),
+            patch.object(main.vectorstore, "search_team", record([])),
+            patch.object(main.news, "team_news", new_callable=AsyncMock, return_value=[]),
+            patch.object(main.llm.messages, "create", new_callable=AsyncMock, return_value=response),
+        ):
+            await main.predict(main.PredictRequest(home_team="Ohio State", away_team="Michigan", refresh=True))
+        # upsert, guidance ingest, guidance lookup, two team searches
+        self.assertEqual(on_loop_thread, [False] * 5)
 
     async def test_predict_runs_refresh_and_returns_analysis(self):
         response = SimpleNamespace(content=[SimpleNamespace(type="text", text="Matchup analysis")])
