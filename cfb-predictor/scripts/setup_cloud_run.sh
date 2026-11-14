@@ -46,6 +46,18 @@ add_secret() {       # secret name, prompt
   fi
 }
 
+add_optional_secret() {   # secret name, prompt; an empty answer skips it
+  if gcloud secrets describe "$1" --project="$PROJECT_ID" > /dev/null 2>&1; then
+    echo "  secret $1 already exists"
+  else
+    local value
+    read -rsp "$2 (input is hidden): " value && echo
+    if [ -z "$value" ]; then echo "  skipped $1"; return 0; fi
+    gcloud secrets create "$1" --project="$PROJECT_ID" --replication-policy=automatic
+    printf '%s' "$value" | gcloud secrets versions add "$1" --project="$PROJECT_ID" --data-file=-
+  fi
+}
+
 grant_secret() {     # secret name, service account
   retry gcloud secrets add-iam-policy-binding "$1" --project="$PROJECT_ID" \
     --member="serviceAccount:$2" --role=roles/secretmanager.secretAccessor
@@ -77,5 +89,9 @@ add_secret app-access-code "Choose the access code you'll give the teaching staf
 grant_secret anthropic-api-key "$ORCHESTRATOR_SA"
 grant_secret app-access-code "$ORCHESTRATOR_SA"
 grant_secret cfbd-api-key "$ETL_SA"
+add_optional_secret exa-api-key "Optional: paste an Exa API key for recent team news, or press Enter to skip"
+if gcloud secrets describe exa-api-key --project="$PROJECT_ID" > /dev/null 2>&1; then
+  grant_secret exa-api-key "$ORCHESTRATOR_SA"
+fi
 
 echo "Done. Next: bash scripts/deploy_cloud_run.sh"
