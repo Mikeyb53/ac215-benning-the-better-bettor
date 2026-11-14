@@ -346,6 +346,34 @@ class LockAndGradeEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary["weeks"][0]["record"], {"win": 2, "loss": 1, "push": 0, "pending": 0})
         self.assertEqual(summary["totals"]["profit"], 16.36)
 
+    async def test_grade_maps_storage_failures_to_bad_gateway(self):
+        with patch.object(storage, "list_paths", side_effect=RuntimeError("bucket unreachable")):
+            with self.assertRaises(HTTPException) as raised:
+                await main.grade_weeks(main.GradeRequest())
+        self.assertEqual(raised.exception.status_code, 502)
+        self.assertIn("bucket unreachable", raised.exception.detail)
+
+    async def test_grade_reads_and_writes_plans_off_the_event_loop(self):
+        with patch.object(main, "_data_version", return_value=None):
+            main.lock_plan(self.lock_request)
+        threads = []
+        real = {name: getattr(storage, name) for name in ("list_paths", "read_json", "write_json")}
+
+        def spy(name):
+            def call(*args, **kwargs):
+                threads.append(threading.current_thread() is threading.main_thread())
+                return real[name](*args, **kwargs)
+            return call
+
+        final = {"season": 2026, "week": 9, "games": FINAL + [_final(3, "H3", "A3", 30, 27, None)]}
+        with (
+            patch.object(main.clients, "etl_slate", new_callable=AsyncMock, return_value=final),
+            patch.multiple(storage, **{name: spy(name) for name in real}),
+        ):
+            await main.grade_weeks(main.GradeRequest())
+        self.assertTrue(threads)
+        self.assertNotIn(True, threads)     # no storage call ran on the event loop's thread
+
 
 if __name__ == "__main__":
     unittest.main()
