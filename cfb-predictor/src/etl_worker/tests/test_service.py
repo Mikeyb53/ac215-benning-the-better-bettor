@@ -147,6 +147,16 @@ class SlateTests(unittest.TestCase):
         self.assertEqual((slate[0]["home_points"], slate[0]["away_points"]), (27, 24))
         self.assertIsNone(slate[1]["home_points"])
 
+    def test_fetch_odds_says_whether_the_game_is_at_a_neutral_site(self):
+        lines = [{"id": 7, "homeTeam": "Army", "awayTeam": "Navy",
+                  "lines": [{"provider": "DraftKings", "spread": -2.5, "homeMoneyline": -135, "awayMoneyline": 115}]}]
+        for neutral in (True, False):
+            with patch.object(odds, "_get", side_effect=[lines, [{"id": 7, "neutralSite": neutral}]]) as get:
+                result = odds.fetch_odds("Army", "Navy", 2026)
+            self.assertIs(result["neutral_site"], neutral)
+            self.assertEqual(get.call_args.args, ("/games",))
+            self.assertEqual(get.call_args.kwargs, {"year": 2026, "id": 7})
+
 
 if __name__ == "__main__":
     unittest.main()

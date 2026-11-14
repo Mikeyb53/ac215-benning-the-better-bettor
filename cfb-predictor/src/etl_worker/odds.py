@@ -55,7 +55,14 @@ def fetch_odds(home: str, away: str, season: int) -> dict | None:
     ]
     if not games:
         return None
-    return _best_line(games[-1])
+    game = games[-1]
+    line = _best_line(game)
+    if line is None:
+        return None
+    # /lines doesn't say where the game is played, and neutral sites get no home-field points
+    info = _get("/games", year=season, id=game["id"])
+    line["neutral_site"] = bool(info and info[0].get("neutralSite"))
+    return line
 
 
 def _parse_date(s: str) -> dt.datetime:

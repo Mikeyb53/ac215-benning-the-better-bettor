@@ -90,6 +90,24 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
                 await main.predict(main.PredictRequest(home_team="Ohio State", away_team="Michigan"))
         self.assertEqual(raised.exception.status_code, 502)
 
+    async def test_predict_adds_no_home_field_points_at_a_neutral_site(self):
+        response = SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")])
+        margins = {}
+        for neutral in (True, False):
+            with (
+                patch.object(main.clients, "regression_predict", new_callable=AsyncMock,
+                             return_value={"home_score": 28, "away_score": 21}),
+                patch.object(main.clients, "etl_odds", new_callable=AsyncMock, return_value={
+                    "home_spread": -2.5, "home_moneyline": -135, "away_moneyline": 115, "neutral_site": neutral}),
+                patch.object(main.vectorstore, "get_guidance", return_value=[]),
+                patch.object(main.vectorstore, "search_team", return_value=[]),
+                patch.object(main.news, "team_news", new_callable=AsyncMock, return_value=[]),
+                patch.object(main.llm.messages, "create", new_callable=AsyncMock, return_value=response),
+            ):
+                result = await main.predict(main.PredictRequest(home_team="Army", away_team="Navy"))
+            margins[neutral] = result["betting_analysis"]["predicted_margin_home"]
+        self.assertEqual(margins, {True: 7, False: 7 + config.HOME_FIELD_PTS})
+
     async def test_week_predicts_and_analyzes_every_slate_game(self):
         slate = {"season": 2026, "week": 9, "games": [
             {"game_id": 1, "home_team": "Ohio State", "away_team": "Michigan",

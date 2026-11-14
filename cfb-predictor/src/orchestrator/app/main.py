@@ -167,7 +167,7 @@ async def predict(req: PredictRequest):
     except httpx.HTTPError as e:
         raise _upstream_error(e)
 
-    analysis = analyze(h, a, pred, odds)
+    analysis = analyze(h, a, pred, odds, odds.get("neutral_site", False))   # as /week does
     topics = guidance_topics(analysis)
     guidance = vectorstore.get_guidance(topics)
     q = "offense defense scoring efficiency recent form strength of schedule"
