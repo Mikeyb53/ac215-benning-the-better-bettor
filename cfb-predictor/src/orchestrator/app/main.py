@@ -267,7 +267,14 @@ def lock_plan(req: LockRequest):
     """Saves every game's prediction and line plus the stakes, write-once, to
     `weeks/<season>/week-NN/plan.json` in the plans bucket. Games that already kicked off are
     dropped. A week can be locked once, so the record can't be edited after the fact."""
-    plan = tracking.build_plan(req.week, req.allocation, dt.datetime.now(dt.timezone.utc), _data_version())
+    # season and week become the storage path, so they must be plain numbers (no "../..")
+    whole = lambda x, lo, hi: type(x) is int and lo <= x <= hi
+    if not (whole(req.week.get("season"), 2000, 2100) and whole(req.week.get("week"), 0, 25)):
+        raise HTTPException(422, "week.season and week.week must be whole numbers, as in the /week response")
+    try:
+        plan = tracking.build_plan(req.week, req.allocation, dt.datetime.now(dt.timezone.utc), _data_version())
+    except (KeyError, TypeError, ValueError) as e:
+        raise HTTPException(422, f"week and allocation must be the /week and /allocate responses ({e!r})")
     path = f"{tracking.week_dir(plan['season'], plan['week'])}/plan.json"
     try:
         storage.write_json(path, plan)
