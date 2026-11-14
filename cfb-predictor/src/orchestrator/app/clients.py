@@ -13,7 +13,9 @@ import httpx
 from . import config
 
 TIMEOUT = httpx.Timeout(120.0)
-SLATE_TIMEOUT = httpx.Timeout(600.0)   # a full CFBD re-scrape can take minutes
+# For calls that wait on CFBD: a full re-scrape (/ingest, /refresh) or several lookups (/slate) can
+# take minutes, since the ETL gives each CFBD call up to 3 x 60 s plus backoff (etl_worker/cfbd.py)
+SLATE_TIMEOUT = httpx.Timeout(600.0)
 _tokens: dict[str, tuple[str, float]] = {}   # audience -> (ID token, when to replace it)
 
 
@@ -38,7 +40,7 @@ async def _client(url: str, timeout: httpx.Timeout) -> httpx.AsyncClient:
 
 
 async def etl_ingest(teams: list[str], season: int) -> list[dict]:
-    async with await _client(config.ETL_URL, TIMEOUT) as c:
+    async with await _client(config.ETL_URL, SLATE_TIMEOUT) as c:
         r = await c.post(f"{config.ETL_URL}/ingest", json={"teams": teams, "season": season})
         r.raise_for_status()
         return r.json()["documents"]
@@ -69,7 +71,7 @@ async def etl_refresh(season: int) -> dict:
 
 async def etl_slate(season: int, week: int | None) -> dict:
     params = {"season": season} if week is None else {"season": season, "week": week}
-    async with await _client(config.ETL_URL, TIMEOUT) as c:
+    async with await _client(config.ETL_URL, SLATE_TIMEOUT) as c:
         r = await c.get(f"{config.ETL_URL}/slate", params=params)
         r.raise_for_status()
         return r.json()
