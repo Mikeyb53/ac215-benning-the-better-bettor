@@ -98,6 +98,23 @@ class RegressionServiceTests(unittest.TestCase):
         self.assertIn("Arkansas", result["skipped"][0]["reason"])
         self.assertEqual(raised.exception.status_code, 404)
 
+    def test_predictions_are_reproducible(self):
+        import predictor
+        frame = pd.DataFrame({
+            "Team": ["Alabama", "Georgia", "Georgia", "Auburn"],
+            "GameId": [1, 1, 2, 2],
+            "Season": [2026] * 4,
+            "yards": [400.0, 350.0, 300.0, 420.0],
+            "turnovers": [1.0, 2.0, 0.0, 3.0],
+        })
+        model = Mock()
+        model.predict.side_effect = lambda inputs: inputs.sum(axis=1).to_numpy()
+        with patch("predictor.load_model", return_value=model):
+            first = predictor.predict_matchup(frame, "Alabama", "Georgia")
+            again = predictor.predict_matchup(frame, "Alabama", "Georgia")
+        np.testing.assert_array_equal(first[0], again[0])
+        np.testing.assert_array_equal(first[1], again[1])
+
 
 if __name__ == "__main__":
     unittest.main()
