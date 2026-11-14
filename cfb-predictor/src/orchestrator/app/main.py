@@ -296,6 +296,15 @@ class GradeRequest(BaseModel):
     season: int = Field(2026, description="Season whose locked weeks to grade")
 
 
+async def _plans(fn, *args, **kwargs):
+    """Run a (synchronous) plans-store call in a thread; a storage failure becomes a 502."""
+    try:
+        return await asyncio.to_thread(fn, *args, **kwargs)
+    except Exception as e:
+        log.exception("plans storage failed")
+        raise HTTPException(502, f"Could not read or save plans: {e}")
+
+
 @app.post("/grade", dependencies=[Depends(require_code)], tags=["Tracking"],
           summary="Grade locked weeks against the final scores", responses=GUARDED)
 async def grade_weeks(req: GradeRequest):
@@ -304,19 +313,19 @@ async def grade_weeks(req: GradeRequest):
     and returns the same season record as `GET /performance`."""
     now = dt.datetime.now(dt.timezone.utc)
     try:
-        for week in tracking.locked_weeks(storage.list_paths(f"weeks/{req.season}/")):
+        for week in tracking.locked_weeks(await _plans(storage.list_paths, f"weeks/{req.season}/")):
             folder = tracking.week_dir(req.season, week)
-            old = storage.read_json(f"{folder}/results.json")
+            old = await _plans(storage.read_json, f"{folder}/results.json")
             if old and old["complete"]:
                 continue
             final = await clients.etl_slate(req.season, week)
-            results = tracking.grade(storage.read_json(f"{folder}/plan.json"), final["games"], now)
-            storage.write_json(f"{folder}/results.json", results, overwrite=True)
+            results = tracking.grade(await _plans(storage.read_json, f"{folder}/plan.json"), final["games"], now)
+            await _plans(storage.write_json, f"{folder}/results.json", results, overwrite=True)
             cloud_logging.event(log, "week_graded", f"graded week {week}", season=req.season, week=week,
                                 complete=results["complete"])
     except httpx.HTTPError as e:
         raise _upstream_error(e)
-    return performance(req.season)
+    return await asyncio.to_thread(performance, req.season)    # it reads the plans store too
 
 
 @app.get("/performance", tags=["Tracking"], summary="Season record so far",
