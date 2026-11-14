@@ -15,6 +15,21 @@ if not CFBD_API_KEY:
 
 CURRENT_SEASON = 2026
 
+CSV_PATH = "/app/data/complete_df.csv"    # read by the regression service on the shared volume
+
+
+def write_atomic(path: str, write) -> None:
+    """write(tmp_path) into a temporary file next to `path`, then swap it in, so the regression
+    service never reads a half-written file while the ETL is rewriting it."""
+    tmp = f"{path}.tmp"
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 # Pull Table 1: Advanced Team Stats Aggregated by Game
 def get_season_advanced_stats_api(year: int = 2026):
     url = 'https://api.collegefootballdata.com/stats/game/advanced'
@@ -206,7 +221,7 @@ def scrape_me_some_data(year: int = 2026):
     print('DataFrames Successfully Merged')
 
     # Export output data to path:
-    complete_df.to_csv('/app/data/complete_df.csv', index=False)
-    print('ETL sync completed and written to /app/data/complete_df.csv.')
+    write_atomic(CSV_PATH, lambda tmp: complete_df.to_csv(tmp, index=False))
+    print(f'ETL sync completed and written to {CSV_PATH}.')
 
     return complete_df

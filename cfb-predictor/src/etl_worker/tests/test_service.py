@@ -140,5 +140,25 @@ class SlateTests(unittest.TestCase):
         self.assertIsNone(slate[1]["home_points"])
 
 
+class AtomicWriteTests(unittest.TestCase):
+    def test_a_failed_write_leaves_the_old_file_whole(self):
+        with TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "complete_df.csv"
+            path.write_text("old,complete\n")
+
+            def crash_halfway(tmp):
+                Path(tmp).write_text("new,parti")
+                raise OSError("disk full")
+
+            with self.assertRaises(OSError):
+                main.etl.write_atomic(str(path), crash_halfway)
+            self.assertEqual(path.read_text(), "old,complete\n")
+            self.assertEqual(sorted(p.name for p in Path(temp_dir).iterdir()), ["complete_df.csv"])
+
+            main.etl.write_atomic(str(path), lambda tmp: Path(tmp).write_text("new,complete\n"))
+            self.assertEqual(path.read_text(), "new,complete\n")
+            self.assertEqual(sorted(p.name for p in Path(temp_dir).iterdir()), ["complete_df.csv"])
+
+
 if __name__ == "__main__":
     unittest.main()

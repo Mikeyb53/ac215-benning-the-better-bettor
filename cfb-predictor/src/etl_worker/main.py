@@ -76,8 +76,10 @@ def _record_version(df, season: int) -> dict:
     try:
         with open(MANIFEST_PATH, "a") as f:          # full history of scrapes
             f.write(json.dumps(version) + "\n")
-        with open(LATEST_PATH, "w") as f:            # the version currently in complete_df.csv
-            json.dump(version, f)
+        def write_latest(tmp):                       # the version currently in complete_df.csv
+            with open(tmp, "w") as f:
+                json.dump(version, f)
+        etl.write_atomic(LATEST_PATH, write_latest)
     except OSError:
         log.warning("could not write data manifest")
     return version
