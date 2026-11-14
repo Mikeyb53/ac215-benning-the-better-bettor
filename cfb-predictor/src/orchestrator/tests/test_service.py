@@ -56,6 +56,24 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("RECENT NEWS - Michigan\n- (no recent news retrieved)", prompt)
         self.assertEqual(result["news"]["Ohio State"][0]["title"], "QB update")
 
+    async def test_predict_adds_no_home_field_points_at_a_neutral_site(self):
+        response = SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")])
+        margins = {}
+        for neutral in (True, False):
+            with (
+                patch.object(main.clients, "regression_predict", new_callable=AsyncMock,
+                             return_value={"home_score": 28, "away_score": 21}),
+                patch.object(main.clients, "etl_odds", new_callable=AsyncMock, return_value={
+                    "home_spread": -2.5, "home_moneyline": -135, "away_moneyline": 115, "neutral_site": neutral}),
+                patch.object(main.vectorstore, "get_guidance", return_value=[]),
+                patch.object(main.vectorstore, "search_team", return_value=[]),
+                patch.object(main.news, "team_news", new_callable=AsyncMock, return_value=[]),
+                patch.object(main.llm.messages, "create", new_callable=AsyncMock, return_value=response),
+            ):
+                result = await main.predict(main.PredictRequest(home_team="Army", away_team="Navy"))
+            margins[neutral] = result["betting_analysis"]["predicted_margin_home"]
+        self.assertEqual(margins, {True: 7, False: 7 + config.HOME_FIELD_PTS})
+
     async def test_predict_maps_upstream_http_error_to_bad_gateway(self):
         request = httpx.Request("POST", "http://regression-service:8002/predict")
         with patch.object(
