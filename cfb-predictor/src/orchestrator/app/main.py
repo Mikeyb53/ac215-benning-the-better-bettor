@@ -66,8 +66,19 @@ def require_code(x_access_code: str | None = Security(access_code_header)):
 
 
 
+PASS_THROUGH = {400, 404}   # the caller's mistake (unknown team, no lines, no such week), not an outage
+
+
 def _upstream_error(e: httpx.HTTPError) -> HTTPException:
-    """Log a failed call to another service (an alert counts these) and turn it into a 502."""
+    """Log a failed call to another service (an alert counts these) and turn it into a 502.
+    A 400/404 the user can fix keeps its status and the service's own message, and isn't logged
+    as a failure; a 401/403 means service sign-in is broken, so it stays a 502."""
+    if isinstance(e, httpx.HTTPStatusError) and e.response.status_code in PASS_THROUGH:
+        try:
+            detail = e.response.json().get("detail") or str(e)
+        except ValueError:
+            detail = str(e)
+        return HTTPException(e.response.status_code, detail)
     try:
         url = str(e.request.url)
     except RuntimeError:      # httpx raises when the error has no request attached
