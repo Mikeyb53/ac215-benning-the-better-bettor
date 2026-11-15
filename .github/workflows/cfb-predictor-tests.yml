@@ -2,6 +2,7 @@
 # - lint: ruff over all the Python services (rules in cfb-predictor/ruff.toml)
 # - one job per Python service: its tests, with a line-coverage report that must reach COVERAGE_MIN
 # - frontend: ESLint, type check, tests with a coverage floor (vite.config.ts), and the build
+# - e2e: a real browser runs the weekly flow through the real frontend and orchestrator (Playwright)
 # External services (CFBD, Anthropic, Google Cloud, W&B) are mocked, so no secrets are needed.
 name: cfb-predictor tests
 
@@ -81,3 +82,31 @@ jobs:
       - run: npm run typecheck
       - run: npm run coverage        # fails below the floor set in vite.config.ts
       - run: npm run build
+
+  e2e:
+    name: end-to-end (Playwright)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cfb-predictor/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6          # Playwright starts the real orchestrator with uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: cfb-predictor/src/orchestrator/uv.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cfb-predictor/frontend/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+      # On a failure, the report has a step-by-step trace of the browser to download and replay.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: cfb-predictor/frontend/playwright-report/
+          retention-days: 14
