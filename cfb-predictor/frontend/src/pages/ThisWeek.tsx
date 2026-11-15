@@ -20,6 +20,7 @@ export function ThisWeek() {
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const slip = useSlip();
+  const { setWeek } = slip;
 
   const fetchWeek = useCallback(async (week?: number) => {
     setLoad({ state: "loading" });
@@ -30,12 +31,14 @@ export function ThisWeek() {
         setLoad({ state: "needs-code", wrong: false });
         return;
       }
-      setLoad({ state: "ready", week: await api.week(SEASON, week) });
+      const loaded = await api.week(SEASON, week);
+      setWeek(loaded);
+      setLoad({ state: "ready", week: loaded });
     } catch (e) {
       if (e instanceof AccessCodeError) setLoad({ state: "needs-code", wrong: true });
       else setLoad({ state: "error", message: e instanceof Error ? e.message : String(e) });
     }
-  }, []);
+  }, [setWeek]);
 
   useEffect(() => {
     // Load the week on first view and whenever the week picker changes.

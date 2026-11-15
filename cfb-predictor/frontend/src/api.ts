@@ -147,8 +147,38 @@ async function stream(path: string, body: unknown, handlers: StreamHandlers, sig
   });
 }
 
+export type SizingSettings = {
+  bankroll: number;
+  kelly_multiplier: number;
+  max_bet_pct: number;
+  max_total_pct: number;
+};
+
+export type StakedBet = Opportunity & { stake: number; to_win: number; expected_profit: number };
+
+/** The /allocate response: suggested stakes plus a simulated summary of the week. */
+export type Allocation = {
+  bankroll: number;
+  settings: Omit<SizingSettings, "bankroll"> & { include_caution: boolean };
+  bets: StakedBet[];
+  total_staked: number;
+  pct_of_bankroll: number;
+  expected_profit: number;
+  prob_losing_week?: number;
+  profit_10th_percentile?: number;
+  profit_90th_percentile?: number;
+};
+
+export type LockResult = { path: string; bets: number; total_staked: number; excluded_started: unknown[] };
+
 export const api = {
   status: () => request<Status>("/status"),
+  /** Suggested stakes for the chosen bets; free and saves nothing. Caution bets the user picked count. */
+  allocate: (opportunities: Opportunity[], settings: SizingSettings) =>
+    request<Allocation>("/allocate", { method: "POST", body: JSON.stringify({ ...settings, opportunities, include_caution: true }) }),
+  /** Saves the plan for good. A week can be locked only once (409 after that). */
+  lock: (week: Week, allocation: Allocation) =>
+    request<LockResult>("/lock", { method: "POST", body: JSON.stringify({ week, allocation }) }),
   week: (season: number, week?: number, refresh = false) =>
     request<Week>("/week", { method: "POST", body: JSON.stringify({ season, week: week ?? null, refresh }) }),
   /** The game's numbers (onMatchup), then the coach's analysis piece by piece (onText). */
