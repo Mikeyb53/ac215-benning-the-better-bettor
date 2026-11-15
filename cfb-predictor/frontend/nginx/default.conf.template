@@ -9,6 +9,8 @@ server {
         proxy_pass ${API_UPSTREAM}/;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Pass the coach's streamed analysis through as it's written, not in one block at the end.
+        proxy_buffering off;
         # "Load this week" with a data refresh can take several minutes.
         proxy_read_timeout 600s;
         proxy_send_timeout 600s;

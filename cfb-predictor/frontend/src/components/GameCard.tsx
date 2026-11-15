@@ -1,5 +1,6 @@
+import { Link } from "react-router";
 import { Helmet } from "./Brand";
-import { percent, type GameCardData } from "../cards";
+import { matchupPath, percent, type GameCardData } from "../cards";
 
 const TAGS = {
   value: { text: "Value", className: "bg-gain-tint text-gain" },
@@ -64,10 +65,10 @@ export function GameCard({ card, inSlip, onToggleSlip }: Props) {
             inSlip ? "border-crimson bg-white text-crimson" : "border-crimson bg-crimson text-white hover:bg-crimson-dark"}`}>
           {inSlip ? "In slip ✓" : "Add to slip"}
         </button>
-        <button type="button" disabled title="Matchup page coming next"
-          className="flex-1 rounded-[10px] border border-field bg-white px-3.5 py-2.5 text-[15px] font-semibold text-ink disabled:opacity-60">
+        <Link to={matchupPath(card.home, card.away)}
+          className="flex-1 rounded-[10px] border border-field bg-white px-3.5 py-2.5 text-center text-[15px] font-semibold text-ink no-underline hover:border-ink">
           Details
-        </button>
+        </Link>
       </div>
     </article>
   );

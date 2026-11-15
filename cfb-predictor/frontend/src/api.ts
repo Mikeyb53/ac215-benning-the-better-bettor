@@ -1,6 +1,7 @@
 // The orchestrator API, as the frontend sees it. Every call goes to /api/..., which the Vite dev
 // server (vite.config.ts) or nginx (nginx.conf) forwards to the orchestrator, so the browser never
 // talks to another origin. The shapes below mirror the orchestrator's responses (see /docs).
+import { readEvents } from "./sse";
 
 export type Odds = {
   provider: string | null;
@@ -83,7 +84,8 @@ export function setAccessCode(code: string): void {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** Sends the request and checks the status; the caller reads the body (JSON, or a stream). */
+async function send(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   const code = getAccessCode();
   if (code) headers.set("X-Access-Code", code);
@@ -92,7 +94,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, { ...init, headers });
-  } catch {
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new ApiError("Can't reach the Better Bettor API. Check your connection and try again.");
   }
   if (response.status === 401) throw new AccessCodeError("That access code isn't right.");
@@ -105,11 +108,53 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
     throw new ApiError(typeof detail === "string" && detail ? detail : `The API returned an error (${response.status}).`);
   }
-  return (await response.json()) as T;
+  return response;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await (await send(path, init)).json()) as T;
+}
+
+export type NewsItem = { date: string; title: string; url: string; snippet: string };
+
+/** The `matchup` event of /predict/stream: the numbers, shown before the analysis arrives. */
+export type Matchup = {
+  predicted_score: Record<string, number>;
+  predicted_range_50: Record<string, [number, number] | null>;
+  odds: Odds & { neutral_site?: boolean };
+  betting_analysis: BettingAnalysis;
+  coach_topics: string[];
+  news: Record<string, NewsItem[]>;
+  plot_png_base64: string | null;
+  context: string;
+};
+
+export type Turn = { role: "user" | "assistant"; content: string };
+
+/** What a streaming call reports as it goes. */
+export type StreamHandlers = {
+  onMatchup?: (m: Matchup) => void;
+  onText: (text: string) => void;
+  onError: (message: string) => void;
+};
+
+async function stream(path: string, body: unknown, handlers: StreamHandlers, signal?: AbortSignal) {
+  const response = await send(path, { method: "POST", body: JSON.stringify(body), signal });
+  await readEvents(response, ({ event, data }) => {
+    if (event === "matchup") handlers.onMatchup?.(data as Matchup);
+    else if (event === "delta") handlers.onText((data as { text: string }).text);
+    else if (event === "error") handlers.onError((data as { message: string }).message);
+  });
 }
 
 export const api = {
   status: () => request<Status>("/status"),
   week: (season: number, week?: number, refresh = false) =>
     request<Week>("/week", { method: "POST", body: JSON.stringify({ season, week: week ?? null, refresh }) }),
+  /** The game's numbers (onMatchup), then the coach's analysis piece by piece (onText). */
+  predictStream: (home: string, away: string, season: number, handlers: StreamHandlers, signal?: AbortSignal) =>
+    stream("/predict/stream", { home_team: home, away_team: away, season }, handlers, signal),
+  /** A follow-up answer, piece by piece. `history` starts with the analysis. */
+  ask: (context: string, history: Turn[], question: string, handlers: StreamHandlers, signal?: AbortSignal) =>
+    stream("/ask", { context, history, question }, handlers, signal),
 };

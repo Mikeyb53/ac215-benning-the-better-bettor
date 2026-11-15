@@ -49,6 +49,8 @@ describe("This Week", () => {
       ["Michigan at Ohio State", "Oregon at Washington", "Texas A&M at Texas"]);
     expect(within(cards[0]).getByText("+6.1% EV")).toBeInTheDocument();
     expect(within(cards[1]).getByText("Caution: far from market")).toBeInTheDocument();
+    expect(within(cards[2]).getByRole("link", { name: "Details" }))
+      .toHaveAttribute("href", "/matchup?home=Texas&away=Texas+A%26M");
     expect(screen.getByText(/Paper picks/)).toBeInTheDocument();
   });
 

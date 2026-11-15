@@ -11,7 +11,8 @@ os.environ.setdefault("ANTHROPIC_API_KEY", "test-key")
 import app.main as main
 from app import config, storage
 
-GUARDED = {("post", "/predict"), ("post", "/week"), ("post", "/lock"), ("post", "/grade")}
+GUARDED = {("post", "/predict"), ("post", "/predict/stream"), ("post", "/ask"), ("post", "/week"),
+           ("post", "/lock"), ("post", "/grade")}
 OPEN = {("get", "/health"), ("get", "/status"), ("post", "/allocate"), ("get", "/performance")}
 
 

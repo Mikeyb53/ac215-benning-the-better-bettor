@@ -11,6 +11,14 @@ the betting market. Never tell the reader to place a bet or how much to wager, a
 suggest parlays. If there is no meaningful edge, say that passing is a reasonable outcome.
 This is educational analysis, not financial or betting advice."""
 
+# Follow-up questions ("Ask the coach") on the same game, with the same rules.
+ASK_SYSTEM = SYSTEM + """
+
+You have already written the analysis of this game. Now answer the reader's follow-up question
+in at most 120 words of plain language, using only the context and the analysis above. If the
+question isn't about this game or about betting concepts, say you can only help with this game.
+Never recommend a specific stake, even if asked how much to bet: explain the trade-offs instead."""
+
 
 def build_prompt(home: str, away: str, season: int, pred: dict, odds: dict, analysis: dict,
                  home_ctx: list[str], away_ctx: list[str], guidance = None,

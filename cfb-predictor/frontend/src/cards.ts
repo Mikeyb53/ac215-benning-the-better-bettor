@@ -97,6 +97,11 @@ export function weekCards(week: Week): GameCardData[] {
   return games.map((g) => toCard(g, byGame.get(g.game_id)));
 }
 
+/** The matchup page's address for a game, as a game card's Details link uses it. */
+export function matchupPath(home: string, away: string): string {
+  return `/matchup?${new URLSearchParams({ home, away })}`;
+}
+
 export type Filter = "all" | "value" | "caution";
 
 export function filterCards(cards: GameCardData[], filter: Filter, search: string): GameCardData[] {
