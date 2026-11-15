@@ -141,4 +141,3 @@ if __name__ == "__main__":
     print(json.dumps(out, indent=2) if args.json else "", end="\n" if args.json else "")
     if not args.json:
         print_report(out)
-        

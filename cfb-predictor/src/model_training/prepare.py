@@ -88,11 +88,11 @@ def _provider_rank(name: str | None) -> int:
 def best_line(lines: list[dict]) -> dict | None:
     """The same choice as _best_line in src/etl_worker/odds.py: lines with both moneylines
     first, then DraftKings, then FanDuel."""
-    lines = [l for l in lines if l.get("spread") is not None]
+    lines = [ln for ln in lines if ln.get("spread") is not None]
     if not lines:
         return None
-    lines.sort(key=lambda l: (l.get("homeMoneyline") is None or l.get("awayMoneyline") is None,
-                              _provider_rank(l.get("provider"))))
+    lines.sort(key=lambda ln: (ln.get("homeMoneyline") is None or ln.get("awayMoneyline") is None,
+                               _provider_rank(ln.get("provider"))))
     return lines[0]
 
 

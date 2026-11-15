@@ -25,13 +25,13 @@ def _provider_rank(name: str | None) -> int:
 
 def _best_line(game: dict) -> dict | None:
     """Pick one sportsbook line for a CFBD /lines game record."""
-    lines = [l for l in game.get("lines", []) if l.get("spread") is not None]
+    lines = [ln for ln in game.get("lines", []) if ln.get("spread") is not None]
     if not lines:
         return None
     # Prefer providers that list both moneylines, then DraftKings/FanDuel
-    lines.sort(key=lambda l: (
-        l.get("homeMoneyline") is None or l.get("awayMoneyline") is None,
-        _provider_rank(l.get("provider")),
+    lines.sort(key=lambda ln: (
+        ln.get("homeMoneyline") is None or ln.get("awayMoneyline") is None,
+        _provider_rank(ln.get("provider")),
     ))
     b = lines[0]
     return {

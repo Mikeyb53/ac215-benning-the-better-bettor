@@ -84,7 +84,7 @@ def get_season_advanced_stats_api(year: int = 2026):
                 'Defense PassingPlays Explosiveness'
                 ]
 
-            for old_name, new_name in zip(df_table_1.columns, correct_col_names):
+            for old_name, new_name in zip(df_table_1.columns, correct_col_names, strict=False):
                 df_table_1.rename(columns = {old_name: new_name}, inplace = True)
 
             return df_table_1
@@ -122,10 +122,10 @@ def get_historical_game_data_api(year: int = 2026):
                 'ExcitementIndex', 'Highlights', 'Notes', 'Playoff Competition',
                 # 'Playoff Format', 'Playoff Round', 'Playoff RoundName',
                 # 'Playoff BracketSlot', 'Playoff HomeSeed', 'Playoff AwaySeed',
-                # 'Playoff BowlName', 
+                # 'Playoff BowlName',
                 ]
             df_table_2 = pd.DataFrame(response.json())
-            for old_name, new_name in zip(df_table_2.columns, correct_col_names):
+            for old_name, new_name in zip(df_table_2.columns, correct_col_names, strict=False):
                 df_table_2.rename(columns = {old_name: new_name}, inplace = True)
 
             return df_table_2
@@ -165,10 +165,10 @@ def get_ppa_game_data_api(year: int = 2026):
                 'Opponent', 'Offense Overall', 'Offense Passing', 'Offense Rushing',
                 'Offense FirstDown', 'Offense SecondDown', 'Offense ThirdDown',
                 'Defense Overall', 'Defense Passing', 'Defense Rushing',
-                'Defense FirstDown', 'Defense SecondDown', 'Defense ThirdDown', 
+                'Defense FirstDown', 'Defense SecondDown', 'Defense ThirdDown',
                 ]
 
-            for old_name, new_name in zip(df_table_3.columns, correct_col_names):
+            for old_name, new_name in zip(df_table_3.columns, correct_col_names, strict=False):
                 df_table_3.rename(columns = {old_name: new_name}, inplace = True)
             return df_table_3
 
@@ -190,8 +190,8 @@ def scrape_me_some_data(year: int = 2026):
             raise RuntimeError(f'CFBD {name} download failed (the log above says why); try again in a minute')
 
     merged_df = pd.merge(
-        df_table_1, df_table_3, 
-        on = ['GameId', 'Team'], 
+        df_table_1, df_table_3,
+        on = ['GameId', 'Team'],
         suffixes = ('', '_metrics')
         )
 

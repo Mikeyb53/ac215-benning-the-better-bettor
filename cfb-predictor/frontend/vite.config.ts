@@ -18,6 +18,12 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
-    coverage: { include: ["src/**/*.{ts,tsx}"], exclude: ["src/main.tsx", "src/test/**"] },
+    coverage: {
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/main.tsx", "src/test/**"],
+      reporter: ["text", "html"],
+      // `npm run coverage` (and CI) fails below these; Milestone 5 asks for 70% of lines.
+      thresholds: { lines: 70, statements: 70 },
+    },
   },
 });
