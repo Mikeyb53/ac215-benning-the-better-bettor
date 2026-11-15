@@ -3,6 +3,7 @@ import { ComingSoon, Layout } from "./components/Layout";
 import { BetSlip } from "./pages/BetSlip";
 import { Matchup } from "./pages/Matchup";
 import { ThisWeek } from "./pages/ThisWeek";
+import { TrackRecord } from "./pages/TrackRecord";
 import { SlipProvider } from "./slip";
 
 export function AppRoutes() {
@@ -12,7 +13,7 @@ export function AppRoutes() {
         <Route index element={<ThisWeek />} />
         <Route path="matchup" element={<Matchup />} />
         <Route path="slip" element={<BetSlip />} />
-        <Route path="track" element={<ComingSoon title="Track record" />} />
+        <Route path="track" element={<TrackRecord />} />
         <Route path="*" element={<ComingSoon title="Page not found" />} />
       </Route>
     </Routes>

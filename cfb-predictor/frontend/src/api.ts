@@ -171,6 +171,24 @@ export type Allocation = {
 
 export type LockResult = { path: string; bets: number; total_staked: number; excluded_started: unknown[] };
 
+export type BetStats = {
+  record: { win: number; loss: number; push: number; pending: number };
+  staked: number;
+  pending_staked: number;
+  profit: number;
+  roi: number | null;
+  beat_closing_line_pct: number | null;
+};
+
+export type ModelStats = { games: number; model_mae: number | null; market_mae: number | null; ats_win_pct: number | null };
+
+export type WeekRecord =
+  | { week: number; graded: false; bets: number; total_staked: number }
+  | ({ week: number; graded: true; complete: boolean; model: ModelStats } & BetStats);
+
+/** /performance and /grade: every locked week of the season, plus totals over what's graded. */
+export type Performance = { season: number; weeks: WeekRecord[]; totals: BetStats & { model: ModelStats } };
+
 export const api = {
   status: () => request<Status>("/status"),
   /** Suggested stakes for the chosen bets; free and saves nothing. Caution bets the user picked count. */
@@ -179,6 +197,10 @@ export const api = {
   /** Saves the plan for good. A week can be locked only once (409 after that). */
   lock: (week: Week, allocation: Allocation) =>
     request<LockResult>("/lock", { method: "POST", body: JSON.stringify({ week, allocation }) }),
+  /** The season's record so far; reads only. */
+  performance: (season: number) => request<Performance>(`/performance?season=${season}`),
+  /** Grades every locked week that isn't final yet, then returns the updated record. */
+  grade: (season: number) => request<Performance>("/grade", { method: "POST", body: JSON.stringify({ season }) }),
   week: (season: number, week?: number, refresh = false) =>
     request<Week>("/week", { method: "POST", body: JSON.stringify({ season, week: week ?? null, refresh }) }),
   /** The game's numbers (onMatchup), then the coach's analysis piece by piece (onText). */
