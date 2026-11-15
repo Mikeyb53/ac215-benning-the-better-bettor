@@ -82,6 +82,16 @@ def current_week(season: int, now: dt.datetime | None = None) -> int | None:
     return None
 
 
+def all_kicked_off(games: list[dict], now: dt.datetime | None = None) -> bool:
+    """True when every game in a slate is final or has started. CFBD's week window runs into
+    Monday, so on a Saturday night or Sunday the "current" week can have nothing left to bet."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    return bool(games) and all(
+        g.get("completed") or (g.get("start_date") is not None and _parse_date(g["start_date"]) <= now)
+        for g in games
+    )
+
+
 def fetch_slate(season: int, week: int) -> list[dict]:
     """Every FBS-vs-FBS game in one regular-season week, with its best available line."""
     games = _get("/games", year=season, week=week, seasonType="regular", classification="fbs")

@@ -107,6 +107,35 @@ class EtlServiceTests(unittest.TestCase):
         fetch.assert_called_once_with(2026, 9)
         self.assertEqual(result, {"season": 2026, "week": 9, "games": games})
 
+    def test_slate_moves_on_once_every_game_of_the_week_has_kicked_off(self):
+        # one game final, one under way (started in the past); next week's game is in the future
+        played = [{"game_id": 1, "completed": True, "start_date": "2026-11-14T17:00:00.000Z"},
+                  {"game_id": 2, "completed": False, "start_date": "2026-11-15T18:00:00.000Z"}]
+        upcoming = [{"game_id": 3, "completed": False, "start_date": "2099-11-21T17:00:00.000Z"}]
+        with (
+            patch.object(main, "current_week", return_value=11),
+            patch.object(main, "fetch_slate", side_effect=[played, upcoming]) as fetch,
+        ):
+            result = main.slate(season=2026)
+        self.assertEqual([c.args for c in fetch.call_args_list], [(2026, 11), (2026, 12)])
+        self.assertEqual(result, {"season": 2026, "week": 12, "games": upcoming})
+
+    def test_slate_keeps_the_week_when_the_next_has_no_games(self):
+        played = [{"game_id": 1, "completed": True, "start_date": "2026-11-28T17:00:00.000Z"}]
+        with (
+            patch.object(main, "current_week", return_value=14),
+            patch.object(main, "fetch_slate", side_effect=[played, []]),
+        ):
+            result = main.slate(season=2026)
+        self.assertEqual(result["week"], 14)
+
+    def test_slate_never_moves_an_explicit_week(self):
+        played = [{"game_id": 1, "completed": True, "start_date": "2026-11-14T17:00:00.000Z"}]
+        with patch.object(main, "fetch_slate", return_value=played) as fetch:
+            result = main.slate(season=2026, week=11)
+        fetch.assert_called_once_with(2026, 11)
+        self.assertEqual(result["week"], 11)
+
     def test_slate_maps_cfbd_failure_to_bad_gateway(self):
         with patch.object(main, "fetch_slate", side_effect=RuntimeError("offline")):
             with self.assertRaises(HTTPException) as raised:
@@ -124,6 +153,17 @@ class SlateTests(unittest.TestCase):
         now = dt.datetime(2026, 10, 27, tzinfo=dt.timezone.utc)
         with patch.object(odds, "_get", return_value=calendar):
             self.assertEqual(odds.current_week(2026, now), 9)
+
+    def test_all_kicked_off_counts_final_and_started_games(self):
+        now = dt.datetime(2026, 11, 15, 19, tzinfo=dt.timezone.utc)
+        final = {"completed": True, "start_date": "2026-11-14T17:00:00.000Z"}
+        live = {"completed": False, "start_date": "2026-11-15T18:00:00.000Z"}
+        later = {"completed": False, "start_date": "2026-11-15T23:30:00.000Z"}
+        no_time = {"completed": False, "start_date": None}
+        self.assertTrue(odds.all_kicked_off([final, live], now))
+        self.assertFalse(odds.all_kicked_off([final, later], now))
+        self.assertFalse(odds.all_kicked_off([final, no_time], now))
+        self.assertFalse(odds.all_kicked_off([], now))
 
     def test_fetch_slate_keeps_fbs_matchups_and_attaches_lines(self):
         games = [

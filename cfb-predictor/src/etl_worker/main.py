@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import cloud_logging
 import etl                              # your existing scraping code
 from documents import build_documents
-from odds import current_week, fetch_odds, fetch_slate
+from odds import all_kicked_off, current_week, fetch_odds, fetch_slate
 
 
 MANIFEST_PATH = os.getenv("DATA_MANIFEST_PATH", "/app/data/data_manifest.jsonl")
@@ -128,13 +128,21 @@ def odds(home: str, away: str, season: int = 2026):
 
 @app.get("/slate", summary="A week's games, lines and final scores")
 def slate(season: int = 2026, week: int | None = None):
-    """FBS-vs-FBS games and lines for one week; defaults to the upcoming week."""
+    """FBS-vs-FBS games and lines for one week; defaults to the upcoming week. Once every game of
+    the current week has kicked off (the weekend before CFBD's week window closes), the default
+    moves on to the next week, if it has games."""
     try:
         if week is None:
             week = current_week(season)
             if week is None:
                 raise HTTPException(404, f"No remaining regular-season weeks in {season}")
-        games = fetch_slate(season, week)
+            games = fetch_slate(season, week)
+            if all_kicked_off(games):
+                upcoming = fetch_slate(season, week + 1)
+                if upcoming:
+                    week, games = week + 1, upcoming
+        else:
+            games = fetch_slate(season, week)
     except HTTPException:
         raise
     except Exception as e:
