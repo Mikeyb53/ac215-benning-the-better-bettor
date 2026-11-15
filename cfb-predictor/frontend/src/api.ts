@@ -1,0 +1,115 @@
+// The orchestrator API, as the frontend sees it. Every call goes to /api/..., which the Vite dev
+// server (vite.config.ts) or nginx (nginx.conf) forwards to the orchestrator, so the browser never
+// talks to another origin. The shapes below mirror the orchestrator's responses (see /docs).
+
+export type Odds = {
+  provider: string | null;
+  as_of: string;
+  home_spread: number;
+  home_moneyline: number | null;
+  away_moneyline: number | null;
+};
+
+export type BettingAnalysis = {
+  predicted_margin_home: number;
+  spread: { home_spread: number; edge_points: number; pick: string; pick_line: number; cover_prob: number;
+    "expected_value_per_$1": number };
+  model_home_win_prob: number;
+  moneyline: null | { market_home_win_prob_no_vig: number; market_away_win_prob_no_vig: number; pick: string;
+    price: number; win_prob: number; "expected_value_per_$1": number };
+};
+
+export type Game = {
+  game_id: number;
+  home_team: string;
+  away_team: string;
+  start_date: string | null;
+  neutral_site: boolean;
+  completed: boolean;
+  odds: Odds | null;
+  predicted_score: Record<string, number>;
+  predicted_range_50: Record<string, [number, number]>;
+  betting_analysis: BettingAnalysis | null;
+};
+
+export type Opportunity = {
+  game_id: number;
+  home_team: string;
+  away_team: string;
+  matchup: string;
+  start_date: string | null;
+  market: "spread" | "moneyline";
+  pick: string;
+  line: number | null;
+  price: number;
+  win_prob: number;
+  "expected_value_per_$1": number;
+  edge_points: number;
+  caution: boolean;
+  rank: number;
+};
+
+export type Week = {
+  season: number;
+  week: number;
+  games: Game[];
+  opportunities: Opportunity[];
+  skipped: unknown[];
+};
+
+export type Status = { access_code_required: boolean; paper_mode: boolean };
+
+/** The server asked for the access code (HTTP 401): the page should ask the user for it. */
+export class AccessCodeError extends Error {}
+
+/** Anything else that went wrong, with a message the page can show as is. */
+export class ApiError extends Error {}
+
+const CODE_KEY = "bettor-access-code";
+
+export function getAccessCode(): string {
+  try {
+    return sessionStorage.getItem(CODE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setAccessCode(code: string): void {
+  try {
+    sessionStorage.setItem(CODE_KEY, code);
+  } catch {
+    // Private windows can block storage; the code then lasts only until the next page load.
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  const code = getAccessCode();
+  if (code) headers.set("X-Access-Code", code);
+  if (init.body) headers.set("Content-Type", "application/json");
+
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, { ...init, headers });
+  } catch {
+    throw new ApiError("Can't reach the Better Bettor API. Check your connection and try again.");
+  }
+  if (response.status === 401) throw new AccessCodeError("That access code isn't right.");
+  if (!response.ok) {
+    let detail = "";
+    try {
+      detail = (await response.json()).detail ?? "";
+    } catch {
+      // Not JSON: fall back to the generic message.
+    }
+    throw new ApiError(typeof detail === "string" && detail ? detail : `The API returned an error (${response.status}).`);
+  }
+  return (await response.json()) as T;
+}
+
+export const api = {
+  status: () => request<Status>("/status"),
+  week: (season: number, week?: number, refresh = false) =>
+    request<Week>("/week", { method: "POST", body: JSON.stringify({ season, week: week ?? null, refresh }) }),
+};

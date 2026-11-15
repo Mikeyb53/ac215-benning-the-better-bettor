@@ -1,4 +1,5 @@
-# Runs every cfb-predictor test suite on each push and pull request that touches the app.
+# Runs every cfb-predictor test suite on each push and pull request that touches the app: the four
+# Python services, and the frontend's lint, type check, tests and build.
 # External services (CFBD, Anthropic, Google Cloud, W&B) are mocked, so no secrets are needed.
 name: cfb-predictor tests
 
@@ -33,3 +34,22 @@ jobs:
           cache-dependency-glob: cfb-predictor/src/${{ matrix.service }}/uv.lock
       # Python 3.12 because scikit-learn 1.6.1 (pinned to match the model) has no newer wheels.
       - run: uv run --python 3.12 --frozen ${{ matrix.groups }} python -m unittest discover -s tests -v
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cfb-predictor/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cfb-predictor/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run coverage
+      - run: npm run build

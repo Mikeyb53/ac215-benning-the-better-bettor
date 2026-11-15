@@ -1,0 +1,47 @@
+import { NavLink, Outlet } from "react-router";
+import { Logo } from "./Brand";
+import { useSlip } from "../useSlip";
+
+const tab = ({ isActive }: { isActive: boolean }) =>
+  `rounded-lg px-3.5 py-2 text-[15px] no-underline ${
+    isActive ? "bg-crimson-tint font-semibold text-crimson" : "font-medium text-muted hover:text-ink"}`;
+
+export function Layout() {
+  const { gameIds } = useSlip();
+  return (
+    <div className="min-h-screen">
+      <header className="border-b border-line bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-8 gap-y-4 px-6 py-3.5">
+          <NavLink to="/" className="flex items-center gap-2.5 text-ink no-underline">
+            <Logo />
+            <span className="text-lg font-bold">Better Bettor</span>
+          </NavLink>
+          <nav aria-label="Main" className="flex gap-1">
+            <NavLink to="/" end className={tab}>This Week</NavLink>
+            <NavLink to="/track" className={tab}>Track record</NavLink>
+          </nav>
+          <div className="flex-1" />
+          <NavLink to="/slip" className="flex items-center gap-2 rounded-full bg-ink px-4 py-2.5 text-[15px] font-semibold text-white no-underline">
+            Bet slip
+            <span className="rounded-full bg-white px-2 text-[13px] text-ink">{gameIds.length}</span>
+          </NavLink>
+        </div>
+      </header>
+      <main className="mx-auto flex max-w-7xl flex-col gap-6 p-6">
+        <Outlet />
+      </main>
+      <footer className="pb-8 text-center text-[13px] text-muted">
+        AC215 · Harvard · Educational class project, not betting or financial advice.
+      </footer>
+    </div>
+  );
+}
+
+export function ComingSoon({ title }: { title: string }) {
+  return (
+    <section className="rounded-2xl border border-line bg-white p-8">
+      <h1 className="m-0 text-2xl font-bold">{title}</h1>
+      <p className="mt-2 text-muted">This screen is next on the list.</p>
+    </section>
+  );
+}

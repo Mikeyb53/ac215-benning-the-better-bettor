@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+/* The Better Bettor palette: Harvard crimson on cream. Use these names (bg-crimson, text-muted…)
+   instead of raw hex codes, so the whole app can be re-themed here. */
+@theme {
+  --font-sans: "Inter Variable", Arial, sans-serif;
+
+  --color-crimson: #a51c30;
+  --color-crimson-dark: #7a1424;
+  --color-crimson-tint: #f6e6e8;
+  --color-cream: #f4efe3;
+  --color-ink: #1f1a17;
+  --color-muted: #5c524a;
+  --color-line: #e8dfd0;
+  --color-panel: #faf6ee;
+  --color-chip: #efe8da;
+  --color-field: #d9cdb9;
+  --color-market: #a89d8f;
+  --color-gain: #067647;
+  --color-gain-tint: #ecfdf3;
+  --color-loss: #6b5e55;
+  --color-warn: #93370d;
+  --color-warn-tint: #fffaeb;
+  --color-warn-line: #fedf89;
+}
+
+body {
+  margin: 0;
+  background: var(--color-cream);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}

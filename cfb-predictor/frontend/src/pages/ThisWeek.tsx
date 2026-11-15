@@ -1,0 +1,121 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AccessCodeError, api, getAccessCode, setAccessCode, type Status, type Week } from "../api";
+import { filterCards, weekCards, type Filter } from "../cards";
+import { GameCard, GameCardSkeleton } from "../components/GameCard";
+import { AccessCodeForm, EmptyState, ErrorBanner, PaperBanner } from "../components/Notices";
+import { useSlip } from "../useSlip";
+
+export const SEASON = 2026;
+
+type Load =
+  | { state: "loading" }
+  | { state: "needs-code"; wrong: boolean }
+  | { state: "error"; message: string }
+  | { state: "ready"; week: Week };
+
+export function ThisWeek() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [weekNumber, setWeekNumber] = useState<number | undefined>(undefined);
+  const [load, setLoad] = useState<Load>({ state: "loading" });
+  const [filter, setFilter] = useState<Filter>("all");
+  const [search, setSearch] = useState("");
+  const slip = useSlip();
+
+  const fetchWeek = useCallback(async (week?: number) => {
+    setLoad({ state: "loading" });
+    try {
+      const s = await api.status();
+      setStatus(s);
+      if (s.access_code_required && !getAccessCode()) {
+        setLoad({ state: "needs-code", wrong: false });
+        return;
+      }
+      setLoad({ state: "ready", week: await api.week(SEASON, week) });
+    } catch (e) {
+      if (e instanceof AccessCodeError) setLoad({ state: "needs-code", wrong: true });
+      else setLoad({ state: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+  }, []);
+
+  useEffect(() => {
+    // Load the week on first view and whenever the week picker changes.
+    void fetchWeek(weekNumber);
+  }, [fetchWeek, weekNumber]);
+
+  const cards = useMemo(() => (load.state === "ready" ? weekCards(load.week) : []), [load]);
+  const shown = useMemo(() => filterCards(cards, filter, search), [cards, filter, search]);
+  const count = (f: Filter) => filterCards(cards, f, "").length;
+
+  return (
+    <>
+      {status?.paper_mode && <PaperBanner />}
+
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1.5">
+          <h1 className="m-0 text-[32px] font-bold tracking-tight">
+            {load.state === "ready" ? `Week ${load.week.week} best bets` : "This week’s best bets"}
+          </h1>
+          <p className="m-0 text-[15px] text-muted">
+            {load.state === "ready"
+              ? `${cards.length} FBS games · best available line per game`
+              : "Every FBS game this week, compared with the sportsbook line"}
+          </p>
+        </div>
+        <label className="flex items-center gap-2 text-sm text-muted">
+          Week
+          <select value={weekNumber ?? ""} onChange={(e) => setWeekNumber(e.target.value ? Number(e.target.value) : undefined)}
+            className="rounded-lg border border-field bg-white px-2.5 py-2 text-ink">
+            <option value="">Upcoming</option>
+            {Array.from({ length: 16 }, (_, i) => i + 1).map((w) => <option key={w} value={w}>Week {w}</option>)}
+          </select>
+        </label>
+      </div>
+
+      {load.state === "needs-code" && (
+        <AccessCodeForm wrong={load.wrong} onSubmit={(code) => { setAccessCode(code); void fetchWeek(weekNumber); }} />
+      )}
+
+      {load.state === "error" && <ErrorBanner message={load.message} onRetry={() => void fetchWeek(weekNumber)} />}
+
+      {load.state === "loading" && (
+        <div aria-busy="true" aria-label="Loading this week’s games" className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-4">
+          {Array.from({ length: 6 }, (_, i) => <GameCardSkeleton key={i} />)}
+        </div>
+      )}
+
+      {load.state === "ready" && cards.length === 0 && (
+        <EmptyState title="No games to show for this week">
+          Either the schedule isn’t out yet or every game has been played. Try another week.
+        </EmptyState>
+      )}
+
+      {load.state === "ready" && cards.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter games">
+            {(["all", "value", "caution"] as const).map((f) => (
+              <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
+                className={`rounded-full border px-3.5 py-2 text-sm ${
+                  filter === f ? "border-ink bg-ink font-semibold text-white" : "border-field bg-white font-medium text-ink"}`}>
+                {{ all: "All games", value: "Value bets", caution: "Caution" }[f]} {count(f)}
+              </button>
+            ))}
+            <label className="ml-auto flex">
+              <span className="sr-only">Find a team</span>
+              <input type="search" placeholder="Find a team" value={search} onChange={(e) => setSearch(e.target.value)}
+                className="w-48 rounded-full border border-field bg-white px-3 py-2 text-sm" />
+            </label>
+          </div>
+          {shown.length === 0 ? (
+            <EmptyState title="No games match">Clear the search or pick another filter.</EmptyState>
+          ) : (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-4">
+              {shown.map((c) => (
+                <GameCard key={c.gameId} card={c} inSlip={slip.has(c.gameId)} onToggleSlip={slip.toggle} />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
