@@ -9,6 +9,8 @@ export type GameCardData = {
   away: string;
   home: string;
   neutral: boolean;
+  awayColors: [string, string] | null;
+  homeColors: [string, string] | null;
   kickoff: string;
   awayScore: number;
   homeScore: number;
@@ -69,6 +71,8 @@ export function toCard(game: Game, opportunity?: Opportunity): GameCardData {
     away: game.away_team,
     home: game.home_team,
     neutral: game.neutral_site,
+    awayColors: game.away_colors ?? null,
+    homeColors: game.home_colors ?? null,
     kickoff: kickoff(game.start_date),
     awayScore: game.predicted_score[game.away_team],
     homeScore: game.predicted_score[game.home_team],

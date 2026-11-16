@@ -14,7 +14,7 @@ export function Logo({ size = 28 }: { size?: number }) {
 }
 
 type HelmetProps = {
-  /** Shell and stripe colours. Until the API serves each team's colours, a neutral helmet. */
+  /** Shell and stripe colours: the team's primary and alternate (from CFBD). Neutral when unknown. */
   shell?: string;
   stripe?: string;
   width?: number;

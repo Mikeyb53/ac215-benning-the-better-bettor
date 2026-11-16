@@ -3,8 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../App";
-import type { Matchup } from "../api";
+import type { Matchup, Week } from "../api";
 import { SlipProvider } from "../slip";
+import { sampleWeek } from "../test/fixtures";
 
 const matchup: Matchup = {
   predicted_score: { "Ohio State": 27.4, Michigan: 24.1 },
@@ -39,9 +40,9 @@ function fakeApi(replies: Record<string, Reply[]>) {
   return calls;
 }
 
-function renderAt(url: string) {
+function renderAt(url: string, week: Week | null = null) {
   return render(
-    <SlipProvider>
+    <SlipProvider initialWeek={week}>
       <MemoryRouter initialEntries={[url]}>
         <AppRoutes />
       </MemoryRouter>
@@ -84,6 +85,23 @@ describe("Matchup", () => {
       history: [{ role: "assistant", content: "**Prediction narrative.** Ohio State by about 6." }],
       question: "Why the gap?",
     });
+  });
+
+  it("colors the helmets from the loaded week, and leaves them neutral without it", async () => {
+    const stream = () => ({ body: sse(["matchup", matchup], ["done", {}]) });
+    const shells = () => Array.from(document.querySelectorAll("section svg > g > path:first-child"))
+      .map((p) => p.getAttribute("fill"));
+
+    fakeApi({ "/predict/stream": [stream()] });
+    const { unmount } = renderAt(URL, sampleWeek());
+    await screen.findByText("27.4");
+    expect(shells()).toEqual(["#00274c", "#ba0c2f"]);      // Michigan, Ohio State
+    unmount();
+
+    fakeApi({ "/predict/stream": [stream()] });
+    renderAt(URL);
+    await screen.findByText("27.4");
+    expect(shells()).toEqual(["#D9CDB9", "#D9CDB9"]);
   });
 
   it("sends a suggested question with one click", async () => {

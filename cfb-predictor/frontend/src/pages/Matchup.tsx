@@ -5,6 +5,7 @@ import { AccessCodeError, api, getAccessCode, setAccessCode, type Matchup as Mat
 import { percent, price, signed } from "../cards";
 import { Helmet } from "../components/Brand";
 import { AccessCodeForm, EmptyState, ErrorBanner } from "../components/Notices";
+import { useSlip } from "../useSlip";
 import { SEASON } from "./ThisWeek";
 
 type Load =
@@ -34,6 +35,10 @@ export function Matchup() {
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
   const abort = useRef<AbortController | null>(null);
+  // Team colors come with the week's games; opened straight from a link, the helmets stay neutral.
+  const { week } = useSlip();
+  const game = week?.games.find((g) => g.home_team === home && g.away_team === away);
+  const colors = { [home]: game?.home_colors ?? null, [away]: game?.away_colors ?? null };
 
   const start = useCallback(async () => {
     abort.current?.abort();
@@ -101,7 +106,7 @@ export function Matchup() {
       {load.state === "ready" && (
         <div className="flex flex-wrap items-start gap-5">
           <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
-            <Scoreboard m={load.matchup} home={home} away={away} />
+            <Scoreboard m={load.matchup} home={home} away={away} colors={colors} />
             <LinesTable m={load.matchup} home={home} />
             {load.matchup.plot_png_base64 && (
               <section className="flex flex-col gap-3 rounded-2xl border border-line bg-white p-6">
@@ -138,7 +143,9 @@ export function Matchup() {
   );
 }
 
-function Scoreboard({ m, home, away }: { m: MatchupData; home: string; away: string }) {
+type TeamColors = Record<string, [string, string] | null>;
+
+function Scoreboard({ m, home, away, colors }: { m: MatchupData; home: string; away: string; colors: TeamColors }) {
   const a = m.betting_analysis;
   const margin = a.predicted_margin_home;
   const marketHome = a.moneyline?.market_home_win_prob_no_vig ?? null;
@@ -146,7 +153,7 @@ function Scoreboard({ m, home, away }: { m: MatchupData; home: string; away: str
     const range = m.predicted_range_50[team];
     return (
       <div className="flex flex-col items-center gap-1.5">
-        <Helmet width={80} mirror={mirror} />
+        <Helmet width={80} mirror={mirror} shell={colors[team]?.[0]} stripe={colors[team]?.[1]} />
         <span className="text-base font-semibold">{team}</span>
         <span className="text-5xl font-bold leading-none">{m.predicted_score[team].toFixed(1)}</span>
         {range && <span className="text-[13px] text-muted">50% range {Math.round(range[0])}–{Math.round(range[1])}</span>}

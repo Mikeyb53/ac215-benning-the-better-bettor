@@ -8,10 +8,10 @@ const TAGS = {
   none: { text: "No value bet", className: "bg-chip text-muted" },
 };
 
-function TeamRow({ name, score }: { name: string; score: number }) {
+function TeamRow({ name, score, colors }: { name: string; score: number; colors: [string, string] | null }) {
   return (
     <div className="flex items-center gap-3">
-      <Helmet />
+      <Helmet shell={colors?.[0]} stripe={colors?.[1]} />
       <span className="flex-1 text-base font-semibold">{name}</span>
       <span className="text-xl font-semibold">{score.toFixed(1)}</span>
     </div>
@@ -42,8 +42,8 @@ export function GameCard({ card, inSlip, onToggleSlip }: Props) {
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${tag.className}`}>{tag.text}</span>
       </div>
       <div className="flex flex-col gap-2.5">
-        <TeamRow name={card.away} score={card.awayScore} />
-        <TeamRow name={card.home} score={card.homeScore} />
+        <TeamRow name={card.away} score={card.awayScore} colors={card.awayColors} />
+        <TeamRow name={card.home} score={card.homeScore} colors={card.homeColors} />
         <span className="text-xs text-muted">Predicted score · line {card.lineLabel}</span>
       </div>
       <div className="flex flex-col gap-2 rounded-xl bg-panel p-3">

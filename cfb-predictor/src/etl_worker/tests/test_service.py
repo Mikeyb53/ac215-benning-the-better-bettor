@@ -144,6 +144,31 @@ class EtlServiceTests(unittest.TestCase):
 
 
 class SlateTests(unittest.TestCase):
+    def setUp(self):
+        odds._team_colors.clear()       # the per-season cache
+
+    def test_team_colors_are_fetched_once_and_checked(self):
+        teams = [
+            {"school": "Ohio State", "color": "#BA0C2F", "alternateColor": "#a7b1b7"},
+            {"school": "Rice", "color": "#00205b", "alternateColor": None},       # no alternate: use primary
+            {"school": "Navy", "color": "navy", "alternateColor": "#c5b783"},     # not a hex color: skipped
+        ]
+        with patch.object(odds, "_get", return_value=teams) as get:
+            first = odds.team_colors(2026)
+            second = odds.team_colors(2026)
+        get.assert_called_once_with("/teams/fbs", year=2026)
+        self.assertIs(first, second)
+        self.assertEqual(first, {"Ohio State": ["#ba0c2f", "#a7b1b7"], "Rice": ["#00205b", "#00205b"]})
+
+    def test_a_failed_color_lookup_does_not_fail_the_slate_and_is_retried(self):
+        games = [{"id": 1, "homeTeam": "Ohio State", "awayTeam": "Michigan",
+                  "homeClassification": "fbs", "awayClassification": "fbs"}]
+        with patch.object(odds, "_get", side_effect=[games, [], RuntimeError("CFBD down")]):
+            slate = odds.fetch_slate(2026, 12)
+        self.assertEqual((slate[0]["home_colors"], slate[0]["away_colors"]), (None, None))
+        with patch.object(odds, "_get", return_value=[{"school": "Ohio State", "color": "#ba0c2f"}]):
+            self.assertEqual(odds.team_colors(2026), {"Ohio State": ["#ba0c2f", "#ba0c2f"]})
+
     def test_current_week_is_first_unfinished_regular_week(self):
         calendar = [
             {"week": 9, "seasonType": "regular", "endDate": "2026-11-02T07:59:00.000Z"},
@@ -179,9 +204,14 @@ class SlateTests(unittest.TestCase):
             {"provider": "Bovada", "spread": -3.0},
             {"provider": "DraftKings", "spread": -3.5, "homeMoneyline": -170, "awayMoneyline": 145},
         ]}]
-        with patch.object(odds, "_get", side_effect=[games, lines]):
+        teams = [{"school": "Ohio State", "color": "#ba0c2f", "alternateColor": "#a7b1b7"},
+                 {"school": "Michigan", "color": "#00274c", "alternateColor": "#ffcb05"}]
+        with patch.object(odds, "_get", side_effect=[games, lines, teams]):
             slate = odds.fetch_slate(2026, 9)
         self.assertEqual([g["game_id"] for g in slate], [1, 3])
+        self.assertEqual(slate[0]["home_colors"], ["#ba0c2f", "#a7b1b7"])
+        self.assertEqual(slate[0]["away_colors"], ["#00274c", "#ffcb05"])
+        self.assertIsNone(slate[1]["home_colors"])      # Rice isn't in the color list
         self.assertEqual(slate[0]["odds"]["provider"], "DraftKings")
         self.assertIsNone(slate[1]["odds"])
         self.assertEqual((slate[0]["home_points"], slate[0]["away_points"]), (27, 24))

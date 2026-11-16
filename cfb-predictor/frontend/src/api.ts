@@ -31,6 +31,9 @@ export type Game = {
   predicted_score: Record<string, number>;
   predicted_range_50: Record<string, [number, number]>;
   betting_analysis: BettingAnalysis | null;
+  /** [primary, alternate] as #rrggbb, from CFBD; null when unknown. */
+  home_colors?: [string, string] | null;
+  away_colors?: [string, string] | null;
 };
 
 export type Opportunity = {

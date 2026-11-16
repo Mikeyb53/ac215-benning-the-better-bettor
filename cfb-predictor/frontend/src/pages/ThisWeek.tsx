@@ -8,7 +8,7 @@ import { useSlip } from "../useSlip";
 export const SEASON = 2026;
 
 type Load =
-  | { state: "loading" }
+  | { state: "loading"; refreshing?: boolean }
   | { state: "needs-code"; wrong: boolean }
   | { state: "error"; message: string }
   | { state: "ready"; week: Week };
@@ -22,8 +22,9 @@ export function ThisWeek() {
   const slip = useSlip();
   const { setWeek } = slip;
 
-  const fetchWeek = useCallback(async (week?: number) => {
-    setLoad({ state: "loading" });
+  /** Loads the week; with refresh, the ETL re-scrapes this season's stats from CFBD first. */
+  const fetchWeek = useCallback(async (week?: number, refresh = false) => {
+    setLoad({ state: "loading", refreshing: refresh });
     try {
       const s = await api.status();
       setStatus(s);
@@ -31,7 +32,7 @@ export function ThisWeek() {
         setLoad({ state: "needs-code", wrong: false });
         return;
       }
-      const loaded = await api.week(SEASON, week);
+      const loaded = await api.week(SEASON, week, refresh);
       setWeek(loaded);
       setLoad({ state: "ready", week: loaded });
     } catch (e) {
@@ -64,15 +65,29 @@ export function ThisWeek() {
               : "Every FBS game this week, compared with the sportsbook line"}
           </p>
         </div>
-        <label className="flex items-center gap-2 text-sm text-muted">
-          Week
-          <select value={weekNumber ?? ""} onChange={(e) => setWeekNumber(e.target.value ? Number(e.target.value) : undefined)}
-            className="rounded-lg border border-field bg-white px-2.5 py-2 text-ink">
-            <option value="">Upcoming</option>
-            {Array.from({ length: 16 }, (_, i) => i + 1).map((w) => <option key={w} value={w}>Week {w}</option>)}
-          </select>
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm text-muted">
+            Week
+            <select value={weekNumber ?? ""} onChange={(e) => setWeekNumber(e.target.value ? Number(e.target.value) : undefined)}
+              className="rounded-lg border border-field bg-white px-2.5 py-2 text-ink">
+              <option value="">Upcoming</option>
+              {Array.from({ length: 16 }, (_, i) => i + 1).map((w) => <option key={w} value={w}>Week {w}</option>)}
+            </select>
+          </label>
+          <button type="button" disabled={load.state === "loading"} onClick={() => void fetchWeek(weekNumber, true)}
+            title="Re-download this season's game stats from College Football Data, then predict again"
+            className="rounded-lg border border-field bg-white px-3 py-2 text-sm font-semibold text-ink hover:border-ink disabled:opacity-50">
+            Refresh data
+          </button>
+        </div>
       </div>
+
+      {load.state === "loading" && load.refreshing && (
+        <p role="status" className="m-0 rounded-xl border border-line bg-panel px-4 py-3 text-sm text-muted">
+          <b className="text-ink">Refreshing stats from College Football Data.</b> This re-downloads the whole
+          season and can take a few minutes; the games appear when it’s done.
+        </p>
+      )}
 
       {load.state === "needs-code" && (
         <AccessCodeForm wrong={load.wrong} onSubmit={(code) => { setAccessCode(code); void fetchWeek(weekNumber); }} />

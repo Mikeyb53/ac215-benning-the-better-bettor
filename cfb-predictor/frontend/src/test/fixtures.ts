@@ -13,6 +13,8 @@ function game(id: number, away: string, home: string, opts: Partial<Game> = {}):
     odds: { provider: "DraftKings", as_of: "2026-11-21T09:00:00+00:00", home_spread: -3.5, home_moneyline: -165, away_moneyline: 140 },
     predicted_score: { [home]: 27.4, [away]: 24.1 },
     predicted_range_50: { [home]: [21, 33], [away]: [18, 30] },
+    home_colors: ["#ba0c2f", "#a7b1b7"],
+    away_colors: ["#00274c", "#ffcb05"],
     betting_analysis: {
       predicted_margin_home: 6.3,
       spread: { home_spread: -3.5, edge_points: 2.8, pick: home, pick_line: -3.5, cover_prob: 0.556, "expected_value_per_$1": 0.061 },

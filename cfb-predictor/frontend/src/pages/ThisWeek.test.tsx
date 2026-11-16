@@ -54,6 +54,44 @@ describe("This Week", () => {
     expect(screen.getByText(/Paper picks/)).toBeInTheDocument();
   });
 
+  it("paints each helmet in its team's colors, and a neutral helmet when they're unknown", async () => {
+    const week = sampleWeek();
+    week.games[0].home_colors = null;        // Texas, with no colors from CFBD
+    fakeApi({ "/status": [open], "/week": [{ body: week }] });
+    renderApp();
+    await screen.findByRole("heading", { name: "Week 12 best bets" });
+    const shells = (card: HTMLElement) =>
+      Array.from(card.querySelectorAll("svg > g > path:first-child")).map((p) => p.getAttribute("fill"));
+    const cards = screen.getAllByRole("article");
+    expect(shells(cards[0])).toEqual(["#00274c", "#ba0c2f"]);     // Michigan, then Ohio State
+    expect(shells(cards[2])).toEqual(["#00274c", "#D9CDB9"]);     // Texas falls back to neutral
+  });
+
+  it("refreshes the stats when asked, saying it can take a few minutes", async () => {
+    // The refresh answers only when the test says so, like a scrape that takes minutes.
+    let finish = () => {};
+    const refreshed = new Promise<void>((resolve) => { finish = resolve; });
+    const weekBodies: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/status") return new Response(JSON.stringify(open.body));
+      const body = JSON.parse(String(init.body));
+      weekBodies.push(body);
+      if (body.refresh) await refreshed;
+      return new Response(JSON.stringify(sampleWeek()));
+    }));
+    renderApp();
+    await screen.findByRole("heading", { name: "Week 12 best bets" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh data" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Refreshing stats from College Football Data");
+    expect(screen.getByRole("button", { name: "Refresh data" })).toBeDisabled();
+
+    finish();
+    expect(await screen.findByRole("heading", { name: "Week 12 best bets" })).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(weekBodies.map((b) => (b as { refresh: boolean }).refresh)).toEqual([false, true]);
+  });
+
   it("asks for the access code, then sends it with the request", async () => {
     const calls = fakeApi({
       "/status": [{ body: { access_code_required: true, paper_mode: false } }, { body: { access_code_required: true, paper_mode: false } }],
