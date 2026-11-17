@@ -14,6 +14,42 @@ os.environ.setdefault("CFBD_API_KEY", "test-key")
 
 import main
 import odds
+from documents import build_documents
+
+
+def season_frame() -> pd.DataFrame:
+    """A tiny complete_df: two Ohio State games (Michigan, then Rice), one row per team per game."""
+    rows = [
+        # GameId, Week, Team, Opponent, points_scored, Offense Ppa, Offense SuccessRate
+        (1, 1, "Ohio State", "Michigan", 30, 0.30, 0.50),
+        (1, 1, "Michigan", "Ohio State", 20, 0.10, 0.40),
+        (2, 2, "Ohio State", "Rice", 40, 0.50, 0.60),
+        (2, 2, "Rice", "Ohio State", 10, -0.10, 0.30),
+    ]
+    frame = pd.DataFrame(rows, columns=["GameId", "Week", "Team", "Opponent", "points_scored",
+                                        "Offense Ppa", "Offense SuccessRate"])
+    frame["Season"] = 2026
+    return frame
+
+
+class DocumentTests(unittest.TestCase):
+    def test_builds_a_season_summary_with_ranks_and_the_recent_games(self):
+        docs, unknown = build_documents(season_frame(), ["Ohio State"], 2026)
+        self.assertEqual(unknown, {})
+        self.assertEqual([d["id"] for d in docs], ["2026:Ohio State:summary", "2026:Ohio State:game:1",
+                                                   "2026:Ohio State:game:2"])
+        summary = docs[0]["text"]
+        self.assertIn("2026 season-to-date for Ohio State (2 games played)", summary)
+        self.assertIn("points scored per game 35.0 (rank 1 of 3)", summary)
+        self.assertIn("points allowed per game 15.0", summary)          # 20 and 10, from the opponents' rows
+        self.assertIn("offensive success rate 55.0%", summary)
+        self.assertEqual(docs[2]["text"].split(". ")[0], "Week 2, Ohio State vs Rice: scored 40, allowed 10")
+        self.assertEqual(docs[2]["metadata"], {"team": "Ohio State", "season": 2026, "week": 2, "type": "game"})
+
+    def test_suggests_close_matches_for_unknown_teams_and_handles_an_empty_season(self):
+        docs, unknown = build_documents(season_frame(), ["Ohio St"], 2026)
+        self.assertEqual((docs, unknown), ([], {"Ohio St": ["Ohio State"]}))
+        self.assertEqual(build_documents(season_frame(), ["Rice"], 2025), ([], {"Rice": []}))
 
 
 class EtlServiceTests(unittest.TestCase):
@@ -61,6 +97,21 @@ class EtlServiceTests(unittest.TestCase):
 
         self.assertEqual(result["rows"], 1)
         self.assertEqual(result["documents"][0]["metadata"]["data_version"], result["data_version"]["id"])
+
+    def test_refresh_can_return_documents_for_every_team_from_the_same_scrape(self):
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch.object(main.etl, "scrape_me_some_data", return_value=season_frame()) as scrape,
+                patch.object(main, "MANIFEST_PATH", str(Path(temp_dir) / "manifest.jsonl")),
+                patch.object(main, "LATEST_PATH", str(Path(temp_dir) / "data_version.json")),
+            ):
+                plain = main.refresh(main.RefreshRequest(season=2026))
+                full = main.refresh(main.RefreshRequest(season=2026, documents=True))
+        self.assertNotIn("documents", plain)
+        self.assertEqual(scrape.call_count, 2)          # one scrape per call, documents or not
+        summaries = sorted(d["metadata"]["team"] for d in full["documents"] if d["metadata"]["type"] == "season_summary")
+        self.assertEqual(summaries, ["Michigan", "Ohio State", "Rice"])
+        self.assertTrue(all(d["metadata"]["data_version"] == full["data_version"]["id"] for d in full["documents"]))
 
     def test_ingest_rejects_empty_scrape(self):
         with patch.object(main.etl, "scrape_me_some_data", return_value=pd.DataFrame()):

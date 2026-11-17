@@ -320,7 +320,8 @@ async def ask(req: AskRequest):
 class WeekRequest(BaseModel):
     season: int = Field(2026, description="Season")
     week: int | None = Field(None, description="Week number; leave it out for the upcoming week", examples=[10])
-    refresh: bool = Field(False, description="Re-scrape CFBD stats before predicting (a few minutes)")
+    refresh: bool = Field(False, description="Re-scrape CFBD stats and reload every team's stats into the "
+                                             "vector store before predicting (a few minutes)")
 
 
 @app.post("/week", dependencies=[Depends(require_code)], tags=["Weekly plan"],
@@ -333,7 +334,11 @@ async def predict_week(req: WeekRequest):
     `/allocate`) and `skipped` (games with a team that has no stats yet)."""
     try:
         if req.refresh:
-            await clients.etl_refresh(req.season)
+            # One scrape refreshes both the model's stats file and the coach's retrieval documents
+            refreshed = await clients.etl_refresh(req.season, documents=True)
+            n = await asyncio.to_thread(vectorstore.upsert_documents, refreshed.get("documents", []))
+            await asyncio.to_thread(ingest_guidance)
+            log.info("refresh: loaded %d documents into the vector store", n)
         slate = await clients.etl_slate(req.season, req.week)
         batch = await clients.regression_predict_batch(
             [{"home_team": g["home_team"], "away_team": g["away_team"]} for g in slate["games"]],

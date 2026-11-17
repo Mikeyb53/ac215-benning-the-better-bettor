@@ -2,7 +2,7 @@
   ETL    POST /ingest  {"teams": [..], "season": 2026} -> {"documents": [{"id","text","metadata"}]}
   ETL    GET  /odds?home=..&away=..&season=..  -> {"provider","as_of","home_spread","home_moneyline","away_moneyline"}
   REG    POST /predict {"home_team","away_team","season"} -> {"home_score": float, "away_score": float}
-  ETL    POST /refresh {"season"} -> {"rows", "data_version"}
+  ETL    POST /refresh {"season", "documents"} -> {"rows", "data_version", "documents" (when asked)}
   ETL    GET  /slate?season=..&week=..  -> {"season","week","games": [{"game_id","home_team","away_team","odds",..}]}
   REG    POST /predict_batch {"season","games": [{"home_team","away_team"}]} -> {"predictions": [..], "skipped": [..]}
 """
@@ -62,9 +62,9 @@ async def regression_predict(home: str, away: str, season: int) -> dict:
         r.raise_for_status()
         return r.json()
 
-async def etl_refresh(season: int) -> dict:
+async def etl_refresh(season: int, documents: bool = False) -> dict:
     async with await _client(config.ETL_URL, SLATE_TIMEOUT) as c:
-        r = await c.post(f"{config.ETL_URL}/refresh", json={"season": season})
+        r = await c.post(f"{config.ETL_URL}/refresh", json={"season": season, "documents": documents})
         r.raise_for_status()
         return r.json()
 

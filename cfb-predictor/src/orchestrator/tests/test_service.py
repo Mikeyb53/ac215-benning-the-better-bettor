@@ -170,6 +170,34 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(o["game_id"], o["market"], o["pick"]) for o in result["opportunities"]],
                          [(1, "spread", "Ohio State")])
 
+    async def test_week_refresh_reloads_the_stats_and_the_vector_store_from_one_scrape(self):
+        on_loop_thread = []
+        docs = [{"id": "2026:Ohio State:summary", "text": "stats", "metadata": {"team": "Ohio State"}}]
+
+        def record(result):
+            def call(*args):
+                on_loop_thread.append(threading.current_thread() is threading.main_thread())
+                return result
+            return call
+
+        with (
+            patch.object(main.clients, "etl_refresh", new_callable=AsyncMock,
+                         return_value={"rows": 4, "data_version": {"id": "v"}, "documents": docs}) as refresh,
+            patch.object(main.clients, "etl_slate", new_callable=AsyncMock,
+                         return_value={"season": 2026, "week": 9, "games": []}),
+            patch.object(main.clients, "regression_predict_batch", new_callable=AsyncMock,
+                         return_value={"predictions": [], "skipped": []}),
+            patch.object(main.vectorstore, "upsert_documents", side_effect=record(1)) as upsert,
+            patch.object(main, "ingest_guidance", side_effect=record(None)) as guidance,
+        ):
+            result = await main.predict_week(main.WeekRequest(refresh=True))
+
+        refresh.assert_awaited_once_with(2026, documents=True)
+        upsert.assert_called_once_with(docs)
+        guidance.assert_called_once_with()
+        self.assertEqual(on_loop_thread, [False, False])     # embedding runs off the event loop
+        self.assertEqual(result["games"], [])
+
 
 class BettingTests(unittest.TestCase):
     pred = {"home_score": 28, "away_score": 21}

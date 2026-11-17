@@ -105,13 +105,24 @@ def ingest(req: IngestRequest):
 
 class RefreshRequest(BaseModel):
     season: int = Field(2026, description="Season to scrape")
+    documents: bool = Field(False, description="Also return the text documents for every team in the season, "
+                                               "for the orchestrator's vector store")
 
 
 @app.post("/refresh", summary="Re-scrape CFBD for every team")
 def refresh(req: RefreshRequest):
-    """Re-scrape CFBD for every team without building documents (used by the weekly slate)."""
+    """Re-scrape CFBD for every team (used by the weekly slate). With `documents`, also return each
+    team's text documents from the same scrape, so the vector store is refreshed without a second one."""
     df = _scrape(req.season)
-    return {"rows": len(df), "data_version": _record_version(df, req.season)}
+    version = _record_version(df, req.season)
+    result = {"rows": len(df), "data_version": version}
+    if req.documents:
+        teams = sorted(df.loc[df["Season"] == req.season, "Team"].dropna().unique())
+        docs, _ = build_documents(df, teams, req.season)
+        for d in docs:
+            d.setdefault("metadata", {})["data_version"] = version["id"]
+        result["documents"] = docs
+    return result
 
 
 @app.get("/odds", summary="Betting lines for one game")
