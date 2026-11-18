@@ -75,6 +75,7 @@ echo "One service account per service, each with only what it needs..."
 add_account bettor-orchestrator "Bettor orchestrator (Cloud Run)"
 add_account bettor-etl "Bettor ETL worker (Cloud Run)"
 add_account bettor-regression "Bettor regression service (Cloud Run)"
+add_account bettor-web "Bettor web app (Cloud Run)"      # no roles: it serves files and calls the public API
 
 grant_bucket "$DATA_BUCKET" "$ETL_SA" roles/storage.objectAdmin          # writes complete_df.csv
 grant_bucket "$DATA_BUCKET" "$REGRESSION_SA" roles/storage.objectViewer
