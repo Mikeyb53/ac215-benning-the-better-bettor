@@ -98,7 +98,7 @@ if wanted bettor-web; then
   docker push "$(image bettor-web)"
   gcloud run deploy bettor-web "${COMMON[@]}" --image="$(image bettor-web)" --port=80 \
     --allow-unauthenticated --service-account="$(account bettor-web)" \
-    --memory=256Mi --cpu=1 --max-instances=3 \
+    --memory=512Mi --cpu=1 --max-instances=3 \
     --set-env-vars="API_UPSTREAM=$(url bettor-orchestrator)"
 fi
 
