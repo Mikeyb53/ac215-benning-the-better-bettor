@@ -7,9 +7,9 @@
 # bettor-web (the React app) and bettor-orchestrator (the API) are public.
 set -euo pipefail
 # Git Bash on Windows rewrites arguments that look like Unix paths (mount-path=/app/data) into
-# Windows paths, which Cloud Run rejects. Every path this script sends is a container path, so
-# turn that off. It has no effect on macOS, Linux or the VM.
-export MSYS_NO_PATHCONV=1
+# Windows paths, which Cloud Run rejects. Leave the two options that carry container paths alone,
+# but not everything: gcloud's own launcher needs its path converted. No effect on macOS, Linux or the VM.
+export MSYS2_ARG_CONV_EXCL="--add-volume-mount;--set-env-vars"
 cd "$(dirname "$0")/.."
 
 PROJECT_ID="${PROJECT_ID:-bettor-project}"
