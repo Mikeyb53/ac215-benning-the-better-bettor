@@ -6,6 +6,10 @@
 # etl-worker and regression-service are private: only the orchestrator's account may call them.
 # bettor-web (the React app) and bettor-orchestrator (the API) are public.
 set -euo pipefail
+# Git Bash on Windows rewrites arguments that look like Unix paths (mount-path=/app/data) into
+# Windows paths, which Cloud Run rejects. Every path this script sends is a container path, so
+# turn that off. It has no effect on macOS, Linux or the VM.
+export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 
 PROJECT_ID="${PROJECT_ID:-bettor-project}"
