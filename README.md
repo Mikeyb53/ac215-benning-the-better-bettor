@@ -7,6 +7,8 @@ Team: Liwei Li   |  Dilzafer Singh  |  Michael Benning
 
 The "Better Bettor" predicts college football scores using the most recently published statistical data, compares them with online sportsbook lines, and offers an LLM-driven "betting coach" to explain what the numbers mean in terms of a betting opportunity. Users see every scheduled game of the week - prioritized by potential value, research a matchup with the coach, size a weekly betting plan, lock it before kickoff, and grade it against real outcomes. It is an educational project: the model has not been shown to beat the market, and the app says so.
 
+**Try it live:** [bettor-web-541963950064.us-central1.run.app](https://bettor-web-541963950064.us-central1.run.app). The app asks for an access code (shared with the teaching staff) the first time it loads the week's games, since that and the coach's analysis run the model and the LLM; the code is remembered until the browser tab is closed. A first visit after a quiet spell can take about 20 seconds while Cloud Run starts the services.
+
 Previous milestone documentations: [Milestone 3](cfb-predictor/docs/milestone3/README.md) (training, pipeline, Cloud Run, monitoring) and [Milestone 2](cfb-predictor/docs/milestone2/README.md) (the app's services and data).
 
 ## Contents
@@ -92,6 +94,13 @@ flowchart LR
 
 The full list, with request and response shapes, is in the design document's [API contract summary](cfb-predictor/docs/milestone4/design.md#6-api-contract-summary), and the interactive documentation is served at `/docs` on each service ([api.md](cfb-predictor/docs/api.md)).
 
+**Deployed URLs** on Cloud Run (the ETL worker and regression service are private):
+
+| What | URL |
+|---|---|
+| **The app** | https://bettor-web-541963950064.us-central1.run.app |
+| Orchestrator API docs | https://bettor-orchestrator-541963950064.us-central1.run.app/docs |
+
 **Local URLs** after `docker compose up`:
 
 | What | URL |
@@ -176,5 +185,5 @@ Team names follow College Football Data's spelling (**Ohio State**, not *Ohio St
 ## 9. Limitations and Next Steps
 
 - **The model has no proven edge over the market.** The 2025 backtest found it trails the closing line, so picks are labelled paper picks.
-- **The new frontend isn't deployed yet.** The live Cloud Run app still serves the original page; Milestone 5 deploys the frontend with the API.
+- **Cloud Run, not yet Kubernetes.** The new frontend runs on Cloud Run as its own service (`bettor-web`), but the orchestrator still holds the vector store in memory, so it runs as a single instance.
 - **Milestone 5:** deployment to Kubernetes with Qdrant as its own service so the API can scale out, continuous deployment on merge to `main`, automated retraining, and the distilled injury-availability signals from the market-intelligence service in the matchup page's "What the model doesn't know" card.
