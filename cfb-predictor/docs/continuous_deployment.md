@@ -25,8 +25,11 @@ the cluster back for a demo.
 The workflow signs in with **Workload Identity Federation**: GitHub gives each run a short-lived
 OIDC token, which Google exchanges for credentials of the `bettor-deployer` service account. Only
 workflows in the repositories listed in the identity provider's condition can do this, and no key is
-stored anywhere. The repository holds two variables (not secrets): `GCP_WORKLOAD_IDENTITY_PROVIDER`
-and `GCP_DEPLOYER_SA`.
+stored anywhere. The provider's name and the account's email are written in the workflow's `env`
+(`WIF_PROVIDER`, `DEPLOYER_SA`): they aren't secrets, and they work only for the listed repositories.
+Repository variables `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_DEPLOYER_SA` override them, for example
+to deploy to another Google project. So a repository needs no settings for CD; on a personal-account
+repository, where only the owner can set variables, that matters.
 
 `bettor-deployer` can deploy Cloud Run services and the GKE cluster, push images, read the app's
 secrets (Pulumi copies them into the cluster), use Pulumi's state bucket and KMS key, and manage IAM
@@ -40,8 +43,8 @@ Once, as a project owner, from `cfb-predictor/` (after `setup_cloud_run.sh` and 
 bash scripts/setup_github_deploy.sh
 ```
 
-It creates the identity pool, the GitHub provider and `bettor-deployer`, and sets the two variables
-with `gh` when you have admin rights on the repository (otherwise it prints them for an admin to add).
+It creates the identity pool, the GitHub provider and `bettor-deployer`, and also sets the two
+optional variables with `gh` where you have admin rights.
 To trust another repository, such as the team repository, list them all:
 
 ```bash
@@ -49,5 +52,6 @@ GITHUB_REPOS="Mikeyb53/ac215-benning-the-better-bettor leewaylee365/ac215-bennin
   bash scripts/setup_github_deploy.sh
 ```
 
-To have merges update the cluster too, set the repository variable `GKE_ENABLED` to `true`
-(`gh variable set GKE_ENABLED --body true`); delete it or set it to `false` before destroying the cluster.
+To have merges update the cluster too, the repository's owner can set the variable `GKE_ENABLED` to
+`true` (`gh variable set GKE_ENABLED --body true`), and delete it before destroying the cluster.
+Without it, anyone with write access deploys to GKE with **Run workflow** (target `gke` or `both`).

@@ -86,10 +86,10 @@ for repo in $GITHUB_REPOS; do
      && gh variable set GCP_DEPLOYER_SA --repo "$repo" --body "$DEPLOYER_SA"; then
     echo "Set the workflow variables on ${repo}."
   else
-    echo "Could not set the variables on ${repo} (needs admin rights there). Ask an admin to add these"
-    echo "repository variables (Settings > Secrets and variables > Actions > Variables):"
-    echo "  GCP_WORKLOAD_IDENTITY_PROVIDER = ${PROVIDER_NAME}"
-    echo "  GCP_DEPLOYER_SA                = ${DEPLOYER_SA}"
+    # Fine: the workflow has these values built in (its env: WIF_PROVIDER, DEPLOYER_SA); the
+    # variables only override them, e.g. for another Google project.
+    echo "Did not set the optional variables on ${repo} (needs admin rights); the workflow's defaults apply."
   fi
 done
-echo "Done. Optional: set the variable GKE_ENABLED to true while the GKE cluster should follow main."
+echo "Done. Optional, on repositories you own: set the variable GKE_ENABLED to true while the GKE"
+echo "cluster should follow main. Otherwise deploy to GKE with Run workflow on the Actions tab."
