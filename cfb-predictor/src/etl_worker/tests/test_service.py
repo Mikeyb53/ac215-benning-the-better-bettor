@@ -14,6 +14,42 @@ os.environ.setdefault("CFBD_API_KEY", "test-key")
 
 import main
 import odds
+from documents import build_documents
+
+
+def season_frame() -> pd.DataFrame:
+    """A tiny complete_df: two Ohio State games (Michigan, then Rice), one row per team per game."""
+    rows = [
+        # GameId, Week, Team, Opponent, points_scored, Offense Ppa, Offense SuccessRate
+        (1, 1, "Ohio State", "Michigan", 30, 0.30, 0.50),
+        (1, 1, "Michigan", "Ohio State", 20, 0.10, 0.40),
+        (2, 2, "Ohio State", "Rice", 40, 0.50, 0.60),
+        (2, 2, "Rice", "Ohio State", 10, -0.10, 0.30),
+    ]
+    frame = pd.DataFrame(rows, columns=["GameId", "Week", "Team", "Opponent", "points_scored",
+                                        "Offense Ppa", "Offense SuccessRate"])
+    frame["Season"] = 2026
+    return frame
+
+
+class DocumentTests(unittest.TestCase):
+    def test_builds_a_season_summary_with_ranks_and_the_recent_games(self):
+        docs, unknown = build_documents(season_frame(), ["Ohio State"], 2026)
+        self.assertEqual(unknown, {})
+        self.assertEqual([d["id"] for d in docs], ["2026:Ohio State:summary", "2026:Ohio State:game:1",
+                                                   "2026:Ohio State:game:2"])
+        summary = docs[0]["text"]
+        self.assertIn("2026 season-to-date for Ohio State (2 games played)", summary)
+        self.assertIn("points scored per game 35.0 (rank 1 of 3)", summary)
+        self.assertIn("points allowed per game 15.0", summary)          # 20 and 10, from the opponents' rows
+        self.assertIn("offensive success rate 55.0%", summary)
+        self.assertEqual(docs[2]["text"].split(". ")[0], "Week 2, Ohio State vs Rice: scored 40, allowed 10")
+        self.assertEqual(docs[2]["metadata"], {"team": "Ohio State", "season": 2026, "week": 2, "type": "game"})
+
+    def test_suggests_close_matches_for_unknown_teams_and_handles_an_empty_season(self):
+        docs, unknown = build_documents(season_frame(), ["Ohio St"], 2026)
+        self.assertEqual((docs, unknown), ([], {"Ohio St": ["Ohio State"]}))
+        self.assertEqual(build_documents(season_frame(), ["Rice"], 2025), ([], {"Rice": []}))
 
 
 class EtlServiceTests(unittest.TestCase):
@@ -62,6 +98,21 @@ class EtlServiceTests(unittest.TestCase):
         self.assertEqual(result["rows"], 1)
         self.assertEqual(result["documents"][0]["metadata"]["data_version"], result["data_version"]["id"])
 
+    def test_refresh_can_return_documents_for_every_team_from_the_same_scrape(self):
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch.object(main.etl, "scrape_me_some_data", return_value=season_frame()) as scrape,
+                patch.object(main, "MANIFEST_PATH", str(Path(temp_dir) / "manifest.jsonl")),
+                patch.object(main, "LATEST_PATH", str(Path(temp_dir) / "data_version.json")),
+            ):
+                plain = main.refresh(main.RefreshRequest(season=2026))
+                full = main.refresh(main.RefreshRequest(season=2026, documents=True))
+        self.assertNotIn("documents", plain)
+        self.assertEqual(scrape.call_count, 2)          # one scrape per call, documents or not
+        summaries = sorted(d["metadata"]["team"] for d in full["documents"] if d["metadata"]["type"] == "season_summary")
+        self.assertEqual(summaries, ["Michigan", "Ohio State", "Rice"])
+        self.assertTrue(all(d["metadata"]["data_version"] == full["data_version"]["id"] for d in full["documents"]))
+
     def test_ingest_rejects_empty_scrape(self):
         with patch.object(main.etl, "scrape_me_some_data", return_value=pd.DataFrame()):
             with self.assertRaises(HTTPException) as raised:
@@ -107,6 +158,35 @@ class EtlServiceTests(unittest.TestCase):
         fetch.assert_called_once_with(2026, 9)
         self.assertEqual(result, {"season": 2026, "week": 9, "games": games})
 
+    def test_slate_moves_on_once_every_game_of_the_week_has_kicked_off(self):
+        # one game final, one under way (started in the past); next week's game is in the future
+        played = [{"game_id": 1, "completed": True, "start_date": "2026-11-14T17:00:00.000Z"},
+                  {"game_id": 2, "completed": False, "start_date": "2026-11-15T18:00:00.000Z"}]
+        upcoming = [{"game_id": 3, "completed": False, "start_date": "2099-11-21T17:00:00.000Z"}]
+        with (
+            patch.object(main, "current_week", return_value=11),
+            patch.object(main, "fetch_slate", side_effect=[played, upcoming]) as fetch,
+        ):
+            result = main.slate(season=2026)
+        self.assertEqual([c.args for c in fetch.call_args_list], [(2026, 11), (2026, 12)])
+        self.assertEqual(result, {"season": 2026, "week": 12, "games": upcoming})
+
+    def test_slate_keeps_the_week_when_the_next_has_no_games(self):
+        played = [{"game_id": 1, "completed": True, "start_date": "2026-11-28T17:00:00.000Z"}]
+        with (
+            patch.object(main, "current_week", return_value=14),
+            patch.object(main, "fetch_slate", side_effect=[played, []]),
+        ):
+            result = main.slate(season=2026)
+        self.assertEqual(result["week"], 14)
+
+    def test_slate_never_moves_an_explicit_week(self):
+        played = [{"game_id": 1, "completed": True, "start_date": "2026-11-14T17:00:00.000Z"}]
+        with patch.object(main, "fetch_slate", return_value=played) as fetch:
+            result = main.slate(season=2026, week=11)
+        fetch.assert_called_once_with(2026, 11)
+        self.assertEqual(result["week"], 11)
+
     def test_slate_maps_cfbd_failure_to_bad_gateway(self):
         with patch.object(main, "fetch_slate", side_effect=RuntimeError("offline")):
             with self.assertRaises(HTTPException) as raised:
@@ -115,6 +195,31 @@ class EtlServiceTests(unittest.TestCase):
 
 
 class SlateTests(unittest.TestCase):
+    def setUp(self):
+        odds._team_colors.clear()       # the per-season cache
+
+    def test_team_colors_are_fetched_once_and_checked(self):
+        teams = [
+            {"school": "Ohio State", "color": "#BA0C2F", "alternateColor": "#a7b1b7"},
+            {"school": "Rice", "color": "#00205b", "alternateColor": None},       # no alternate: use primary
+            {"school": "Navy", "color": "navy", "alternateColor": "#c5b783"},     # not a hex color: skipped
+        ]
+        with patch.object(odds, "_get", return_value=teams) as get:
+            first = odds.team_colors(2026)
+            second = odds.team_colors(2026)
+        get.assert_called_once_with("/teams/fbs", year=2026)
+        self.assertIs(first, second)
+        self.assertEqual(first, {"Ohio State": ["#ba0c2f", "#a7b1b7"], "Rice": ["#00205b", "#00205b"]})
+
+    def test_a_failed_color_lookup_does_not_fail_the_slate_and_is_retried(self):
+        games = [{"id": 1, "homeTeam": "Ohio State", "awayTeam": "Michigan",
+                  "homeClassification": "fbs", "awayClassification": "fbs"}]
+        with patch.object(odds, "_get", side_effect=[games, [], RuntimeError("CFBD down")]):
+            slate = odds.fetch_slate(2026, 12)
+        self.assertEqual((slate[0]["home_colors"], slate[0]["away_colors"]), (None, None))
+        with patch.object(odds, "_get", return_value=[{"school": "Ohio State", "color": "#ba0c2f"}]):
+            self.assertEqual(odds.team_colors(2026), {"Ohio State": ["#ba0c2f", "#ba0c2f"]})
+
     def test_current_week_is_first_unfinished_regular_week(self):
         calendar = [
             {"week": 9, "seasonType": "regular", "endDate": "2026-11-02T07:59:00.000Z"},
@@ -124,6 +229,17 @@ class SlateTests(unittest.TestCase):
         now = dt.datetime(2026, 10, 27, tzinfo=dt.timezone.utc)
         with patch.object(odds, "_get", return_value=calendar):
             self.assertEqual(odds.current_week(2026, now), 9)
+
+    def test_all_kicked_off_counts_final_and_started_games(self):
+        now = dt.datetime(2026, 11, 15, 19, tzinfo=dt.timezone.utc)
+        final = {"completed": True, "start_date": "2026-11-14T17:00:00.000Z"}
+        live = {"completed": False, "start_date": "2026-11-15T18:00:00.000Z"}
+        later = {"completed": False, "start_date": "2026-11-15T23:30:00.000Z"}
+        no_time = {"completed": False, "start_date": None}
+        self.assertTrue(odds.all_kicked_off([final, live], now))
+        self.assertFalse(odds.all_kicked_off([final, later], now))
+        self.assertFalse(odds.all_kicked_off([final, no_time], now))
+        self.assertFalse(odds.all_kicked_off([], now))
 
     def test_fetch_slate_keeps_fbs_matchups_and_attaches_lines(self):
         games = [
@@ -139,9 +255,14 @@ class SlateTests(unittest.TestCase):
             {"provider": "Bovada", "spread": -3.0},
             {"provider": "DraftKings", "spread": -3.5, "homeMoneyline": -170, "awayMoneyline": 145},
         ]}]
-        with patch.object(odds, "_get", side_effect=[games, lines]):
+        teams = [{"school": "Ohio State", "color": "#ba0c2f", "alternateColor": "#a7b1b7"},
+                 {"school": "Michigan", "color": "#00274c", "alternateColor": "#ffcb05"}]
+        with patch.object(odds, "_get", side_effect=[games, lines, teams]):
             slate = odds.fetch_slate(2026, 9)
         self.assertEqual([g["game_id"] for g in slate], [1, 3])
+        self.assertEqual(slate[0]["home_colors"], ["#ba0c2f", "#a7b1b7"])
+        self.assertEqual(slate[0]["away_colors"], ["#00274c", "#ffcb05"])
+        self.assertIsNone(slate[1]["home_colors"])      # Rice isn't in the color list
         self.assertEqual(slate[0]["odds"]["provider"], "DraftKings")
         self.assertIsNone(slate[1]["odds"])
         self.assertEqual((slate[0]["home_points"], slate[0]["away_points"]), (27, 24))

@@ -3,7 +3,7 @@ from pathlib import Path
 from anthropic import AsyncAnthropic
 from fastapi import Depends, FastAPI, HTTPException, Query, Security
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.security import APIKeyHeader
 # from pydantic import BaseModel
 import httpx
@@ -17,9 +17,10 @@ import json
 # from . import clients, config, vectorstore
 # from .betting import analyze, guidance_topics
 from .betting_guidance import ingest_guidance
-from .prompt import SYSTEM, build_prompt
+from .prompt import ASK_SYSTEM, SYSTEM, build_prompt
 from .betting import analyze, guidance_topics, rank_opportunities
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from typing import Literal
 # from . import clients, config, portfolio, vectorstore
 
 from . import clients, cloud_logging, config, news, portfolio, storage, tracking, vectorstore
@@ -153,6 +154,32 @@ async def predict(req: PredictRequest):
     Returns `predicted_score`, `odds`, `betting_analysis` (edge, probabilities and expected value per
     market), `narrative` (Markdown), `coach_topics`, `news` (recent Exa headlines per team; empty without
     an Exa key) and `plot_png_base64` (the score distributions)."""
+    m = await _matchup(req)
+    h, a = req.home_team, req.away_team
+    started = time.monotonic()
+    msg = await llm.messages.create(
+        model=config.ANTHROPIC_MODEL,
+        max_tokens=4000,
+        system=SYSTEM,
+        messages=[{"role": "user", "content": m["prompt"]}],
+    )
+    narrative = "".join(b.text for b in msg.content if b.type == "text")
+    _log_llm_call(f"LLM analysis for {a} at {h}", started, getattr(msg, "usage", None))
+    return {
+        "predicted_score": {h: m["pred"]["home_score"], a: m["pred"]["away_score"]},
+        "odds": m["odds"],
+        "betting_analysis": m["analysis"],
+        "narrative": narrative,
+        "coach_topics": m["topics"],
+        "news": m["news"],
+        "plot_png_base64": m["pred"].get("plot_png_base64"),
+    }
+
+
+async def _matchup(req: PredictRequest) -> dict:
+    """Everything /predict and /predict/stream send the LLM: the prediction, the line and the
+    betting math, plus the retrieved stats, guidance and news, assembled into the prompt.
+    Upstream failures become HTTP errors here, before any response starts."""
     h, a, s = req.home_team, req.away_team, req.season
     try:
         if req.refresh:
@@ -178,34 +205,123 @@ async def predict(req: PredictRequest):
     away_ctx = await asyncio.to_thread(vectorstore.search_team, a, s, q)
     home_news, away_news = await asyncio.gather(news.team_news(h), news.team_news(a))
     prompt = build_prompt(h, a, s, pred, odds, analysis, home_ctx, away_ctx, guidance, home_news, away_news)
+    return {"pred": pred, "odds": odds, "analysis": analysis, "topics": topics,
+            "news": {h: home_news, a: away_news}, "prompt": prompt}
 
-    started = time.monotonic()
-    msg = await llm.messages.create(
-        model=config.ANTHROPIC_MODEL,
-        max_tokens=4000,
-        system=SYSTEM,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    narrative = "".join(b.text for b in msg.content if b.type == "text")
-    usage = getattr(msg, "usage", None)
-    cloud_logging.event(log, "llm_call", f"LLM analysis for {a} at {h}", model=config.ANTHROPIC_MODEL,
+
+def _log_llm_call(message: str, started: float, usage) -> None:
+    """One llm_call event per Anthropic request: the LLM-usage metric and alert count these."""
+    cloud_logging.event(log, "llm_call", message, model=config.ANTHROPIC_MODEL,
                         seconds=round(time.monotonic() - started, 1),
                         input_tokens=getattr(usage, "input_tokens", None),
                         output_tokens=getattr(usage, "output_tokens", None))
-    return {
+
+
+def _sse(event: str, data: dict) -> str:
+    """One server-sent event: the browser reads `event` and the JSON in `data`."""
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+# Server-sent events must reach the browser as they're written, not buffered by a proxy.
+SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+SSE_RESPONSE = {200: {"description": "A `text/event-stream` of the events described above",
+                      "content": {"text/event-stream": {}}}}
+
+
+async def _stream_llm(system: str, messages: list[dict], max_tokens: int, label: str):
+    """Yields `delta` events with the LLM's text as it's written, then `done`; an LLM failure
+    after the stream has started arrives as an `error` event, since the status is already sent."""
+    started = time.monotonic()
+    try:
+        async with llm.messages.stream(model=config.ANTHROPIC_MODEL, max_tokens=max_tokens,
+                                       system=system, messages=messages) as stream:
+            async for text in stream.text_stream:
+                yield _sse("delta", {"text": text})
+            final = await stream.get_final_message()
+        _log_llm_call(label, started, getattr(final, "usage", None))
+        yield _sse("done", {})
+    except Exception as e:    # the Anthropic SDK's errors, or a dropped connection
+        cloud_logging.event(log, "llm_failed", f"{label} failed: {e}", logging.ERROR)
+        yield _sse("error", {"message": "The coach couldn't finish this analysis. Try again in a moment."})
+
+
+@app.post("/predict/stream", dependencies=[Depends(require_code)], tags=["Matchup"],
+          summary="Predict one game and stream the LLM analysis as it's written",
+          responses={**GUARDED, **SSE_RESPONSE})
+async def predict_stream(req: PredictRequest):
+    """The same prediction and analysis as `/predict`, as server-sent events, so the page can show
+    the numbers at once and type out the analysis while the LLM writes it:
+
+    - `matchup`: `predicted_score`, `predicted_range_50`, `odds`, `betting_analysis`, `coach_topics`,
+      `news`, `plot_png_base64`, and `context` (the prompt, which `/ask` takes back for follow-ups)
+    - `delta`: `{"text": ...}`, the next piece of the analysis (Markdown)
+    - `done`, or `error` with a `message` if the LLM fails part way
+
+    Failures before streaming starts (a wrong code, an unknown team) are ordinary 4xx/5xx responses."""
+    m = await _matchup(req)
+    h, a = req.home_team, req.away_team
+    pred = m["pred"]
+    matchup = {
         "predicted_score": {h: pred["home_score"], a: pred["away_score"]},
-        "odds": odds,
-        "betting_analysis": analysis,
-        "narrative": narrative,
-        "coach_topics": topics, 
-        "news": {h: home_news, a: away_news},
-        "plot_png_base64": pred.get("plot_png_base64"),
+        "predicted_range_50": {h: pred.get("home_range_50"), a: pred.get("away_range_50")},
+        "odds": m["odds"], "betting_analysis": m["analysis"], "coach_topics": m["topics"],
+        "news": m["news"], "plot_png_base64": pred.get("plot_png_base64"), "context": m["prompt"],
     }
+
+    async def events():
+        yield _sse("matchup", matchup)
+        async for event in _stream_llm(SYSTEM, [{"role": "user", "content": m["prompt"]}], 4000,
+                                       f"LLM analysis for {a} at {h}"):
+            yield event
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+class Turn(BaseModel):
+    role: Literal["user", "assistant"] = Field(description="Who said it: the coach (`assistant`) or the reader (`user`)")
+    content: str = Field(min_length=1, max_length=20000, description="What was said")
+
+
+class AskRequest(BaseModel):
+    context: str = Field(min_length=1, max_length=30000,
+                         description="The `context` from `/predict/stream`'s `matchup` event")
+    history: list[Turn] = Field(min_length=1, max_length=11,
+                                description="The conversation so far, starting with the coach's analysis "
+                                            "and alternating coach, reader, coach…")
+    question: str = Field(min_length=1, max_length=500, description="The reader's new question",
+                          examples=["Why is the model higher on Ohio State than the market?"])
+
+    @field_validator("history")
+    @classmethod
+    def alternates_from_the_coach(cls, turns: list[Turn]) -> list[Turn]:
+        for i, turn in enumerate(turns):
+            if turn.role != ("assistant" if i % 2 == 0 else "user"):
+                raise ValueError("history must alternate assistant, user, assistant… starting with the analysis")
+        return turns
+
+
+@app.post("/ask", dependencies=[Depends(require_code)], tags=["Matchup"],
+          summary="Ask the coach a follow-up question about a game",
+          responses={**GUARDED, **SSE_RESPONSE})
+async def ask(req: AskRequest):
+    """Answers a follow-up about the game `/predict/stream` analyzed, streamed the same way
+    (`delta` events, then `done` or `error`). The page sends back the game's `context` and the
+    conversation so far, so the server keeps no state between questions."""
+    messages = [{"role": "user", "content": req.context}]
+    messages += [{"role": t.role, "content": t.content} for t in req.history]
+    messages.append({"role": "user", "content": req.question})
+
+    async def events():
+        async for event in _stream_llm(ASK_SYSTEM, messages, 600, "LLM follow-up question"):
+            yield event
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)
 
 class WeekRequest(BaseModel):
     season: int = Field(2026, description="Season")
     week: int | None = Field(None, description="Week number; leave it out for the upcoming week", examples=[10])
-    refresh: bool = Field(False, description="Re-scrape CFBD stats before predicting (a few minutes)")
+    refresh: bool = Field(False, description="Re-scrape CFBD stats and reload every team's stats into the "
+                                             "vector store before predicting (a few minutes)")
 
 
 @app.post("/week", dependencies=[Depends(require_code)], tags=["Weekly plan"],
@@ -218,7 +334,11 @@ async def predict_week(req: WeekRequest):
     `/allocate`) and `skipped` (games with a team that has no stats yet)."""
     try:
         if req.refresh:
-            await clients.etl_refresh(req.season)
+            # One scrape refreshes both the model's stats file and the coach's retrieval documents
+            refreshed = await clients.etl_refresh(req.season, documents=True)
+            n = await asyncio.to_thread(vectorstore.upsert_documents, refreshed.get("documents", []))
+            await asyncio.to_thread(ingest_guidance)
+            log.info("refresh: loaded %d documents into the vector store", n)
         slate = await clients.etl_slate(req.season, req.week)
         batch = await clients.regression_predict_batch(
             [{"home_team": g["home_team"], "away_team": g["away_team"]} for g in slate["games"]],

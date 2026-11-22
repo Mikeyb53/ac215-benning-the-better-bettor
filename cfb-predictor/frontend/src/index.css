@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+/* The Better Bettor palette: Harvard crimson on cream. Use these names (bg-crimson, text-muted…)
+   instead of raw hex codes, so the whole app can be re-themed here. */
+@theme {
+  --font-sans: "Inter Variable", Arial, sans-serif;
+
+  --color-crimson: #a51c30;
+  --color-crimson-dark: #7a1424;
+  --color-crimson-tint: #f6e6e8;
+  --color-cream: #f4efe3;
+  --color-ink: #1f1a17;
+  --color-muted: #5c524a;
+  --color-line: #e8dfd0;
+  --color-panel: #faf6ee;
+  --color-chip: #efe8da;
+  --color-field: #d9cdb9;
+  --color-market: #a89d8f;
+  --color-gain: #067647;
+  --color-gain-tint: #ecfdf3;
+  --color-loss: #6b5e55;
+  --color-warn: #93370d;
+  --color-warn-tint: #fffaeb;
+  --color-warn-line: #fedf89;
+}
+
+/* The coach's Markdown: headings and paragraphs with room to breathe. */
+.coach p, .coach ul, .coach ol { margin: 0 0 0.75rem; }
+.coach > :last-child { margin-bottom: 0; }
+.coach h1, .coach h2, .coach h3 { margin: 1rem 0 0.25rem; font-size: 15px; font-weight: 700; }
+.coach ul, .coach ol { padding-left: 1.25rem; }
+
+body {
+  margin: 0;
+  background: var(--color-cream);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}

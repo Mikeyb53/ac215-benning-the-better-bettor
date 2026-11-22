@@ -1,8 +1,12 @@
 """The script looks up spread/moneyline information in CFBD"""
 import datetime as dt
+import logging
 import os
+import re
 
 from cfbd import cfbd_get
+
+log = logging.getLogger("etl_worker")
 
 CFBD_API_KEY = os.getenv("CFBD_API_KEY")
 CFBD_URL = "https://api.collegefootballdata.com"
@@ -25,13 +29,13 @@ def _provider_rank(name: str | None) -> int:
 
 def _best_line(game: dict) -> dict | None:
     """Pick one sportsbook line for a CFBD /lines game record."""
-    lines = [l for l in game.get("lines", []) if l.get("spread") is not None]
+    lines = [ln for ln in game.get("lines", []) if ln.get("spread") is not None]
     if not lines:
         return None
     # Prefer providers that list both moneylines, then DraftKings/FanDuel
-    lines.sort(key=lambda l: (
-        l.get("homeMoneyline") is None or l.get("awayMoneyline") is None,
-        _provider_rank(l.get("provider")),
+    lines.sort(key=lambda ln: (
+        ln.get("homeMoneyline") is None or ln.get("awayMoneyline") is None,
+        _provider_rank(ln.get("provider")),
     ))
     b = lines[0]
     return {
@@ -82,10 +86,46 @@ def current_week(season: int, now: dt.datetime | None = None) -> int | None:
     return None
 
 
+def all_kicked_off(games: list[dict], now: dt.datetime | None = None) -> bool:
+    """True when every game in a slate is final or has started. CFBD's week window runs into
+    Monday, so on a Saturday night or Sunday the "current" week can have nothing left to bet."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    return bool(games) and all(
+        g.get("completed") or (g.get("start_date") is not None and _parse_date(g["start_date"]) <= now)
+        for g in games
+    )
+
+
+HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+_team_colors: dict[int, dict[str, list[str]]] = {}     # season -> {school: [primary, alternate]}
+
+
+def team_colors(season: int) -> dict[str, list[str]]:
+    """Each FBS team's [primary, alternate] colors (#rrggbb) from CFBD, for the helmets on the web
+    page. Fetched once per season. Purely cosmetic, so a failed lookup returns {} (and is retried
+    next time) rather than failing the slate."""
+    if season not in _team_colors:
+        try:
+            teams = _get("/teams/fbs", year=season)
+        except Exception as e:      # CFBD down, a bad key, an unexpected reply
+            log.warning("team colors unavailable for %s: %s", season, e)
+            return {}
+        colors = {}
+        for t in teams:
+            primary, alternate = t.get("color"), t.get("alternateColor")
+            if t.get("school") and isinstance(primary, str) and HEX_COLOR.match(primary):
+                ok_alt = isinstance(alternate, str) and HEX_COLOR.match(alternate)
+                colors[t["school"]] = [primary.lower(), (alternate if ok_alt else primary).lower()]
+        _team_colors[season] = colors
+    return _team_colors[season]
+
+
 def fetch_slate(season: int, week: int) -> list[dict]:
-    """Every FBS-vs-FBS game in one regular-season week, with its best available line."""
+    """Every FBS-vs-FBS game in one regular-season week, with its best available line and each
+    team's colors ([primary, alternate], or None when unknown)."""
     games = _get("/games", year=season, week=week, seasonType="regular", classification="fbs")
     lines = {g["id"]: _best_line(g) for g in _get("/lines", year=season, week=week, seasonType="regular")}
+    colors = team_colors(season)
     return [
         {
             "game_id": g["id"],
@@ -99,6 +139,8 @@ def fetch_slate(season: int, week: int) -> list[dict]:
             "home_points": g.get("homePoints"),    # None until the game is played
             "away_points": g.get("awayPoints"),
             "odds": lines.get(g["id"]),     # None when no book has posted a spread; after kickoff, the closing line
+            "home_colors": colors.get(g["homeTeam"]),
+            "away_colors": colors.get(g["awayTeam"]),
         }
         for g in games
         if g.get("homeClassification") == "fbs" and g.get("awayClassification") == "fbs"

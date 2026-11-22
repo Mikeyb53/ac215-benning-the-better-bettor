@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# Build the app's three images, push them to Artifact Registry and deploy them to Cloud Run.
+# Build the app's four images, push them to Artifact Registry and deploy them to Cloud Run.
 # The same script does the first deploy and every redeploy; each deploy creates a new revision.
 # Usage: bash scripts/deploy_cloud_run.sh                     (run from cfb-predictor/, as yourself)
 #        bash scripts/deploy_cloud_run.sh bettor-orchestrator  (redeploy one service)
 # etl-worker and regression-service are private: only the orchestrator's account may call them.
+# bettor-web (the React app) and bettor-orchestrator (the API) are public.
 set -euo pipefail
+# Git Bash on Windows rewrites arguments that look like Unix paths (mount-path=/app/data) into
+# Windows paths, which Cloud Run rejects. Leave the two options that carry container paths alone,
+# but not everything: gcloud's own launcher needs its path converted. No effect on macOS, Linux or the VM.
+export MSYS2_ARG_CONV_EXCL="--add-volume-mount;--set-env-vars"
 cd "$(dirname "$0")/.."
 
 PROJECT_ID="${PROJECT_ID:-bettor-project}"
@@ -21,8 +26,8 @@ CORS_ORIGIN_REGEX="${CORS_ORIGIN_REGEX:-https://the-better-bettor(-[a-z0-9-]+)?\
 TAG="${TAG:-$(git rev-parse --short HEAD)}"
 ONLY="${1:-all}"
 
-if ! git diff --quiet HEAD -- src; then
-  echo "Warning: uncommitted changes in src; images tagged ${TAG} won't match that commit exactly." >&2
+if ! git diff --quiet HEAD -- src frontend; then
+  echo "Warning: uncommitted changes in src or frontend; images tagged ${TAG} won't match that commit exactly." >&2
 fi
 
 image() { echo "${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/$1:${TAG}"; }
@@ -85,8 +90,26 @@ if wanted bettor-orchestrator; then
     --add-volume="$PRODUCTION_VOLUME" --add-volume-mount=volume=production,mount-path=/app/production
 fi
 
+if wanted bettor-web; then
+  # The React app in nginx (frontend/). nginx forwards /api/* to the orchestrator's public URL, so
+  # the browser talks to one origin and the orchestrator's access code still guards the costly calls.
+  # Its own service account has no roles: it reads nothing and calls only a public URL.
+  docker build -t "$(image bettor-web)" frontend
+  docker push "$(image bettor-web)"
+  gcloud run deploy bettor-web "${COMMON[@]}" --image="$(image bettor-web)" --port=80 \
+    --allow-unauthenticated --service-account="$(account bettor-web)" \
+    --memory=512Mi --cpu=1 --max-instances=3 \
+    --set-env-vars="API_UPSTREAM=$(url bettor-orchestrator)"
+fi
+
 APP_URL="$(url bettor-orchestrator)"
 echo "Deployed. Checking ${APP_URL} ..."
 curl -fsS --max-time 60 "${APP_URL}/health" && echo
 curl -fsS --max-time 60 "${APP_URL}/status" && echo
-echo "Open ${APP_URL}/ (a first request after a quiet spell can take about 20 seconds)."
+WEB_URL="$(url bettor-web 2>/dev/null || true)"
+if [ -n "$WEB_URL" ]; then
+  curl -fsS --max-time 60 "${WEB_URL}/api/status" > /dev/null && echo "The app at ${WEB_URL} reaches the API."
+  echo "Open ${WEB_URL}/ for the app, or ${APP_URL}/docs for the API (a first request after a quiet spell can take about 20 seconds)."
+else
+  echo "Open ${APP_URL}/ (a first request after a quiet spell can take about 20 seconds)."
+fi

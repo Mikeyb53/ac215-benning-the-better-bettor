@@ -1,0 +1,36 @@
+# Serves the built app and forwards /api/* to the orchestrator, so the browser only ever talks to
+# this one origin (no CORS). The nginx image fills in ${API_UPSTREAM} from the environment at start:
+# http://orchestrator:8000 in Docker Compose, the orchestrator's https://…run.app URL on Cloud Run,
+# the orchestrator's Service name in Kubernetes.
+server {
+    listen 80;
+    root /usr/share/nginx/html;
+
+    location /api/ {
+        proxy_pass ${API_UPSTREAM}/;
+        # The upstream's own host name, not this site's: Cloud Run routes requests by Host, and over
+        # https the TLS handshake must name it too (SNI).
+        proxy_set_header Host $proxy_host;
+        proxy_ssl_server_name on;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        # Pass the coach's streamed analysis through as it's written, not in one block at the end.
+        proxy_buffering off;
+        # "Load this week" with a data refresh can take several minutes.
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+
+    location /assets/ {
+        # File names carry a content hash, so they can be cached for a long time.
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    location / {
+        # Client-side routes (/track, /slip…) all load index.html.
+        try_files $uri /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}

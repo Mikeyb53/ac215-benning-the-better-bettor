@@ -1,11 +1,12 @@
 # Deploying to Cloud Run
 
-The app runs serverless on Cloud Run: three services that scale to zero, so the VM can stay off.
+The app runs serverless on Cloud Run: four services that scale to zero, so the VM can stay off.
 `docker compose` remains the way to run it locally.
 
 | Service | Access | Role | Reads / writes |
 |---|---|---|---|
-| `bettor-orchestrator` | **Public URL**; costly actions need the access code | UI, API, embedded vector store | Season stats (read), `production/calibration.json`, plans bucket |
+| `bettor-web` | **Public URL**: the app people open | The React app in nginx; forwards `/api/*` to the orchestrator | Nothing |
+| `bettor-orchestrator` | **Public URL**; costly actions need the access code | API, the original one-page UI, embedded vector store | Season stats (read), `production/calibration.json`, plans bucket |
 | `bettor-etl` | Private | CFBD scraping, odds | Season stats (write) |
 | `bettor-regression` | Private | Score predictions | Season stats (read), `production/model.joblib` |
 
@@ -25,6 +26,10 @@ How it differs from Docker Compose:
 - **Service sign-in:** the orchestrator sends a Google ID token to the private services
   (`SERVICE_AUTH=true`); each private service allows only the orchestrator's service account.
 - **Secrets:** API keys and the access code come from Secret Manager, not `.env`.
+- **The web app:** as in Compose, nginx serves the app and forwards `/api/*` to the orchestrator,
+  here to its public `https://…run.app` URL (`API_UPSTREAM`, set by the deploy script). The browser
+  sees one origin, so no CORS setup is needed, and the page asks for the access code the first time
+  a guarded action needs it.
 
 ## First deploy
 
@@ -33,19 +38,19 @@ Run from `cfb-predictor/` on a machine with Docker and `gcloud`, signed in as yo
 
 ```bash
 bash scripts/setup_cloud_run.sh       # one-time and safe to rerun; asks for the Anthropic key and access code
-bash scripts/deploy_cloud_run.sh      # builds, pushes and deploys all three services
+bash scripts/deploy_cloud_run.sh      # builds, pushes and deploys all four services
 ```
 
-The script finishes by checking `/health` and `/status` and printing the URL. The stats bucket
-starts empty, so open the app, enter the access code, tick **Refresh data first** and click
-**Load this week**. That first scrape takes several minutes. Predicting a single game with
-**Refresh** on fills the vector store for those teams.
+The script finishes by checking `/health` and `/status`, checking that the web app reaches the API,
+and printing both URLs. The stats bucket starts empty, so open the web app's URL, click
+**Refresh data** and enter the access code. That first scrape takes several minutes, and also
+fills the coach's vector store for every team.
 
 ## Redeploying
 
 ```bash
-bash scripts/deploy_cloud_run.sh                       # all three services
-bash scripts/deploy_cloud_run.sh bettor-orchestrator   # one service
+bash scripts/deploy_cloud_run.sh                       # all four services
+bash scripts/deploy_cloud_run.sh bettor-web            # one service
 ```
 
 Commit first: images are tagged with the git commit, and the script warns about uncommitted changes.

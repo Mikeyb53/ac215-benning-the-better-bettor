@@ -4,6 +4,8 @@ and a plot of probabalistic scores based on a monte carlo simulation.
 
 import os
 import zlib
+from functools import lru_cache
+
 import numpy as np
 import pandas as pd
 import joblib
@@ -15,7 +17,7 @@ MODEL_DIR = os.getenv("MODEL_DIR", "./models/")
 # On Cloud Run, MODEL_DIR is the pipeline's production folder and MODEL_FILE is model.joblib
 GB_PATH = os.path.join(MODEL_DIR, os.getenv("MODEL_FILE", 'gradient_boosting_model.joblib'))
 
-from functools import lru_cache
+
 @lru_cache(maxsize=1)
 def load_model():
     return joblib.load(GB_PATH)
@@ -54,7 +56,7 @@ def team_prediction_builder(df: pd.DataFrame, team: str, opponent: str, n_sample
         high = features_df[feature].max()
         sd = features_df[feature].std()
         cum_pdf, x = 0, np.linspace(low, high, 100)
-        for m, n in zip(temp_df.loc[:, feature], temp_df2.loc[:, feature]):
+        for m, n in zip(temp_df.loc[:, feature], temp_df2.loc[:, feature], strict=False):
             pdf = norm.pdf(x, m, sd)
             pdf2 = norm.pdf(x, n, sd)
             cum_pdf = cum_pdf + pdf + pdf2
@@ -93,7 +95,7 @@ def build_matchup_distributions(df: pd.DataFrame, team_a: str, team_b: str, n_sa
     axes = axes.flatten()
     plt.suptitle('Predicted Score Distributions', fontsize = 20)
 
-    for i, preds, team in zip(range(2), [preds_1, preds_2], [team_a, team_b]):
+    for i, preds, team in zip(range(2), [preds_1, preds_2], [team_a, team_b], strict=False):
         axes[i].hist(preds, bins = 35)
         axes[i].grid(axis = 'y', linestyle = '--')
         axes[i].set_xlabel('Predicted Points')
@@ -102,22 +104,22 @@ def build_matchup_distributions(df: pd.DataFrame, team_a: str, team_b: str, n_sa
         axes[i].plot([np.quantile(preds, 0.25), np.quantile(preds, 0.25)], [0, 28], color = 'r', linestyle = '--')
         axes[i].plot([np.quantile(preds, 0.75), np.quantile(preds, 0.75)], [0, 28], color = 'r', linestyle = '--')
         axes[i].annotate(f'Predicted Score: {np.median(preds):.1f}', xy = [np.median(preds), 32], fontsize = 14)
-        axes[i].annotate(f'50% Probability Range:', xy = [10, 36])
+        axes[i].annotate('50% Probability Range:', xy = [10, 36])
         axes[i].annotate(f'{np.quantile(preds, 0.25):.1f}', xy = [10, 33])
-        axes[i].annotate(f'{np.quantile(preds, 0.75):.1f}', xy = [10, 30]);
-    axes[0].set_ylabel('Frequency');
+        axes[i].annotate(f'{np.quantile(preds, 0.75):.1f}', xy = [10, 30])
+    axes[0].set_ylabel('Frequency')
 
     # Save output plot as an artifact:
     fig.savefig('predicted_matchup.png', dpi=300)
-    
+
     return preds_1, preds_2, fig
 
 if __name__ == "__main__":
     print('Regression Service Container ready to simulate matchups.')
     df = pd.read_csv("/app/data/current_season_metrics.csv")
-    
+
     print('Simulating matchup distributions...')
     # Example execution targets passed into your function
     preds_1, preds_2, fig = build_matchup_distributions(df, 'Alabama', 'LSU')
-    
+
     print("Simulation complete. Exiting cleanly.")
