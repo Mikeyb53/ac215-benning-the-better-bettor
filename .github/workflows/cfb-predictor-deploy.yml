@@ -1,0 +1,112 @@
+# Continuous deployment: every change to the app merged into main is tested, then deployed.
+# - tests: the whole test workflow (cfb-predictor-tests.yml); nothing deploys unless it passes
+# - cloud-run: builds the four images, pushes them and deploys to Cloud Run (the always-on app)
+# - gke: deploys the same images to the GKE cluster with Pulumi, only while the repository variable
+#   GKE_ENABLED is "true", so a merge never recreates a cluster that was deliberately destroyed
+# "Run workflow" (Actions tab) deploys by hand to Cloud Run, GKE or both.
+# Google access is through Workload Identity Federation (scripts/setup_github_deploy.sh): no keys
+# are stored in GitHub, only the variables GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_DEPLOYER_SA.
+name: cfb-predictor deploy
+
+on:
+  push:
+    branches: [main]
+    paths: ["cfb-predictor/**", ".github/workflows/cfb-predictor-*.yml"]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Where to deploy
+        type: choice
+        options: [cloud-run, gke, both]
+        default: cloud-run
+
+concurrency:              # one deployment at a time; a newer merge waits rather than cancelling
+  group: cfb-predictor-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write         # the OIDC token exchanged for Google credentials
+
+env:
+  PROJECT_ID: bettor-project
+  REGION: us-central1
+  PULUMI_VERSION: 3.277.0
+
+jobs:
+  tests:
+    uses: ./.github/workflows/cfb-predictor-tests.yml
+
+  cloud-run:
+    name: deploy to Cloud Run
+    needs: tests
+    if: github.event_name == 'push' || inputs.target != 'gke'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cfb-predictor
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "TAG=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+      - name: Build, push and deploy the four services
+        run: bash scripts/deploy_cloud_run.sh
+      - name: Summary
+        run: |
+          url="$(gcloud run services describe bettor-web --project="$PROJECT_ID" --region="$REGION" --format='value(status.url)')"
+          echo "Deployed \`${TAG}\` to Cloud Run: ${url}" >> "$GITHUB_STEP_SUMMARY"
+
+  gke:
+    name: deploy to GKE
+    needs: [tests, cloud-run]
+    # Runs after Cloud Run (which already pushed the images), or alone when started by hand for GKE.
+    if: >-
+      always() && needs.tests.result == 'success' &&
+      (needs.cloud-run.result == 'success' || needs.cloud-run.result == 'skipped') &&
+      ((github.event_name == 'push' && vars.GKE_ENABLED == 'true') ||
+       inputs.target == 'gke' || inputs.target == 'both')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cfb-predictor
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "TAG=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          install_components: gke-gcloud-auth-plugin     # Pulumi's Kubernetes provider signs in with it
+      - name: Build and push the images (when the Cloud Run job didn't)
+        if: needs.cloud-run.result == 'skipped'
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          for pair in bettor-etl:src/etl_worker bettor-regression:src/regression_service \
+                      bettor-orchestrator:src/orchestrator bettor-web:frontend; do
+            image="${REGION}-docker.pkg.dev/${PROJECT_ID}/better-bettor/${pair%%:*}:${TAG}"
+            docker build -t "$image" "${pair#*:}" && docker push "$image"
+          done
+      - uses: astral-sh/setup-uv@v6        # the Pulumi program's toolchain (deployment/gke/Pulumi.yaml)
+      - name: pulumi up
+        uses: pulumi/actions@v6
+        with:
+          command: up
+          stack-name: dev
+          work-dir: cfb-predictor/deployment/gke
+          cloud-url: gs://${{ env.PROJECT_ID }}-pulumi
+          pulumi-version: ${{ env.PULUMI_VERSION }}
+        env:
+          IMAGE_TAG: ${{ env.TAG }}
+      - name: Summary
+        working-directory: cfb-predictor/deployment/gke
+        env:
+          PULUMI_BACKEND_URL: gs://${{ env.PROJECT_ID }}-pulumi
+        run: |
+          echo "Deployed \`${TAG}\` to GKE: $(pulumi stack output app_url --stack dev)" >> "$GITHUB_STEP_SUMMARY"

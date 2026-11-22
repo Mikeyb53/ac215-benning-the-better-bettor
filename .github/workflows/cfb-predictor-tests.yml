@@ -9,10 +9,13 @@ name: cfb-predictor tests
 
 on:
   push:
+    # On main, the deploy workflow (cfb-predictor-deploy.yml) runs these tests as its first job.
+    branches-ignore: [main]
     paths: ["cfb-predictor/**", ".github/workflows/cfb-predictor-tests.yml"]
   pull_request:
     paths: ["cfb-predictor/**", ".github/workflows/cfb-predictor-tests.yml"]
   workflow_dispatch:
+  workflow_call:
 
 env:
   COVERAGE_MIN: 70        # Milestone 5's floor (Milestone 4 asks for 50)
