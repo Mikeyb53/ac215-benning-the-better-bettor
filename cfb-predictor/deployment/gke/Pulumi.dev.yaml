@@ -1,0 +1,6 @@
+secretsprovider: gcpkms://projects/bettor-project/locations/global/keyRings/pulumi/cryptoKeys/state
+encryptedkey: CiQAJcDxMV8DZXMbOyITR8ZtKYN5HS8V2w/dnIYbpraU1+WYh2oSSQBidGqvcSHHTJPcs06Wkf1vpmKwZq3SC34sfVUh0+cPP+7Jai+Li2nfPnQedBF0o7+ZGpcatV7T8ksU7O5zurtiWYbtjJCJzfo=
+config:
+  gcp:project: bettor-project
+  gcp:region: us-central1
+  better-bettor-gke:exaNews: "false"

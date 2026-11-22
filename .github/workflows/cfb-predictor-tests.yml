@@ -1,6 +1,7 @@
 # Checks every cfb-predictor change on each push and pull request that touches the app:
 # - lint: ruff over all the Python services (rules in cfb-predictor/ruff.toml)
-# - one job per Python service: its tests, with a line-coverage report that must reach COVERAGE_MIN
+# - one job per Python service, plus the GKE Pulumi program: its tests, with a line-coverage report
+#   that must reach COVERAGE_MIN
 # - frontend: ESLint, type check, tests with a coverage floor (vite.config.ts), and the build
 # - e2e: a real browser runs the weekly flow through the real frontend and orchestrator (Playwright)
 # External services (CFBD, Anthropic, Google Cloud, W&B) are mocked, so no secrets are needed.
@@ -28,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       # GitHub output format: each finding shows up on the line it's about in the pull request.
-      - run: uvx ruff@${RUFF_VERSION} check --output-format=github src
+      - run: uvx ruff@${RUFF_VERSION} check --output-format=github src deployment loadtest
 
   test:
     name: ${{ matrix.service }}
@@ -42,9 +43,11 @@ jobs:
           - service: regression_service
           - service: model_training
             groups: --group pipeline        # adds the Kubeflow pipeline tests
+          - service: gke_deployment         # the Pulumi program, run against Pulumi's mocks
+            dir: deployment/gke
     defaults:
       run:
-        working-directory: cfb-predictor/src/${{ matrix.service }}
+        working-directory: cfb-predictor/${{ matrix.dir || format('src/{0}', matrix.service) }}
     env:
       # Python 3.12 because scikit-learn 1.6.1 (pinned to match the model) has no newer wheels.
       # --with coverage adds the coverage tool for this run only, so the services' lock files don't change.
@@ -54,7 +57,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-          cache-dependency-glob: cfb-predictor/src/${{ matrix.service }}/uv.lock
+          cache-dependency-glob: cfb-predictor/${{ matrix.dir || format('src/{0}', matrix.service) }}/uv.lock
       - name: Run the tests, measuring coverage
         run: $UV_RUN coverage run --source=. --omit='tests/*' -m unittest discover -s tests -v
       - name: Coverage report (also on the run's summary page)
