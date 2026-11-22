@@ -1,0 +1,11 @@
+name: better-bettor-gke
+description: The Better Bettor on GKE Autopilot (Milestone 5)
+runtime:
+  name: python
+  options:
+    toolchain: uv
+config:
+  better-bettor-gke:imageTag:
+    type: string
+    description: Image tag to deploy; scripts/deploy_gke.sh passes the commit through IMAGE_TAG instead
+    default: latest
