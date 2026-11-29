@@ -1,13 +1,16 @@
 @import "tailwindcss";
 
 /* The Better Bettor palette: Harvard crimson on cream. Use these names (bg-crimson, text-muted…)
-   instead of raw hex codes, so the whole app can be re-themed here. */
+   instead of raw hex codes, so the whole app can be re-themed here: the dark theme below
+   redefines every one of them. */
 @theme {
   --font-sans: "Inter Variable", Arial, sans-serif;
 
   --color-crimson: #a51c30;
   --color-crimson-dark: #7a1424;
   --color-crimson-tint: #f6e6e8;
+  --color-on-crimson: #ffffff;   /* text on crimson buttons */
+  --color-card: #ffffff;         /* cards, header and inputs */
   --color-cream: #f4efe3;
   --color-ink: #1f1a17;
   --color-muted: #5c524a;
@@ -22,6 +25,33 @@
   --color-warn: #93370d;
   --color-warn-tint: #fffaeb;
   --color-warn-line: #fedf89;
+}
+
+/* Dark theme: index.html sets data-theme from the saved choice or the system setting before the
+   first paint, and the header toggle switches it. Crimson is lifted so it reads on dark surfaces,
+   which is why text on crimson turns dark here. */
+:root { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-crimson: #ef7a8c;
+  --color-crimson-dark: #f59cab;
+  --color-crimson-tint: #3a1f24;
+  --color-on-crimson: #1a1213;
+  --color-card: #221b1c;
+  --color-cream: #161112;
+  --color-ink: #f2ece6;
+  --color-muted: #b9aea6;
+  --color-line: #382f30;
+  --color-panel: #1b1516;
+  --color-chip: #2f2728;
+  --color-field: #7a6d6e;
+  --color-market: #8f847b;
+  --color-gain: #5fd08f;
+  --color-gain-tint: #12291c;
+  --color-loss: #aa9f97;
+  --color-warn: #f2b46a;
+  --color-warn-tint: #2b2012;
+  --color-warn-line: #6b4b17;
 }
 
 /* The coach's Markdown: headings and paragraphs with room to breathe. */

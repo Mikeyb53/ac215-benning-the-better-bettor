@@ -101,7 +101,7 @@ export function Matchup() {
       )}
       {load.state === "error" && <ErrorBanner message={load.message} onRetry={() => void start()} />}
       {load.state === "loading" && (
-        <div aria-busy="true" aria-label="Loading the matchup" className="h-72 animate-pulse rounded-2xl border border-line bg-white" />
+        <div aria-busy="true" aria-label="Loading the matchup" className="h-72 animate-pulse rounded-2xl border border-line bg-card" />
       )}
 
       {load.state === "ready" && (
@@ -109,7 +109,7 @@ export function Matchup() {
           <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
             <Scoreboard m={load.matchup} home={home} away={away} colors={colors} />
             <LinesTable m={load.matchup} home={home} />
-            <section className="flex flex-col gap-3 rounded-2xl border border-line bg-white p-6">
+            <section className="flex flex-col gap-3 rounded-2xl border border-line bg-card p-6">
               <h2 className="m-0 text-base font-semibold text-muted">How the margin could land</h2>
               <MarginChart home={home} away={away} margin={load.matchup.betting_analysis.predicted_margin_home}
                 sd={load.matchup.betting_analysis.margin_sd} homeSpread={load.matchup.odds.home_spread}
@@ -118,7 +118,7 @@ export function Matchup() {
             <ModelDoesntKnow m={load.matchup} />
           </div>
 
-          <aside aria-label="Betting coach" className="flex min-w-0 flex-[1_1_380px] flex-col gap-4 rounded-2xl border border-line bg-white p-6">
+          <aside aria-label="Betting coach" className="flex min-w-0 flex-[1_1_380px] flex-col gap-4 rounded-2xl border border-line bg-card p-6">
             <div className="flex items-center justify-between">
               <h2 className="m-0 text-lg font-bold">Betting coach</h2>
               {writing && <span className="text-xs font-semibold text-crimson">Writing…</span>}
@@ -161,7 +161,7 @@ function Scoreboard({ m, home, away, colors }: { m: MatchupData; home: string; a
     );
   };
   return (
-    <section className="flex flex-col gap-5 rounded-2xl border border-line bg-white p-6">
+    <section className="flex flex-col gap-5 rounded-2xl border border-line bg-card p-6">
       <h2 className="m-0 text-base font-semibold text-muted">Model prediction</h2>
       <div className="grid grid-cols-3 items-center gap-4 text-center">
         {side(away, false)}
@@ -200,7 +200,7 @@ function LinesTable({ m, home }: { m: MatchupData; home: string }) {
   const ev = (x: number) => <span className={`font-bold ${x > 0 ? "text-gain" : "text-loss"}`}>{percent(x, true)}</span>;
   const mlMarket = moneyline ? (moneyline.pick === home ? moneyline.market_home_win_prob_no_vig : moneyline.market_away_win_prob_no_vig) : 0;
   return (
-    <section className="flex flex-col gap-4 rounded-2xl border border-line bg-white p-6">
+    <section className="flex flex-col gap-4 rounded-2xl border border-line bg-card p-6">
       <h2 className="m-0 text-base font-semibold text-muted">Our side of each bet</h2>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[520px] border-collapse text-[15px]">
@@ -236,7 +236,7 @@ function LinesTable({ m, home }: { m: MatchupData; home: string }) {
 function ModelDoesntKnow({ m }: { m: MatchupData }) {
   const items = Object.entries(m.news).flatMap(([team, news]) => news.map((n) => ({ team, ...n })));
   return (
-    <section className="flex flex-col gap-4 rounded-2xl border border-line bg-white p-6">
+    <section className="flex flex-col gap-4 rounded-2xl border border-line bg-card p-6">
       <div className="flex flex-col gap-1">
         <h2 className="m-0 text-lg font-bold">What the model doesn’t know</h2>
         <p className="m-0 text-sm text-muted">News the statistics can’t see. Unverified; the prediction doesn’t account for it.</p>
@@ -277,7 +277,7 @@ function AskTheCoach({ chat, question, setQuestion, busy, onAsk }: AskProps) {
       <h3 className="m-0 text-[15px] font-bold">Ask the coach</h3>
       {chat.map((t, i) => (
         <div key={i} className={t.role === "user"
-          ? "max-w-[85%] self-end rounded-2xl rounded-br-sm bg-crimson px-3.5 py-2.5 text-sm text-white"
+          ? "max-w-[85%] self-end rounded-2xl rounded-br-sm bg-crimson px-3.5 py-2.5 text-sm text-on-crimson"
           : "coach max-w-[90%] self-start rounded-2xl rounded-bl-sm bg-chip px-3.5 py-2.5 text-sm leading-normal"}>
           {t.role === "user" ? t.content : t.content ? <Markdown>{t.content}</Markdown> : "…"}
         </div>
@@ -286,7 +286,7 @@ function AskTheCoach({ chat, question, setQuestion, busy, onAsk }: AskProps) {
         <div className="flex flex-wrap gap-1.5">
           {SUGGESTIONS.map((s) => (
             <button key={s} type="button" disabled={busy} onClick={() => onAsk(s)}
-              className="rounded-full border border-field bg-white px-2.5 py-1.5 text-[13px] text-ink disabled:opacity-50">
+              className="rounded-full border border-field bg-card px-2.5 py-1.5 text-[13px] text-ink disabled:opacity-50">
               {s}
             </button>
           ))}
@@ -299,7 +299,7 @@ function AskTheCoach({ chat, question, setQuestion, busy, onAsk }: AskProps) {
             placeholder="Ask about this game…" className="flex-1 rounded-[10px] border border-field px-3 py-2.5 text-sm" />
         </label>
         <button type="submit" disabled={busy || !question.trim()}
-          className="rounded-[10px] bg-crimson px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
+          className="rounded-[10px] bg-crimson px-4 py-2.5 text-sm font-semibold text-on-crimson disabled:opacity-50">
           Send
         </button>
       </form>

@@ -69,14 +69,14 @@ export function ThisWeek() {
           <label className="flex items-center gap-2 text-sm text-muted">
             Week
             <select value={weekNumber ?? ""} onChange={(e) => setWeekNumber(e.target.value ? Number(e.target.value) : undefined)}
-              className="rounded-lg border border-field bg-white px-2.5 py-2 text-ink">
+              className="rounded-lg border border-field bg-card px-2.5 py-2 text-ink">
               <option value="">Upcoming</option>
               {Array.from({ length: 16 }, (_, i) => i + 1).map((w) => <option key={w} value={w}>Week {w}</option>)}
             </select>
           </label>
           <button type="button" disabled={load.state === "loading"} onClick={() => void fetchWeek(weekNumber, true)}
             title="Re-download this season's game stats from College Football Data, then predict again"
-            className="rounded-lg border border-field bg-white px-3 py-2 text-sm font-semibold text-ink hover:border-ink disabled:opacity-50">
+            className="rounded-lg border border-field bg-card px-3 py-2 text-sm font-semibold text-ink hover:border-ink disabled:opacity-50">
             Refresh data
           </button>
         </div>
@@ -113,14 +113,14 @@ export function ThisWeek() {
             {(["all", "value", "caution"] as const).map((f) => (
               <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
                 className={`rounded-full border px-3.5 py-2 text-sm ${
-                  filter === f ? "border-ink bg-ink font-semibold text-white" : "border-field bg-white font-medium text-ink"}`}>
+                  filter === f ? "border-ink bg-ink font-semibold text-cream" : "border-field bg-card font-medium text-ink"}`}>
                 {{ all: "All games", value: "Value bets", caution: "Caution" }[f]} {count(f)}
               </button>
             ))}
             <label className="ml-auto flex">
               <span className="sr-only">Find a team</span>
               <input type="search" placeholder="Find a team" value={search} onChange={(e) => setSearch(e.target.value)}
-                className="w-48 rounded-full border border-field bg-white px-3 py-2 text-sm" />
+                className="w-48 rounded-full border border-field bg-card px-3 py-2 text-sm" />
             </label>
           </div>
           {shown.length === 0 ? (

@@ -71,14 +71,14 @@ export function BetSlip() {
 
   if (locked) {
     return (
-      <section className="mx-auto flex w-full max-w-xl flex-col gap-3 rounded-2xl border border-line bg-white p-8 text-center">
+      <section className="mx-auto flex w-full max-w-xl flex-col gap-3 rounded-2xl border border-line bg-card p-8 text-center">
         <h1 className="m-0 text-2xl font-bold">Plan locked</h1>
         <p className="m-0 text-muted">
           {locked.bets} {locked.bets === 1 ? "bet" : "bets"}, {money(locked.total_staked)} staked.
           {locked.excluded_started.length > 0 && ` ${locked.excluded_started.length} game(s) had already kicked off and were left out.`}
         </p>
         <p className="m-0 text-sm text-muted">After the games, grade it on the Track record page.</p>
-        <Link to="/track" className="mx-auto rounded-[10px] bg-crimson px-4 py-2.5 font-semibold text-white no-underline">Go to Track record</Link>
+        <Link to="/track" className="mx-auto rounded-[10px] bg-crimson px-4 py-2.5 font-semibold text-on-crimson no-underline">Go to Track record</Link>
       </section>
     );
   }
@@ -100,7 +100,7 @@ export function BetSlip() {
           {picks.map((o) => {
             const staked = allocation?.bets.find((b) => b.game_id === o.game_id);
             return (
-              <article key={o.game_id} className="flex flex-col gap-1.5 rounded-xl border border-line bg-white p-4">
+              <article key={o.game_id} className="flex flex-col gap-1.5 rounded-xl border border-line bg-card p-4">
                 <div className="flex justify-between gap-2">
                   <b className="text-[15px]">{betLabel(o)}</b>
                   <button type="button" onClick={() => { slip.toggle(o.game_id); setAllocation(null); }}
@@ -126,7 +126,7 @@ export function BetSlip() {
         </section>
 
         <div className="flex min-w-0 flex-[1_1_380px] flex-col gap-4">
-          <form onSubmit={suggest} className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-white p-5">
+          <form onSubmit={suggest} className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-card p-5">
             <h2 className="col-span-2 m-0 text-base font-bold">Sizing</h2>
             <label className="flex flex-col gap-1 text-[13px] text-muted">
               Bankroll ($)
@@ -137,7 +137,7 @@ export function BetSlip() {
             <label className="flex flex-col gap-1 text-[13px] text-muted">
               Kelly sizing
               <select value={settings.kelly_multiplier} onChange={(e) => change({ kelly_multiplier: Number(e.target.value) })}
-                className="rounded-lg border border-field bg-white px-2.5 py-2 text-[15px] text-ink">
+                className="rounded-lg border border-field bg-card px-2.5 py-2 text-[15px] text-ink">
                 {KELLY.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
               </select>
             </label>
@@ -154,7 +154,7 @@ export function BetSlip() {
                 className="rounded-lg border border-field px-2.5 py-2 text-[15px] text-ink" />
             </label>
             <button type="submit" disabled={busy !== null || !(settings.bankroll > 0)}
-              className="col-span-2 rounded-[10px] border border-crimson bg-white px-4 py-2.5 font-semibold text-crimson disabled:opacity-50">
+              className="col-span-2 rounded-[10px] border border-crimson bg-card px-4 py-2.5 font-semibold text-crimson disabled:opacity-50">
               {busy === "stakes" ? "Working…" : "Suggest stakes"}
             </button>
           </form>
@@ -185,7 +185,7 @@ export function BetSlip() {
           )}
 
           <button type="button" onClick={() => void lock()} disabled={!allocation || allocation.bets.length === 0 || busy !== null}
-            className="rounded-xl bg-crimson px-4 py-3.5 text-base font-bold text-white hover:bg-crimson-dark disabled:opacity-40">
+            className="rounded-xl bg-crimson px-4 py-3.5 text-base font-bold text-on-crimson hover:bg-crimson-dark disabled:opacity-40">
             {busy === "lock" ? "Locking…" : `Lock plan for Week ${slip.week.week}`}
           </button>
           <p className="m-0 text-center text-xs text-muted">

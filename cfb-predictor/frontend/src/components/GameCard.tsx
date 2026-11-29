@@ -36,7 +36,7 @@ export function GameCard({ card, inSlip, onToggleSlip }: Props) {
   const tag = TAGS[card.tag];
   return (
     <article aria-label={`${card.away} ${card.neutral ? "vs" : "at"} ${card.home}`}
-      className="flex flex-col gap-4 rounded-2xl border border-line bg-white p-5">
+      className="flex flex-col gap-4 rounded-2xl border border-line bg-card p-5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[13px] text-muted">{card.kickoff}</span>
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${tag.className}`}>{tag.text}</span>
@@ -62,11 +62,11 @@ export function GameCard({ card, inSlip, onToggleSlip }: Props) {
       <div className="flex gap-2">
         <button type="button" disabled={!card.bet} onClick={() => onToggleSlip(card.gameId)} aria-pressed={inSlip}
           className={`flex-1 rounded-[10px] border px-3.5 py-2.5 text-[15px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
-            inSlip ? "border-crimson bg-white text-crimson" : "border-crimson bg-crimson text-white hover:bg-crimson-dark"}`}>
+            inSlip ? "border-crimson bg-card text-crimson" : "border-crimson bg-crimson text-on-crimson hover:bg-crimson-dark"}`}>
           {inSlip ? "In slip ✓" : "Add to slip"}
         </button>
         <Link to={matchupPath(card.home, card.away)}
-          className="flex-1 rounded-[10px] border border-field bg-white px-3.5 py-2.5 text-center text-[15px] font-semibold text-ink no-underline hover:border-ink">
+          className="flex-1 rounded-[10px] border border-field bg-card px-3.5 py-2.5 text-center text-[15px] font-semibold text-ink no-underline hover:border-ink">
           Details
         </Link>
       </div>
@@ -76,7 +76,7 @@ export function GameCard({ card, inSlip, onToggleSlip }: Props) {
 
 export function GameCardSkeleton() {
   return (
-    <div aria-hidden="true" className="flex animate-pulse flex-col gap-4 rounded-2xl border border-line bg-white p-5">
+    <div aria-hidden="true" className="flex animate-pulse flex-col gap-4 rounded-2xl border border-line bg-card p-5">
       <div className="h-4 w-1/3 rounded bg-chip" />
       <div className="h-9 rounded bg-chip" />
       <div className="h-9 rounded bg-chip" />

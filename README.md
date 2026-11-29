@@ -34,7 +34,7 @@ Previous milestone documentations: [Milestone 3](cfb-predictor/docs/milestone3/R
 
 ## 2. The App
 
-Feedback suggested making the user interface as clean and inviting as possible, taking cues from sites including Kalshi, DraftKings and FanDuel. The result is four screens in Harvard crimson and cream:
+Feedback suggested making the user interface as clean and inviting as possible, taking cues from sites including Kalshi, DraftKings and FanDuel. The result is four screens in Harvard crimson and cream, with a dark theme (the header toggle, or the system setting) for higher contrast:
 
 | Screen | What it does |
 |---|---|
