@@ -16,9 +16,14 @@ it("shows ordered node values and matching edges accessibly", () => {
   expect(diagram).toHaveAccessibleDescription(/bookmaker spread: \+3 \(\+105\) \/ -3 \(-115\)/);
   expect(within(diagram).getByText("+7.0 / -7.0")).toBeInTheDocument();
   expect(within(diagram).getByText("Total: —")).toBeInTheDocument();
+  for (const text of ["Home", "Away", "+7.0 / -7.0", "Total: 41.0", "— / —", "Total: —", "+3 (+105) /", "-3 (-115)"]) {
+    for (const node of within(diagram).getAllByText(text)) {
+      expect(node).toHaveAttribute("fill", "var(--color-ink)");
+    }
+  }
   for (const key of ["GI", "MI", "BM"]) {
     const badge = within(diagram).getByText(key);
-    expect(badge).toHaveAttribute("fill", "white");
+    expect(badge).toHaveAttribute("fill", "var(--color-on-crimson)");
     expect(badge.previousElementSibling).toHaveAttribute("fill", "var(--color-crimson)");
   }
   expect(within(diagram).getByText("+3 (+105) /")).toBeInTheDocument();
