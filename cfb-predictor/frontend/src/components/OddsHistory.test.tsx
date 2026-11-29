@@ -23,7 +23,7 @@ const intel: Game = {
   game_id: 1, home_team: "H", away_team: "A", start_date: "2026-01-04T00:00:00Z",
   neutral_site: false, completed: false, odds: null, predicted_score: {}, predicted_range_50: {},
   betting_analysis: {
-    predicted_margin_home: 4, model_home_win_prob: 0.65, moneyline: null,
+    predicted_margin_home: 4, margin_sd: 15, model_home_win_prob: 0.65, moneyline: null,
     spread: { home_spread: -3, edge_points: 1, pick: "H", pick_line: -3, cover_prob: 0.55, "expected_value_per_$1": 0 },
   },
 };
@@ -43,6 +43,9 @@ it("loads older book observations and overlays only current, labeled model refer
   });
   const { rerender } = render(<OddsHistory gameId="game" intel={intel} detail={detail} quote={quote} request={request} />);
   expect(await screen.findByRole("img", { name: "Moneyline implied probability over time" })).toBeInTheDocument();
+  const chart = screen.getByRole("img", { name: "Moneyline implied probability over time" });
+  expect(chart).toHaveAttribute("fill", "var(--color-ink)");
+  expect(chart.querySelector("polyline")).toHaveAttribute("stroke", "var(--chart-series-1)");
   expect(screen.getByText("Current MI home: 70.0% (long dashed)")).toBeInTheDocument();
   expect(screen.getByText("Current GI home: 65.0% (long dashed)")).toBeInTheDocument();
   expect(screen.getByText("Current GI home (blended): 55.0% (long dashed)")).toBeInTheDocument();

@@ -104,6 +104,15 @@ describe("Matchup", () => {
     expect(shells()).toEqual(["#D9CDB9", "#D9CDB9"]);
   });
 
+  it("explains when an older API does not provide margin uncertainty", async () => {
+    const oldAnalysis = { ...matchup.betting_analysis, margin_sd: undefined };
+    fakeApi({ "/predict/stream": [{ body: sse(["matchup", { ...matchup, betting_analysis: oldAnalysis }], ["done", {}]) }] });
+    const { container } = renderAt(URL);
+    expect(await screen.findByText(/Margin chart unavailable/)).toBeInTheDocument();
+    expect(screen.getByText("28.9")).toBeInTheDocument();
+    expect(container.querySelector('svg[aria-label^="Predicted margin"]')).toBeNull();
+  });
+
   it("sends a suggested question with one click", async () => {
     const calls = fakeApi({
       "/predict/stream": [{ body: sse(["matchup", matchup], ["delta", { text: "Analysis." }], ["done", {}]) }],

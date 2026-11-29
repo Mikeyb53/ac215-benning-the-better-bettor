@@ -82,6 +82,7 @@ it("loads subscriber Gameday and links a contest into Gameplan", async () => {
   renderTools("/gameday");
   expect(await screen.findByText("Away U at Home U")).toBeInTheDocument();
   const card = screen.getByRole("article", { name: "Away U at Home U" });
+  expect(card).toHaveClass("bg-card");
   const comparisons = within(card).getByRole("group", { name: "Odds comparisons" });
   const moneyline = within(comparisons).getByRole("region", { name: "Moneyline comparison" });
   const spreadDiagram = within(comparisons).getByRole("region", { name: "Spread comparison" });
@@ -182,7 +183,7 @@ it("shows the matched Gameintel names when market names include mascots", async 
   renderTools("/gameday");
   const card = await screen.findByRole("article", { name: "Away U Eagles at Home U Wildcats" });
   expect(await within(within(card).getByRole("region", { name: "Moneyline comparison" })).findByText("19.0 / 27.0")).toBeInTheDocument();
-  const diagram = within(card).getByRole("img", { name: "Moneyline: 3 agreement edges" });
+  const diagram = await within(card).findByRole("img", { name: "Moneyline: 3 agreement edges" });
   expect(within(diagram).getAllByText("Home U")).toHaveLength(3);
   expect(diagram).toHaveAccessibleDescription(/MI pick: Home U/);
   expect(within(diagram).queryByText("Home U Wildcats")).not.toBeInTheDocument();

@@ -26,6 +26,7 @@ export function Layout() {
             <NavLink to="/track" className={tab}>Track record</NavLink>
           </nav>
           <div className="flex-1" />
+          <SubscriberAccount />
           <ThemeToggle />
           <NavLink to="/slip" className="flex items-center gap-2 rounded-full bg-ink px-4 py-2.5 text-[15px] font-semibold text-cream no-underline">
             Bet slip

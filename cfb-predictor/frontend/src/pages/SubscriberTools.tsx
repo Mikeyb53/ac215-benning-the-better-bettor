@@ -8,9 +8,9 @@ import {
 import { GamedayBoard } from "./GamedayBoard";
 import { useSubscriberSession } from "../useSubscriberSession";
 
-const field = "rounded-lg border border-field bg-white px-3 py-2 text-ink";
-const button = "rounded-lg bg-crimson px-4 py-2 font-semibold text-white hover:bg-crimson-dark disabled:opacity-50";
-const panel = "rounded-2xl border border-line bg-white p-5";
+const field = "rounded-lg border border-field bg-card px-3 py-2 text-ink";
+const button = "rounded-lg bg-crimson px-4 py-2 font-semibold text-on-crimson hover:bg-crimson-dark disabled:opacity-50";
+const panel = "rounded-2xl border border-line bg-card p-5";
 const dollars = (value: string | number | null) => value === null ? "Not settled" : `$${Number(value).toFixed(2)}`;
 const date = (value: string) => new Date(value).toLocaleString();
 const matchup = (game: Contest) => `${game.away_team} at ${game.home_team}`;

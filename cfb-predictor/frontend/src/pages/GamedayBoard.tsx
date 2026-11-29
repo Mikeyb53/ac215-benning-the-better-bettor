@@ -14,7 +14,7 @@ import { SEASON } from "./ThisWeek";
 
 const PAGE_SIZE = 10;
 const MAX_CONCURRENT = 2;
-const button = "rounded-lg bg-crimson px-4 py-2 font-semibold text-white hover:bg-crimson-dark disabled:opacity-50";
+const button = "rounded-lg bg-crimson px-4 py-2 font-semibold text-on-crimson hover:bg-crimson-dark disabled:opacity-50";
 const date = (value: string) => new Date(value).toLocaleString();
 const matchup = (game: UpcomingGame) => `${game.away_team} at ${game.home_team}`;
 const number = (value: number | null | undefined) =>
@@ -183,14 +183,14 @@ export function GamedayBoard() {
       {(["upcoming", "started"] as const).map((tab) => <button key={tab} type="button"
         aria-pressed={gameTab === tab}
         className={`rounded-full border px-4 py-2 text-sm font-semibold ${gameTab === tab
-          ? "border-crimson bg-crimson text-white" : "border-field bg-white text-ink"}`}
+          ? "border-crimson bg-crimson text-on-crimson" : "border-field bg-card text-ink"}`}
         onClick={() => { setGameTab(tab); setPage(0); setExpanded(null); }}>
         {tab === "upcoming" ? "Upcoming" : "Started"}
       </button>)}
     </div>}
     {games && <label className="flex max-w-md flex-col gap-1 text-sm font-semibold">
       Search teams
-      <input className="w-full rounded-xl border border-field bg-white px-3 py-2 font-normal" placeholder="Find a team" value={search}
+      <input className="w-full rounded-xl border border-field bg-card px-3 py-2 font-normal" placeholder="Find a team" value={search}
         onChange={(event) => { setSearch(event.target.value); setPage(0); setExpanded(null); }} />
     </label>}
     {games?.length === 100 && <p className="text-sm text-muted">Search covers the first 100 eligible games returned by the feed.</p>}
@@ -231,7 +231,7 @@ export function GamedayBoard() {
         };
         const isOpen = expanded === game.game_id;
         const id = `analysis-${game.game_id}`;
-        return <article key={game.game_id} className="rounded-2xl border border-line bg-white p-5 shadow-sm" aria-label={matchup(game)}>
+        return <article key={game.game_id} className="rounded-2xl border border-line bg-card p-5 shadow-sm" aria-label={matchup(game)}>
           <h2 className="m-0 text-lg font-bold">{matchup(game)}</h2>
           <p className="mt-1 text-sm text-muted">Kickoff: {date(game.display_commence_time ?? game.commence_time)}
             {game.game_status === "started" && " · Started (final status unknown)"}</p>

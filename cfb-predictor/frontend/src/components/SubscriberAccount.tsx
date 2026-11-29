@@ -109,18 +109,18 @@ export function SubscriberAccount() {
         <div className="flex items-center gap-2 text-sm">
           <span>Subscriber account</span>
           <button type="button" onClick={() => { window.google?.accounts.id.disableAutoSelect(); signOut(); }}
-            className="rounded-lg border border-field bg-white px-3 py-2">Sign out</button>
+            className="rounded-lg border border-field bg-card px-3 py-2">Sign out</button>
         </div>
       ) : (
         <div className="flex gap-2">
-          <button type="button" onClick={() => choose("login")} className="rounded-lg border border-field bg-white px-3 py-2">Log in</button>
-          <button type="button" onClick={() => choose("signup")} className="rounded-lg bg-crimson px-3 py-2 text-white">Sign up</button>
+          <button type="button" onClick={() => choose("login")} className="rounded-lg border border-field bg-card px-3 py-2">Log in</button>
+          <button type="button" onClick={() => choose("signup")} className="rounded-lg bg-crimson px-3 py-2 text-on-crimson">Sign up</button>
         </div>
       )}
       {!flow && (error || expired) && <p role="status" className="text-sm text-crimson">{error || "Your Google session expired. Log in again."}</p>}
       {flow && (
         <section aria-label={flow === "signup" ? "Subscriber sign up" : "Subscriber login"}
-          className="absolute right-0 z-10 mt-2 w-80 max-w-[90vw] rounded-xl border border-line bg-white p-4 shadow-lg">
+          className="absolute right-0 z-10 mt-2 w-80 max-w-[90vw] rounded-xl border border-line bg-card p-4 shadow-lg">
           <div className="flex items-center justify-between gap-2">
             <h2 className="m-0 text-lg font-bold">{flow === "signup" ? "Sign up" : "Log in"}</h2>
             <button type="button" onClick={() => { setFlow(null); setBusy(false); }} aria-label="Close account panel">✕</button>

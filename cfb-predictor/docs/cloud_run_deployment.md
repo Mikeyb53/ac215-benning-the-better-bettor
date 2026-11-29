@@ -3,6 +3,34 @@
 The app runs serverless on Cloud Run: four services that scale to zero, so the VM can stay off.
 `docker compose` remains the way to run it locally.
 
+## Merged dark theme and margin chart release: 2026-11-29
+
+Web revision `bettor-web-00024-hoz` and orchestrator revision
+`bettor-orchestrator-00007-til` each receive 100% of traffic. Their rollback
+targets are `bettor-web-00022-hub` and `bettor-orchestrator-00005-ber`,
+respectively. The orchestrator was promoted first; the previous web revision
+simply omits its optional score-distribution image with the new API. The new
+web revision displays an unavailable message rather than an invalid margin
+chart if an older API does not provide margin uncertainty.
+
+The web image digest is
+`sha256:04f0382b3351873cfe0c18f0f57f10f06cdcbaa223fd99040dc0577569d16564`;
+the orchestrator image digest is
+`sha256:96d09de9720f620c29061689926ac89a66cac7de6852f0d378668232aca5f679`.
+Each build used its previous deployed source snapshot with the approved merged
+changes overlaid. Both revisions were staged without traffic; their runtime
+specifications matched their predecessors apart from the image. This release
+includes the approved home-field adjustment to Gameintel displayed scores.
+
+Frontend tests (80), lint and build, and orchestrator tests (42, plus three
+subtests) passed. Staged asset bytes matched the local build; staged health,
+status and subscriber 401/no-store checks passed. Live assets, status, subscriber
+401/no-store and the logged-out Gametime view were checked after promotion.
+The staged web pointed to the production API, so a staged frontend/backend
+pair and signed-in production screens were not verified end-to-end.
+Cloud Build reported 15 npm dependency vulnerabilities (11 moderate, 2 high,
+2 critical); production impact was not assessed.
+
 ## Gametime projected spread nodes release: 2026-11-28
 
 The Spread diagrams show each model's away/home projected spreads and total,

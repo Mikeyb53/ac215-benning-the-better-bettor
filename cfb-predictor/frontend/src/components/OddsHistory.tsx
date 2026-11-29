@@ -19,19 +19,19 @@ function references(intel: Game | undefined, detail: GamedayDetail, quote: Quote
     if (validProbability(value)) target.push({ label, value: value * 100, color, dashed });
   };
   const giHome = intel?.betting_analysis?.model_home_win_prob;
-  add(moneyline, "GI home", giHome, "#111827", "5 2");
-  if (validProbability(giHome)) add(moneyline, "GI away", 1 - giHome, "#111827", "2 2");
+  add(moneyline, "GI home", giHome, "var(--color-ink)", "5 2");
+  if (validProbability(giHome)) add(moneyline, "GI away", 1 - giHome, "var(--color-ink)", "2 2");
   const mi = detail.forecast.research_probability?.moneyline;
-  add(moneyline, "MI home", mi?.home, "#be123c", "5 2");
-  add(moneyline, "MI away", mi?.away, "#be123c", "2 2");
+  add(moneyline, "MI home", mi?.home, "var(--chart-series-1)", "5 2");
+  add(moneyline, "MI away", mi?.away, "var(--chart-series-1)", "2 2");
   const giSpread = intel?.betting_analysis?.spread;
   if (giSpread && quote && quote.home_spread !== null && giSpread.home_spread === quote.home_spread
       && (giSpread.pick === intel?.home_team || giSpread.pick === intel?.away_team)) {
     add(spread, `GI ${giSpread.pick === intel.home_team ? "home" : "away"} (blended)`,
-      giSpread.cover_prob, "#111827", "5 2");
+      giSpread.cover_prob, "var(--color-ink)", "5 2");
   }
-  add(spread, "MI home", quote?.research_cover_probability?.home, "#be123c", "5 2");
-  add(spread, "MI away", quote?.research_cover_probability?.away, "#be123c", "2 2");
+  add(spread, "MI home", quote?.research_cover_probability?.home, "var(--chart-series-1)", "5 2");
+  add(spread, "MI away", quote?.research_cover_probability?.away, "var(--chart-series-1)", "2 2");
   return { moneyline, spread };
 }
 
@@ -63,12 +63,12 @@ function Chart({ title, quotes, fields, percent = false, referenceLines = [] }: 
   const maxY = percent ? 100 : bounds.maxY;
   const px = (value: number) => 35 + (value - minX) / (maxX - minX || 1) * 250;
   const py = (value: number) => 110 - (value - minY) / (maxY - minY || 1) * 90;
-  const colors = ["#a51c30", "#1d4ed8", "#047857", "#b45309", "#7e22ce", "#0369a1"];
+  const colors = Array.from({ length: 6 }, (_, index) => `var(--chart-series-${index + 1})`);
   return <section className="mt-4">
     <h4 className="font-semibold">{title}</h4>
-    <svg viewBox="0 0 300 135" className="w-full" role="img" aria-label={`${title} over time`}>
-      <line x1="35" y1="20" x2="35" y2="110" stroke="#777" />
-      <line x1="35" y1="110" x2="285" y2="110" stroke="#777" />
+    <svg viewBox="0 0 300 135" className="w-full" fill="var(--color-ink)" role="img" aria-label={`${title} over time`}>
+      <line x1="35" y1="20" x2="35" y2="110" stroke="var(--color-muted)" />
+      <line x1="35" y1="110" x2="285" y2="110" stroke="var(--color-muted)" />
       <text x="1" y="24" fontSize="8">{maxY.toFixed(1)}{percent ? "%" : ""}</text>
       <text x="1" y="110" fontSize="8">{minY.toFixed(1)}{percent ? "%" : ""}</text>
       {series.map((item, index) => <g key={item.label}>

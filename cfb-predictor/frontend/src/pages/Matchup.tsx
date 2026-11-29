@@ -111,9 +111,13 @@ export function Matchup() {
             <LinesTable m={load.matchup} home={home} />
             <section className="flex flex-col gap-3 rounded-2xl border border-line bg-card p-6">
               <h2 className="m-0 text-base font-semibold text-muted">How the margin could land</h2>
-              <MarginChart home={home} away={away} margin={load.matchup.betting_analysis.predicted_margin_home}
-                sd={load.matchup.betting_analysis.margin_sd} homeSpread={load.matchup.odds.home_spread}
-                homeWinProb={load.matchup.betting_analysis.model_home_win_prob} />
+              {Number.isFinite(load.matchup.betting_analysis.margin_sd) && load.matchup.betting_analysis.margin_sd > 0 ? (
+                <MarginChart home={home} away={away} margin={load.matchup.betting_analysis.predicted_margin_home}
+                  sd={load.matchup.betting_analysis.margin_sd} homeSpread={load.matchup.odds.home_spread}
+                  homeWinProb={load.matchup.betting_analysis.model_home_win_prob} />
+              ) : (
+                <p className="m-0 text-sm text-muted">Margin chart unavailable: the model's margin uncertainty is missing or invalid.</p>
+              )}
             </section>
             <ModelDoesntKnow m={load.matchup} />
           </div>
