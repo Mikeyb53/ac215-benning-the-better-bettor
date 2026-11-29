@@ -61,7 +61,7 @@ export type Week = {
   skipped: unknown[];
 };
 
-export type Status = { access_code_required: boolean; paper_mode: boolean };
+export type Status = { access_code_required: boolean; paper_mode: boolean; uncalibrated?: boolean };
 
 /** The server asked for the access code (HTTP 401): the page should ask the user for it. */
 export class AccessCodeError extends Error {}

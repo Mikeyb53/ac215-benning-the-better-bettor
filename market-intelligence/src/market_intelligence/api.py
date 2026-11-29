@@ -72,6 +72,7 @@ from market_intelligence.task_queue import CloudTaskQueue
 from market_intelligence.upload_parser import normalize_upload_name, validate_upload_type
 from market_intelligence.qa import QuestionAnsweringService
 from market_intelligence.source_evaluation import SourceEvaluationService
+from market_intelligence.subscribers import SubscriberRepository, SubscriberStore, install_subscriber_routes, require_subscriber
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +250,7 @@ def create_app(
     game_replay_repository: GameReplayRepository | None = None,
     gameplan_repository=None,
     betting_agent_repository=None,
+    subscriber_repository: SubscriberStore | None = None,
     token_verifier: TokenVerifier = verify_google_id_token,
 ) -> FastAPI:
     runtime_settings = settings or Settings.from_env()
@@ -330,6 +332,18 @@ def create_app(
     app.state.game_replay_repository = game_replay_repository
     app.state.gameplan_repository = gameplan_repository
     app.state.betting_agent_repository = betting_agent_repository
+    app.state.subscriber_repository = subscriber_repository
+
+    def subscriber_store():
+        if app.state.subscriber_repository is None:
+            database = app.state.database
+            if database is None:
+                database = Database(runtime_settings)
+                app.state.database = database
+            app.state.subscriber_repository = SubscriberRepository(database)
+        return app.state.subscriber_repository
+
+    install_subscriber_routes(app, subscriber_store)
 
     from market_intelligence.gameplan import GameplanRepository, install_routes
     from market_intelligence.betting_agent import (
@@ -342,6 +356,9 @@ def create_app(
         return app.state.gameplan_repository
 
     install_routes(app, gameplan_store)
+    install_routes(
+        app, gameplan_store, prefix="/api/v1/subscribers/gameplan", authorize=require_subscriber,
+    )
 
     def betting_agent_store():
         if app.state.betting_agent_repository is None:
@@ -358,7 +375,7 @@ def create_app(
     async def private_pipeline_responses(request: Request, call_next):
         response = await call_next(request)
         if request.url.path.startswith(
-            ("/api/v1/pipelines/", "/api/v1/gameday/", "/api/v1/gamereplay/",
+            ("/api/v1/subscribers/", "/api/v1/pipelines/", "/api/v1/gameday/", "/api/v1/gamereplay/",
              "/api/v1/gameplan/", "/api/v1/betting-agent/")
         ):
             response.headers["Cache-Control"] = "no-store"
@@ -625,10 +642,51 @@ def create_app(
         def load(store: GamedayRepository):
             raw = store.load_game(game_id, as_of=as_of)
             if raw is None:
-                raise HTTPException(status_code=404, detail="Upcoming game not found.")
+                raise HTTPException(status_code=404, detail="Eligible game not found.")
             return build_gameday(raw, as_of=as_of, budget=budget)
 
         return gameday_read(load)
+
+    @app.get("/api/v1/subscribers/gameday/games")
+    def subscriber_gameday_games(
+        limit: int = Query(default=50, ge=1, le=100),
+        principal: Principal = Depends(require_subscriber),
+    ):
+        return gameday_games(limit=limit, principal=principal)
+
+    @app.get("/api/v1/subscribers/gameday/games/{game_id}/odds-history")
+    def subscriber_odds_history(
+        game_id: str,
+        limit: int = Query(default=200, ge=1, le=500),
+        offset: int = Query(default=0, ge=0, le=100000),
+        as_of: datetime | None = None,
+        principal: Principal = Depends(require_subscriber),
+    ):
+        del principal
+        if not 1 <= len(game_id) <= 64:
+            raise HTTPException(status_code=422, detail="game_id must contain 1 to 64 characters.")
+        now = datetime.now(timezone.utc)
+        if as_of is not None and (as_of.tzinfo is None or as_of > now):
+            raise HTTPException(status_code=422, detail="as_of must be timezone-aware and not in the future.")
+        cutoff = as_of or now
+        rows = gameday_read(lambda store: store.quote_history(
+            game_id, as_of=cutoff, now=now, limit=limit + 1, offset=offset,
+        ))
+        if rows is None:
+            raise HTTPException(status_code=404, detail="Eligible game not found.")
+        return {
+            "as_of": cutoff, "items": rows[:limit],
+            "next_offset": offset + limit if len(rows) > limit and offset + limit <= 100000 else None,
+            "truncated": len(rows) > limit and offset + limit > 100000,
+        }
+
+    @app.get("/api/v1/subscribers/gameday/games/{game_id}")
+    def subscriber_gameday_game(
+        game_id: str,
+        budget: float = Query(default=100.0, ge=0.01, le=100000),
+        principal: Principal = Depends(require_subscriber),
+    ):
+        return gameday_game(game_id=game_id, budget=budget, principal=principal)
 
     @app.get("/api/v1/pipelines/summary", response_model=PipelineSummaryResponse)
     def pipeline_summary(

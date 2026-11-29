@@ -38,10 +38,26 @@ const open = { body: { access_code_required: false, paper_mode: true } };
 afterEach(() => vi.unstubAllGlobals());
 
 describe("This Week", () => {
+  it("labels legacy model probabilities and EV as uncalibrated paper testing", async () => {
+    fakeApi({
+      "/status": [{ body: { ...open.body, uncalibrated: true } }],
+      "/week": [{ body: sampleWeek() }],
+    });
+    renderApp();
+    await screen.findByRole("heading", { name: "Week 12 best bets" });
+    expect(screen.getByText(/Legacy model with uncalibrated default settings/))
+      .toHaveTextContent("Probabilities and EV are experimental, not validated estimates");
+    expect(screen.getByText(/Legacy model with uncalibrated default settings/))
+      .toHaveTextContent("Paper tracking only, not advice");
+  });
+
   it("shows loading cards, then the week's games with bets first", async () => {
     fakeApi({ "/status": [open], "/week": [{ body: sampleWeek() }] });
     renderApp();
     expect(screen.getByLabelText("Loading this week’s games")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Gameintel" })).toHaveAttribute("href", "/");
+    expect(screen.getByText("Gameintel · College football")).toBeInTheDocument();
+    expect(screen.getByText("Weighing the Odds")).toBeInTheDocument();
 
     expect(await screen.findByRole("heading", { name: "Week 12 best bets" })).toBeInTheDocument();
     const cards = screen.getAllByRole("article");

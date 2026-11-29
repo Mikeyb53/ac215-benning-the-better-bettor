@@ -8,12 +8,19 @@ import pytest
 
 from market_intelligence.api import create_app
 from market_intelligence.gameplan import (
-    PreviewRequest, SaveRequest, quote_row, scenarios, summary,
+    PreviewRequest, SaveRequest, _unique_identity_candidate, quote_row, scenarios, summary,
 )
 from test_api import FakeRepository, make_settings
 
 NOW = datetime.now(timezone.utc)
 GAME = {"canonical_contest_id": "test"}
+
+
+def test_result_identity_requires_one_composite_candidate():
+    candidate = {"canonical_contest_id": "same-oriented-match"}
+    assert _unique_identity_candidate([candidate]) is candidate
+    assert _unique_identity_candidate([]) is None
+    assert _unique_identity_candidate([candidate, dict(candidate)]) is None
 
 
 def quote(**changes):

@@ -1,6 +1,7 @@
 import { NavLink, Outlet } from "react-router";
 import { Logo } from "./Brand";
 import { useSlip } from "../useSlip";
+import { SubscriberAccount } from "./SubscriberAccount";
 
 const tab = ({ isActive }: { isActive: boolean }) =>
   `rounded-lg px-3.5 py-2 text-[15px] no-underline ${
@@ -16,11 +17,15 @@ export function Layout() {
             <Logo />
             <span className="text-lg font-bold">Better Bettor</span>
           </NavLink>
-          <nav aria-label="Main" className="flex gap-1">
-            <NavLink to="/" end className={tab}>This Week</NavLink>
+          <nav aria-label="Main" className="flex flex-wrap gap-1">
+            <NavLink to="/" end className={tab}>Gameintel</NavLink>
+            <NavLink to="/gametime" className={tab}>Gametime</NavLink>
+            <NavLink to="/gameplan" className={tab}>Gameplan</NavLink>
+            <NavLink to="/gamehut" className={tab}>Gamehut</NavLink>
             <NavLink to="/track" className={tab}>Track record</NavLink>
           </nav>
           <div className="flex-1" />
+          <SubscriberAccount />
           <NavLink to="/slip" className="flex items-center gap-2 rounded-full bg-ink px-4 py-2.5 text-[15px] font-semibold text-white no-underline">
             Bet slip
             <span className="rounded-full bg-white px-2 text-[13px] text-ink">{gameIds.length}</span>

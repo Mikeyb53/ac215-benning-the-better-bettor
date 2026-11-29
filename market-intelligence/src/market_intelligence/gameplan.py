@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import json
+import logging
 import math
 from typing import Literal
 from uuid import UUID, uuid4
@@ -187,6 +188,10 @@ def summary(rows):
         )) if paired else None
         groups[group] = result
     return groups
+
+
+def _unique_identity_candidate(candidates: list[dict]) -> dict | None:
+    return candidates[0] if len(candidates) == 1 else None
 
 
 class GameplanRepository:
@@ -419,20 +424,70 @@ class GameplanRepository:
             c.execute("""SELECT * FROM market_intel.contest_scores_at(%s)
                 WHERE canonical_contest_id=ANY(%s)""", (now, list(plan["payload"]["contests"])))
             scores = {r["canonical_contest_id"]: r for r in self.rows(c)}
+            frozen_games = [
+                {
+                    "frozen_id": canonical_id,
+                    "sport_key": contest["game"].get("sport_key"),
+                    "home_team": contest["game"].get("home_team"),
+                    "away_team": contest["game"].get("away_team"),
+                    "kickoff": contest["game"].get("commence_time"),
+                }
+                for canonical_id, contest in plan["payload"]["contests"].items()
+            ]
+            c.execute(
+                """WITH frozen AS (
+                       SELECT * FROM jsonb_to_recordset(%s::jsonb) AS f(
+                           frozen_id text, sport_key text, home_team text,
+                           away_team text, kickoff timestamptz
+                       )
+                   )
+                   SELECT f.frozen_id, current.canonical_contest_id AS identity_canonical_id,
+                          current.mapping_status AS identity_mapping_status,
+                          current.source_game_ids AS identity_source_game_ids,
+                          score.*
+                   FROM frozen f
+                   JOIN market_intel.canonical_contests current
+                     ON current.sport_key=f.sport_key
+                    AND current.home_team=f.home_team
+                    AND current.away_team=f.away_team
+                    AND current.commence_time >=
+                        (((f.kickoff AT TIME ZONE 'UTC')::date - 1)::timestamp AT TIME ZONE 'UTC')
+                    AND current.commence_time <
+                        (((f.kickoff AT TIME ZONE 'UTC')::date + 2)::timestamp AT TIME ZONE 'UTC')
+                   LEFT JOIN LATERAL market_intel.contest_scores_at(%s) score
+                     ON score.canonical_contest_id=current.canonical_contest_id""",
+                (json.dumps(frozen_games), now),
+            )
+            identity_candidates: dict[str, list[dict]] = {}
+            for candidate in self.rows(c):
+                identity_candidates.setdefault(candidate["frozen_id"], []).append(candidate)
             for row in plan["payload"]["rows"]:
                 contest = plan["payload"]["contests"][row["canonical_contest_id"]]
                 score = scores.get(row["canonical_contest_id"])
                 same = score and score["source_game_ids"] == contest["game"]["source_game_ids"]
-                mapping_valid = same and score["mapping_status"] in ("exact", "reconciled")
-                complete = mapping_valid and score["completed"]
+                identity_method = "exact_source_ids" if same else None
+                identity_mapping_status = score.get("mapping_status") if same else None
+                if not same:
+                    candidate = _unique_identity_candidate(
+                        identity_candidates.get(row["canonical_contest_id"], [])
+                    )
+                    if candidate:
+                        score = candidate
+                        identity_method = "composite_teams_and_date_within_one_day"
+                        identity_mapping_status = score["identity_mapping_status"]
+                mapping_valid = identity_mapping_status in ("exact", "reconciled")
+                complete = mapping_valid and score and score.get("completed") is True
                 pending = mapping_valid and (
                     now < datetime.fromisoformat(contest["game"]["commence_time"])
-                    or score["score_status"] == "no_eligible_score"
+                    or not score
+                    or score.get("score_status") == "no_eligible_score"
                 )
                 row["actual_availability_reason"] = (
-                    "Frozen source grouping is missing or changed." if not mapping_valid
-                    else "Awaiting an eligible final score." if pending else score["score_status"]
+                    "Composite matchup/date identity is missing or ambiguous." if not mapping_valid
+                    else "Awaiting an eligible final score." if pending
+                    else score.get("score_status") if score else "no_eligible_score"
                 )
+                row["result_identity_method"] = identity_method
                 row["result_provenance"] = freeze(score) if score else None
                 for strategy in ("model", "baseline"):
                     outcome = None
@@ -455,28 +510,29 @@ class GameplanRepository:
             return plan
 
 
-def install_routes(app, store):
+def install_routes(app, store, *, prefix="/api/v1/gameplan", authorize=require_team_member):
     def call(operation):
         try:
             return operation(store())
         except HTTPException:
             raise
         except Exception:
+            logging.getLogger(__name__).warning("Gameplan operation unavailable")
             raise HTTPException(503, "Gameplan temporarily unavailable; verify manual migration 008 and runtime grants.") from None
 
-    @app.post("/api/v1/gameplan/preview")
-    def preview(body: PreviewRequest, principal: Principal = Depends(require_team_member)):
+    @app.post(f"{prefix}/preview")
+    def preview(body: PreviewRequest, principal: Principal = Depends(authorize)):
         return call(lambda s: s.preview(body, principal.email))
 
-    @app.post("/api/v1/gameplan/plans", status_code=201)
-    def save(body: SaveRequest, principal: Principal = Depends(require_team_member)):
+    @app.post(f"{prefix}/plans", status_code=201)
+    def save(body: SaveRequest, principal: Principal = Depends(authorize)):
         return call(lambda s: s.save(body, principal.email))
 
-    @app.get("/api/v1/gameplan/plans")
+    @app.get(f"{prefix}/plans")
     def plans(limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0),
               created_from: datetime | None = None, created_to: datetime | None = None,
               name: str | None = Query(None, max_length=120),
-              principal: Principal = Depends(require_team_member)):
+              principal: Principal = Depends(authorize)):
         for value in (created_from, created_to):
             if value is not None and value.utcoffset() is None:
                 raise HTTPException(422, "Created timestamps require a timezone.")
@@ -485,10 +541,10 @@ def install_routes(app, store):
         return call(lambda s: s.plans(principal.email, limit, offset,
                                      created_from=created_from, created_to=created_to, name=name))
 
-    @app.get("/api/v1/gameplan/plans/{plan_id}")
-    def detail(plan_id: UUID, principal: Principal = Depends(require_team_member)):
+    @app.get(f"{prefix}/plans/{{plan_id}}")
+    def detail(plan_id: UUID, principal: Principal = Depends(authorize)):
         return call(lambda s: s.detail(plan_id, principal.email))
 
-    @app.get("/api/v1/gameplan/plans/{plan_id}/results")
-    def results(plan_id: UUID, principal: Principal = Depends(require_team_member)):
+    @app.get(f"{prefix}/plans/{{plan_id}}/results")
+    def results(plan_id: UUID, principal: Principal = Depends(authorize)):
         return call(lambda s: s.detail(plan_id, principal.email, results=True))

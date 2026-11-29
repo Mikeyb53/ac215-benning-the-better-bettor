@@ -24,6 +24,7 @@ from typing import Literal
 # from . import clients, config, portfolio, vectorstore
 
 from . import clients, cloud_logging, config, news, portfolio, storage, tracking, vectorstore
+from .subscriber_proxy import install_subscriber_proxy
 
 cloud_logging.setup()
 log = logging.getLogger("orchestrator")
@@ -53,6 +54,7 @@ GUARDED = {401: {"description": "Missing or wrong `X-Access-Code`"},
 
 app = FastAPI(title="The Better Bettor API", version="3.0.0", description=API_DESCRIPTION,
               openapi_tags=TAGS)
+install_subscriber_proxy(app)
 
 
 def cors_options() -> dict | None:
@@ -128,6 +130,7 @@ def status():
     return {
         "access_code_required": bool(config.ACCESS_CODE),
         "paper_mode": config.PAPER_MODE,
+        "uncalibrated": config.LEGACY_PAPER_MODE,
         "backtest_season": config.CALIBRATION.get("season"),
         "settings": {"home_field_pts": config.HOME_FIELD_PTS, "margin_sd": config.MARGIN_SD,
                      "model_weight": config.MODEL_WEIGHT},

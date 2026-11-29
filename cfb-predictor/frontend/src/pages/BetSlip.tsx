@@ -86,7 +86,7 @@ export function BetSlip() {
   if (!slip.week || picks.length === 0) {
     return (
       <EmptyState title="Your bet slip is empty">
-        Add bets from <Link to="/" className="font-semibold text-crimson">This Week</Link>, then come back to size and lock them.
+        Add bets from <Link to="/" className="font-semibold text-crimson">Gameintel</Link>, then come back to size and lock them.
       </EmptyState>
     );
   }

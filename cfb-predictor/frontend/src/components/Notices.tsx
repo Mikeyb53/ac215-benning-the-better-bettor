@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from "react";
 
-export function PaperBanner() {
+export function PaperBanner({ uncalibrated = false }: { uncalibrated?: boolean }) {
   return (
     <div role="note" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-warn-line bg-warn-tint px-4 py-3 text-sm text-warn">
       <b>Paper picks.</b>
-      <span>Our 2025 backtest found no edge over the closing line, so picks are tracked as an experiment, not advice.</span>
+      <span>{uncalibrated
+        ? "Legacy model with uncalibrated default settings. Probabilities and EV are experimental, not validated estimates. Paper tracking only, not advice."
+        : "Our 2025 backtest found no edge over the closing line, so picks are tracked as an experiment, not advice."}</span>
     </div>
   );
 }

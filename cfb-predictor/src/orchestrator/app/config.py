@@ -9,6 +9,8 @@ QDRANT_URL = os.getenv("QDRANT_URL", "http://vector-db:6333")   # empty = embedd
 ETL_URL = os.getenv("ETL_URL", "http://etl-worker:8001")
 REGRESSION_URL = os.getenv("REGRESSION_URL", "http://regression-service:8002")
 SERVICE_AUTH = os.getenv("SERVICE_AUTH", "") == "true"          # sign calls to private Cloud Run services
+SUBSCRIBER_API_URL = os.getenv("SUBSCRIBER_API_URL", "").rstrip("/")
+SUBSCRIBER_SERVICE_AUTH = os.getenv("SUBSCRIBER_SERVICE_AUTH", "") == "true"
 ACCESS_CODE = os.getenv("ACCESS_CODE", "")                      # empty = no code needed (laptop)
 # Browser origins allowed to call the API from another site (the Vercel-hosted page): exact
 # origins, separated by spaces or commas, and/or a regex for preview URLs. Empty = same-origin only.
@@ -55,6 +57,7 @@ HOME_FIELD_PTS = CALIBRATION.get("home_field_pts", 3.0)
 # weight of 0 means no bets at all, so the app stays at 0.5 and labels its picks as paper
 # picks (PAPER_MODE) to keep the live track record going.
 MODEL_WEIGHT = 0.5
-PAPER_MODE = CALIBRATION.get("model_weight") == 0
+LEGACY_PAPER_MODE = os.getenv("LEGACY_PAPER_MODE", "") == "true"
+PAPER_MODE = LEGACY_PAPER_MODE or CALIBRATION.get("model_weight") == 0
 # CFBD lines don't include spread prices; assume the standard -110.
 SPREAD_PRICE = -110

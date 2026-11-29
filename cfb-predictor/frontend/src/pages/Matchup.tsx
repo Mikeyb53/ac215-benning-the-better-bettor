@@ -87,12 +87,12 @@ export function Matchup() {
   };
 
   if (!home || !away) {
-    return <EmptyState title="Pick a game first">Open a game from This Week to see its matchup page.</EmptyState>;
+    return <EmptyState title="Pick a game first">Open a game from Gameintel to see its matchup page.</EmptyState>;
   }
 
   return (
     <>
-      <Link to="/" className="text-sm font-semibold text-crimson no-underline">← This Week</Link>
+      <Link to="/" className="text-sm font-semibold text-crimson no-underline">← Gameintel</Link>
       <h1 className="m-0 text-[32px] font-bold tracking-tight">{away} at {home}</h1>
 
       {load.state === "needs-code" && (

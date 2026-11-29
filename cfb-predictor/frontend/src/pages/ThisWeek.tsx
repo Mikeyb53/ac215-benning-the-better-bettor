@@ -52,17 +52,16 @@ export function ThisWeek() {
 
   return (
     <>
-      {status?.paper_mode && <PaperBanner />}
+      {status?.paper_mode && <PaperBanner uncalibrated={status.uncalibrated} />}
 
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1.5">
+          <span className="text-sm font-semibold text-crimson">Gameintel · College football</span>
           <h1 className="m-0 text-[32px] font-bold tracking-tight">
             {load.state === "ready" ? `Week ${load.week.week} best bets` : "This week’s best bets"}
           </h1>
           <p className="m-0 text-[15px] text-muted">
-            {load.state === "ready"
-              ? `${cards.length} FBS games · best available line per game`
-              : "Every FBS game this week, compared with the sportsbook line"}
+            Weighing the Odds
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">

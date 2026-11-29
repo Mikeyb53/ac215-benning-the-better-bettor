@@ -39,7 +39,7 @@ services:
     environment:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
       - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-5-5}
-      - EXA_API_KEY=${EXA_API_KEY:-}   # optional: recent team news
+      - EXA_A0PI_KEY=${EXA_API_KEY:-}   # optional: recent team news
       - QDRANT_URL=http://vector-db:6333
       - ETL_URL=http://etl-worker:8001
       - REGRESSION_URL=http://regression-service:8002

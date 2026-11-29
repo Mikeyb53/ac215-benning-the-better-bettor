@@ -11,6 +11,7 @@ from market_intelligence.gameday import (
     GamedaySqlRepository,
     _fit,
     _predict,
+    _research_probability,
     _solve,
     american_decimal,
     build_gameday,
@@ -18,6 +19,40 @@ from market_intelligence.gameday import (
 )
 
 UTC = timezone.utc
+
+
+def test_research_probabilities_include_pushes_and_are_not_validated():
+    result = _research_probability([-4, 0, 3, 5], 2, -2)
+    assert result == {"home": 0.5, "away": 0.25, "push": 0.25}
+    assert _research_probability([], 2, 0) is None
+
+
+def test_gametime_research_probabilities_use_chronological_calibration_only():
+    as_of = datetime(2026, 12, 1, tzinfo=UTC)
+    history = game_history(800)
+    raw = {"game": target_game(as_of + timedelta(days=1)), "history": history,
+           "quotes": [quote("book", as_of, home_spread=-3.5)], "injuries": []}
+    result = build_gameday(raw, as_of=as_of, budget=100)
+    research = result["forecast"]["research_probability"]
+    assert research["status"] == "research_only"
+    assert research["calibration_games"] >= 100
+    assert sum(research["moneyline"].values()) == 1
+    cover = result["quotes"][0]["research_cover_probability"]
+    assert abs(sum(cover.values()) - 1) < 1e-10
+    assert "calibration_residuals" not in result["evaluation"]
+    assert result["forecast"]["probability"] is None
+
+
+def test_research_probabilities_abstain_without_enough_calibration_games():
+    as_of = datetime(2025, 3, 10, 12, tzinfo=UTC)
+    result = build_gameday(
+        {"game": target_game(as_of + timedelta(days=1)), "history": game_history(60),
+         "quotes": [quote("book", as_of, home_spread=-3)], "injuries": []},
+        as_of=as_of, budget=100,
+    )
+    assert result["forecast"]["status"] == "available"
+    assert "research_probability" not in result["forecast"]
+    assert result["quotes"][0]["research_cover_probability"] is None
 
 
 def test_sparse_ridge_fit_preserves_full_history_prediction():
@@ -83,6 +118,23 @@ def target_game(kickoff):
         "home_team": "Home U",
         "away_team": "Away U",
     }
+
+
+def test_current_analysis_never_includes_quotes_at_or_after_conservative_cutoff():
+    kickoff = datetime(2026, 11, 28, 16, tzinfo=UTC)
+    as_of = kickoff + timedelta(hours=2)
+    result = build_gameday({
+        "game": target_game(kickoff),
+        "history": game_history(),
+        "quotes": [
+            quote("before", kickoff - timedelta(seconds=1)),
+            quote("at", kickoff),
+            quote("after", kickoff + timedelta(minutes=1)),
+        ],
+        "injuries": [],
+    }, as_of=as_of, budget=100)
+    assert [item["bookmaker_key"] for item in result["quotes"]] == ["before"]
+    assert any("not a frozen pregame forecast" in warning for warning in result["warnings"])
 
 
 def test_american_odds_conversion_rejects_invalid_values():
@@ -183,6 +235,7 @@ def test_gameday_excludes_future_asof_and_invalid_score_labels_and_marks_evaluat
     assert result["history"]["prior_games_used"] == 60
     assert result["forecast"]["status"] == "available"
     assert result["evaluation"]["available"] is True
+    assert result["evaluation"]["margin"]["mae"] >= 0
     assert result["evaluation"]["calibration_from_utc_date"] > "2025-01-01"
     assert result["evaluation"]["heldout_games"] > 0
     assert result["evaluation"]["heldout_uncertainty"]["coverage_is_calibrated"] is False
@@ -418,6 +471,55 @@ def test_database_reader_starts_consistent_read_only_transaction_without_driver_
     assert connection.query_cursor.calls[0][0] == "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
     assert connection.query_cursor.calls[1][0] == "SET LOCAL statement_timeout = '8s'"
     assert connection.rolled_back and connection.closed and connection.query_cursor.closed
+
+
+def test_quote_history_is_bounded_pregame_and_uses_resolved_contest():
+    as_of = datetime(2025, 8, 1, tzinfo=UTC)
+
+    class Cursor:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, query, params=()):
+            assert query.count("%s") == len(params)
+            self.calls.append((query, params))
+
+        def fetchone(self):
+            return ("canonical-game",)
+
+        def fetchall(self):
+            return [("book", "Book", as_of, -3.5, -110, 3.5, -110, -140, 120, 42)]
+
+        def close(self):
+            pass
+
+    class Connection:
+        autocommit = False
+
+        def __init__(self):
+            self.reader = Cursor()
+
+        def cursor(self):
+            return self.reader
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    connection = Connection()
+
+    class Database:
+        def connect(self):
+            return connection
+
+    result = GamedaySqlRepository(Database()).quote_history("alias", as_of=as_of, now=as_of, limit=11, offset=20)
+    assert result[0]["home_spread"] == -3.5
+    query, params = connection.reader.calls[-1]
+    assert "m.snapshot_timestamp < m.commence_time" in query
+    assert "m.mapping_status IN ('exact', 'reconciled')" in query
+    assert params == ("canonical-game", as_of, 11, 20)
 
 
 def test_selected_game_queries_bind_every_placeholder_in_correct_order():

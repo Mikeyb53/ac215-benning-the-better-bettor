@@ -18,12 +18,70 @@ INJURY_LOOKBACK = timedelta(days=7)
 RIDGE_LAMBDA = 10.0
 MIN_TRAIN_GAMES = 30
 MIN_HELDOUT_GAMES = 5
+MIN_RESEARCH_PROBABILITY_GAMES = 100
+
+_VISIBLE_CONTESTS = """
+    WITH params AS (SELECT %s::timestamptz AS now),
+    scheduled AS (
+        SELECT c.*, COALESCE(latest.commence_time, c.commence_time) AS display_commence_time,
+               latest.snapshot_timestamp AS schedule_observed_at,
+               latest.game_id AS schedule_source_game_id,
+               schedules.schedule_count > 1 OR schedules.first_kickoff <> c.commence_time
+                   AS schedule_conflict,
+               finals.score_count
+        FROM market_intel.canonical_contests c
+        CROSS JOIN params p
+        LEFT JOIN LATERAL (
+            SELECT g.game_id, g.commence_time, m.snapshot_timestamp
+            FROM game_tracker.games g
+            JOIN game_tracker.market_snapshots m ON m.game_id = g.game_id
+            WHERE g.game_id = ANY(c.source_game_ids) AND m.snapshot_timestamp <= p.now
+            ORDER BY m.snapshot_timestamp DESC, g.commence_time, g.game_id
+            LIMIT 1
+        ) latest ON TRUE
+        CROSS JOIN LATERAL (
+            SELECT count(DISTINCT g.commence_time) AS schedule_count,
+                   min(g.commence_time) AS first_kickoff
+            FROM game_tracker.games g WHERE g.game_id = ANY(c.source_game_ids)
+        ) schedules
+        CROSS JOIN LATERAL (
+            SELECT count(DISTINCT (s.home_score, s.away_score)) AS score_count
+            FROM game_tracker.scores s
+            WHERE s.game_id = ANY(c.source_game_ids) AND s.completed IS TRUE
+              AND s.home_score >= 0 AND s.away_score >= 0
+              AND s.last_update <= p.now AND c.commence_time <= p.now
+        ) finals
+        WHERE c.sport_key = %s AND c.mapping_status IN ('exact', 'reconciled')
+          AND EXISTS (
+              SELECT 1 FROM game_tracker.games candidate
+              WHERE candidate.game_id = ANY(c.source_game_ids)
+                AND candidate.commence_time > p.now - INTERVAL '6 hours'
+          )
+    )
+    SELECT game_id, commence_time, sport_key, home_team, away_team,
+           canonical_contest_id, source_game_ids, source_provenance, mapping_status,
+           display_commence_time, schedule_observed_at, schedule_source_game_id,
+           schedule_conflict,
+           CASE WHEN display_commence_time <= p.now THEN 'started' ELSE 'scheduled' END AS game_status
+    FROM scheduled CROSS JOIN params p
+    WHERE display_commence_time > p.now - INTERVAL '6 hours' AND score_count <> 1
+"""
+_GAME_FIELDS = (
+    "game_id", "commence_time", "sport", "home_team", "away_team",
+    "canonical_contest_id", "source_game_ids", "source_provenance", "mapping_status",
+    "display_commence_time", "schedule_observed_at", "schedule_source_game_id",
+    "schedule_conflict", "game_status",
+)
 
 
 class GamedayRepository(Protocol):
     def list_upcoming(self, *, as_of: datetime, limit: int) -> list[dict]: ...
 
     def load_game(self, game_id: str, *, as_of: datetime) -> dict | None: ...
+
+    def quote_history(
+        self, game_id: str, *, as_of: datetime, now: datetime, limit: int, offset: int,
+    ) -> list[dict] | None: ...
 
 
 def american_decimal(american: int | float | None) -> float | None:
@@ -256,7 +314,7 @@ def _valid_games(raw_games: list[dict], before: datetime) -> list[dict]:
     return sorted(games, key=lambda item: (item["commence_time"], item["game_id"]))
 
 
-def _evaluation(games: list[dict]) -> dict:
+def _evaluation(games: list[dict], *, include_research_residuals: bool = False) -> dict:
     dates = sorted({game["commence_time"].date() for game in games})
     train_end = max(1, int(len(dates) * 0.7))
     calibration_end = max(train_end + 1, int(len(dates) * 0.85))
@@ -316,7 +374,7 @@ def _evaluation(games: list[dict]) -> dict:
     score_q90 = score_abs[math.ceil(0.9 * len(score_abs)) - 1]
     margin_coverage = sum(error <= margin_q90 for _, error in margins) / len(margins)
     score_coverage = sum(error <= score_q90 for _, error in scores) / len(scores)
-    return {
+    result = {
         "available": True,
         "train_games": len(train),
         "calibration_games": len(calibration_margins),
@@ -341,6 +399,19 @@ def _evaluation(games: list[dict]) -> dict:
             "not guaranteed coverage or sportsbook-calibrated probabilities."
         ),
     }
+    if include_research_residuals:
+        result["_research_residuals"] = [-error for error, _ in calibration_margins]
+    return result
+
+
+def _research_probability(residuals: list[float], margin: float, boundary: float) -> dict | None:
+    if not residuals:
+        return None
+    outcomes = [margin + boundary + error for error in residuals]
+    n = len(outcomes)
+    home = sum(value > 0 for value in outcomes) / n
+    away = sum(value < 0 for value in outcomes) / n
+    return {"home": home, "away": away, "push": sum(value == 0 for value in outcomes) / n}
 
 
 def _team_history(games: list[dict], team: str) -> dict:
@@ -389,7 +460,8 @@ def build_gameday(raw: dict, *, as_of: datetime, budget: float) -> dict:
             team_counts[team] = team_counts.get(team, 0) + 1
     training = [item for item in history if item["commence_time"] < kickoff]
     eligible_teams = sorted(team for team, count in team_counts.items() if count >= 5)
-    evaluation = _evaluation(history)
+    evaluation = _evaluation(history, include_research_residuals=True)
+    research_residuals = evaluation.pop("_research_residuals", [])
     enough_history = (
         len(training) >= MIN_TRAIN_GAMES
         and evaluation.get("available") is True
@@ -426,12 +498,26 @@ def build_gameday(raw: dict, *, as_of: datetime, budget: float) -> dict:
                 },
                 "uncertainty": uncertainty,
                 "probability": None,
-                "probability_note": "No win probability is shown; the validation sample does not establish a calibrated probability.",
+                "probability_note": "No calibrated win probability is available; any research estimate is unvalidated.",
             }
+            if len(research_residuals) >= MIN_RESEARCH_PROBABILITY_GAMES:
+                forecast["research_probability"] = {
+                    "status": "research_only",
+                    "method": "Empirical chronological calibration-period margin residuals.",
+                    "calibration_games": len(research_residuals),
+                    "moneyline": _research_probability(
+                        research_residuals, forecast["prediction"]["home_margin"], 0,
+                    ),
+                    "warning": (
+                        "Unvalidated research estimate, not a calibrated probability. "
+                        "Historical final-score revisions may not reflect their original availability."
+                    ),
+                }
     eligible_quotes = []
     for quote in raw.get("quotes", []):
         observed = quote.get("snapshot_timestamp")
-        if not isinstance(observed, datetime) or observed.tzinfo is None or observed > as_of:
+        if (not isinstance(observed, datetime) or observed.tzinfo is None
+                or observed > as_of or observed >= kickoff):
             continue
         eligible_quotes.append(quote)
     latest_quotes: dict[str, dict] = {}
@@ -465,6 +551,15 @@ def build_gameday(raw: dict, *, as_of: datetime, budget: float) -> dict:
             "model_home_spread_edge_points": (
                 round(forecast["prediction"]["home_margin"] + safe_quote["home_spread"], 2)
                 if forecast.get("prediction") and safe_quote["home_spread"] is not None
+                else None
+            ),
+            "research_cover_probability": (
+                _research_probability(
+                    research_residuals,
+                    forecast["prediction"]["home_margin"],
+                    safe_quote["home_spread"],
+                )
+                if forecast.get("research_probability") and safe_quote["home_spread"] is not None
                 else None
             ),
             "market_home_probability_no_vig": (
@@ -524,6 +619,11 @@ def build_gameday(raw: dict, *, as_of: datetime, budget: float) -> dict:
         "Odds timestamps describe observed snapshots; prices may move or be unavailable.",
         "Snapshots and score labels are separate; historical performance does not ensure future results.",
     ]
+    if as_of >= kickoff:
+        warnings.append(
+            "Current analysis was computed after the conservative pregame cutoff; "
+            "it is not a frozen pregame forecast and may include later score revisions."
+        )
     if not evaluation.get("available"):
         warnings.append(evaluation.get("reason", "Chronological model evaluation is unavailable."))
     if any(item["freshness"] != "fresh" for item in quotes):
@@ -577,19 +677,56 @@ class GamedaySqlRepository:
         connection, cursor = self._cursor()
         try:
             cursor.execute(
-                """SELECT game_id, commence_time, sport_key, home_team, away_team,
-                          canonical_contest_id, source_game_ids, source_provenance, mapping_status
-                   FROM market_intel.canonical_contests
-                   WHERE sport_key = %s AND commence_time > %s
-                     AND mapping_status IN ('exact', 'reconciled')
-                   ORDER BY commence_time, game_id LIMIT %s""",
-                (SPORT_KEY, as_of, limit),
+                _VISIBLE_CONTESTS + " ORDER BY display_commence_time, game_id LIMIT %s",
+                (as_of, SPORT_KEY, limit),
             )
-            return [
-                dict(zip(("game_id", "commence_time", "sport", "home_team", "away_team",
-                          "canonical_contest_id", "source_game_ids", "source_provenance", "mapping_status"), row))
-                for row in cursor.fetchall()
-            ]
+            return [dict(zip(_GAME_FIELDS, row)) for row in cursor.fetchall()]
+        finally:
+            cursor.close()
+            connection.rollback()
+            connection.close()
+
+    def quote_history(
+        self, game_id: str, *, as_of: datetime, now: datetime, limit: int, offset: int,
+    ) -> list[dict] | None:
+        connection, cursor = self._cursor()
+        try:
+            cursor.execute(
+                _VISIBLE_CONTESTS + " AND %s = ANY(source_game_ids)",
+                (now, SPORT_KEY, game_id),
+            )
+            game = cursor.fetchone()
+            if game is None:
+                return None
+            cursor.execute(
+                """SELECT m.bookmaker_key, b.title, m.snapshot_timestamp,
+                          m.home_spread, m.home_spread_price, m.away_spread,
+                          m.away_spread_price, m.home_h2h_price, m.away_h2h_price,
+                          m.snapshot_id
+                   FROM market_intel.gameday_quote_history m
+                   LEFT JOIN game_tracker.bookmakers b USING (bookmaker_key)
+                   WHERE m.game_id = %s AND m.bookmaker_key IS NOT NULL
+                     AND m.snapshot_timestamp <= %s AND m.snapshot_timestamp < m.commence_time
+                     AND m.mapping_status IN ('exact', 'reconciled')
+                   ORDER BY m.snapshot_timestamp DESC, m.snapshot_id DESC, m.bookmaker_key
+                   LIMIT %s OFFSET %s""",
+                (game[0], as_of, limit, offset),
+            )
+            fields = (
+                "bookmaker_key", "bookmaker_title", "snapshot_timestamp",
+                "home_spread", "home_spread_price", "away_spread", "away_spread_price",
+                "home_h2h_price", "away_h2h_price", "snapshot_id",
+            )
+            quotes = []
+            for row in cursor.fetchall():
+                quote = dict(zip(fields, row))
+                for field in ("home_spread", "away_spread"):
+                    quote[field] = _finite_number(quote[field])
+                for field in ("home_spread_price", "away_spread_price", "home_h2h_price", "away_h2h_price"):
+                    if american_decimal(quote[field]) is None:
+                        quote[field] = None
+                quotes.append(quote)
+            return quotes
         finally:
             cursor.close()
             connection.rollback()
@@ -599,18 +736,13 @@ class GamedaySqlRepository:
         connection, cursor = self._cursor()
         try:
             cursor.execute(
-                """SELECT game_id, commence_time, sport_key, home_team, away_team,
-                          canonical_contest_id, source_game_ids, source_provenance, mapping_status
-                   FROM market_intel.canonical_contests
-                   WHERE %s = ANY(source_game_ids) AND sport_key = %s AND commence_time > %s
-                     AND mapping_status IN ('exact', 'reconciled')""",
-                (game_id, SPORT_KEY, as_of),
+                _VISIBLE_CONTESTS + " AND %s = ANY(source_game_ids)",
+                (as_of, SPORT_KEY, game_id),
             )
             row = cursor.fetchone()
             if row is None:
                 return None
-            game = dict(zip(("game_id", "commence_time", "sport", "home_team", "away_team",
-                             "canonical_contest_id", "source_game_ids", "source_provenance", "mapping_status"), row))
+            game = dict(zip(_GAME_FIELDS, row))
             cursor.execute(
                 """SELECT g.game_id, g.commence_time, g.home_team, g.away_team,
                           g.home_score, g.away_score, g.completed, g.last_update,

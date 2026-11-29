@@ -113,6 +113,62 @@ def run_replay(store, **filters):
     return store.run_detail(run_id, limit=200)
 
 
+def test_gametime_schedule_status_and_pregame_boundaries(stores, request):
+    database, _, gameday = stores
+    now = datetime(2026, 11, 28, 18, tzinfo=UTC)
+    with database.connection() as connection, connection.cursor() as cursor:
+        cursor.execute("""
+            INSERT INTO game_tracker.games (game_id,sport_key,home_team,away_team,commence_time)
+            VALUES
+            ('gt-ucla-old','americanfootball_ncaaf','UCLA Bruins','USC Trojans','2026-11-28 16:00Z'),
+            ('gt-ucla-new','americanfootball_ncaaf','UCLA Bruins','USC Trojans','2026-11-28 20:30Z'),
+            ('gt-nw-old','americanfootball_ncaaf','Northwestern Wildcats','Illinois Fighting Illini','2026-11-28 16:00Z'),
+            ('gt-nw-new','americanfootball_ncaaf','Northwestern Wildcats','Illinois Fighting Illini','2026-11-28 17:30Z'),
+            ('gt-final','americanfootball_ncaaf','Final Home','Final Away','2026-11-28 17:00Z'),
+            ('gt-expired','americanfootball_ncaaf','Expired Home','Expired Away','2026-11-28 12:00Z'),
+            ('gt-no-odds','americanfootball_ncaaf','No Odds Home','No Odds Away','2026-11-28 17:00Z');
+            INSERT INTO game_tracker.market_snapshots (game_id,bookmaker_key,snapshot_timestamp,home_h2h_price)
+            VALUES
+            ('gt-ucla-old','fixture','2026-11-22 11:55Z',-120),
+            ('gt-ucla-new','fixture','2026-11-28 11:55Z',-130),
+            ('gt-ucla-old','fixture','2026-11-28 19:00Z',-140),
+            ('gt-ucla-new','fixture','2026-11-28 16:30Z',-150),
+            ('gt-nw-old','fixture','2026-09-03 11:55Z',-120),
+            ('gt-nw-new','fixture','2026-11-28 11:55Z',-130);
+            INSERT INTO game_tracker.scores VALUES ('gt-final',20,10,true,'2026-11-28 17:50Z');
+        """)
+        connection.commit()
+    def cleanup():
+        ids = ["gt-ucla-old", "gt-ucla-new", "gt-nw-old", "gt-nw-new",
+               "gt-final", "gt-expired", "gt-no-odds"]
+        with database.connection() as connection, connection.cursor() as cursor:
+            cursor.execute("DELETE FROM game_tracker.market_snapshots WHERE game_id = ANY(%s)", (ids,))
+            cursor.execute("DELETE FROM game_tracker.scores WHERE game_id = ANY(%s)", (ids,))
+            cursor.execute("DELETE FROM game_tracker.games WHERE game_id = ANY(%s)", (ids,))
+            connection.commit()
+    request.addfinalizer(cleanup)
+    games = {item["home_team"]: item for item in gameday.list_upcoming(as_of=now, limit=100)}
+    ucla = games["UCLA Bruins"]
+    assert ucla["commence_time"] == datetime(2026, 11, 28, 16, tzinfo=UTC)
+    assert ucla["display_commence_time"] == datetime(2026, 11, 28, 20, 30, tzinfo=UTC)
+    assert ucla["schedule_conflict"] and ucla["game_status"] == "scheduled"
+    northwestern = games["Northwestern Wildcats"]
+    assert northwestern["display_commence_time"] == datetime(2026, 11, 28, 17, 30, tzinfo=UTC)
+    assert northwestern["game_status"] == "started"
+    assert games["No Odds Home"]["schedule_observed_at"] is None
+    assert games["No Odds Home"]["game_status"] == "started"
+    assert "Final Home" not in games and "Expired Home" not in games
+    raw = gameday.load_game("gt-ucla-new", as_of=now)
+    assert raw is not None
+    assert all(item["snapshot_timestamp"] < ucla["commence_time"] for item in raw["quotes"])
+    quotes = gameday.quote_history("gt-ucla-new", as_of=now, now=now, limit=100, offset=0)
+    assert quotes and all(item["snapshot_timestamp"] < ucla["commence_time"] for item in quotes)
+    assert gameday.load_game("gt-final", as_of=now) is None
+    assert gameday.quote_history("gt-final", as_of=now, now=now, limit=10, offset=0) is None
+    assert gameday.load_game("gt-nw-new", as_of=now) is not None
+    assert gameday.quote_history("gt-nw-new", as_of=now, now=now, limit=10, offset=0) is not None
+
+
 def test_split_source_ids_all_quotes_training_and_no_invented_forecasts(stores):
     database, replay, gameday = stores
     with database.connection() as connection, connection.cursor() as cursor:
@@ -771,6 +827,57 @@ def test_gameplan_pg8000_and_authenticated_api_use_real_store(paper):
     assert foreign.post("/api/v1/gameplan/plans", json=request, headers=headers).status_code == 404
 
 
+def test_subscriber_real_store_preview_save_results_and_owner_isolation(paper):
+    from fastapi.testclient import TestClient
+    from market_intelligence.api import create_app
+    from test_api import FakeRepository, make_settings
+
+    database, store = paper
+
+    class Accounts:
+        def login(self, principal):
+            return {"subscriber_id": principal.subject}
+
+    client = TestClient(create_app(
+        settings=make_settings(), repository=FakeRepository(),
+        gameplan_repository=store, gameday_repository=GamedaySqlRepository(database),
+        subscriber_repository=Accounts(),
+        token_verifier=lambda token, _audience: {
+            "sub": token, "email": "subscriber@example.com", "email_verified": True,
+            "exp": int(datetime.now(UTC).timestamp()) + 3600,
+        },
+    ))
+    headers = {"Authorization": "Bearer subscriber-one"}
+    prefix = "/api/v1/subscribers/gameplan"
+    games = client.get("/api/v1/subscribers/gameday/games", headers=headers)
+    assert games.status_code == 200 and games.json()["items"]
+    game_id = games.json()["items"][0]["game_id"]
+    assert client.get(f"/api/v1/subscribers/gameday/games/{game_id}", headers=headers).status_code == 200
+    preview = client.post(prefix + "/preview", headers=headers, json={"team": "Plan Away", "limit": 1})
+    assert preview.status_code == 200 and preview.json()["rows"]
+    body = {
+        "preview_id": preview.json()["preview_id"],
+        "row_keys": [row["key"] for row in preview.json()["rows"] if row["model_pick"]],
+        "name": "Subscriber real-store test", "idempotency_key": "subscriber-real-store-test",
+    }
+    other = {"Authorization": "Bearer subscriber-two"}
+    assert client.post(prefix + "/plans", headers=other, json=body).status_code == 404
+    saved = client.post(prefix + "/plans", headers=headers, json=body)
+    assert saved.status_code == 201, saved.text
+    plan = saved.json()
+    assert plan["created_by"] == "subscriber:subscriber-one"
+    assert client.post(prefix + "/plans", headers=headers, json=body).json()["plan_id"] == plan["plan_id"]
+    assert client.get(prefix + "/plans", headers=other).json()["items"] == []
+    for suffix in ("", "/results"):
+        path = prefix + f'/plans/{plan["plan_id"]}' + suffix
+        assert client.get(path, headers=headers).status_code == 200
+        assert client.get(path, headers=other).status_code == 404
+    result = client.get(prefix + f'/plans/{plan["plan_id"]}/results', headers=headers).json()
+    assert result["payload"]["rows"][0]["model_actual"] == "pending"
+    assert result["result_summary"]["all"]["model_net"] is None
+    assert client.get("/api/v1/gameday/games", headers=headers).status_code == 403
+
+
 def test_gameplan_no_wager_expiry_unknown_selection_and_explicit_limits(paper):
     from fastapi import HTTPException
     from market_intelligence.gameplan import PreviewRequest
@@ -906,7 +1013,26 @@ def test_gameplan_real_clock_kickoff_and_frozen_result_revision(paper, monkeypat
             FROM game_tracker.games WHERE game_id='plan-result'""")
         connection.commit()
     remapped = store.detail(plan["plan_id"], "paper@example.com", results=True)
-    assert all(r["model_actual"] == "unresolved" and r["model_net"] is None for r in remapped["payload"]["rows"])
+    assert all(
+        r["result_identity_method"] == "composite_teams_and_date_within_one_day"
+        for r in remapped["payload"]["rows"]
+    )
+    assert all(r["model_actual"] != "unresolved" for r in remapped["payload"]["rows"])
+    assert store.detail(plan["plan_id"], "paper@example.com") == plan
+    with database.connection() as connection, connection.cursor() as c:
+        c.execute("""INSERT INTO game_tracker.games
+            (game_id,sport_key,home_team,away_team,commence_time)
+            SELECT 'plan-result-nearby-contest',sport_key,home_team,away_team,
+                   commence_time+interval '25 hours'
+            FROM game_tracker.games WHERE game_id='plan-result'""")
+        connection.commit()
+    ambiguous = store.detail(plan["plan_id"], "paper@example.com", results=True)
+    assert all(
+        r["model_actual"] == "unresolved"
+        and r["model_net"] is None
+        and "ambiguous" in r["actual_availability_reason"]
+        for r in ambiguous["payload"]["rows"]
+    )
     assert store.detail(plan["plan_id"], "paper@example.com") == plan
 
 

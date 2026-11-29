@@ -106,6 +106,80 @@ on the OAuth client.
 
 ## Runtime configuration
 
+### Staged subscriber account foundation
+
+The optional subscriber signup and login endpoints use a verified Google subject as the stable
+identity and require a staff-preapproved verified email on first signup. Signup records the
+paper-only acknowledgement. Login and signup both reject revoked approvals. Accounts are separate
+from the analyst team allowlist; having an account does not grant analyst or CFB access-code bypass, create a
+portfolio, or enable wagering. Google tokens are verified on each subscriber endpoint request.
+
+Active subscribers can use the unified Gameintel frontend through these separately
+authorized routes:
+
+| Method | Subscriber route | Purpose |
+|---|---|---|
+| GET | `/api/v1/subscribers/gameday/games` | Scheduled and recently started canonical games |
+| GET | `/api/v1/subscribers/gameday/games/{game_id}` | Shared Gameday score/quote analysis |
+| POST | `/api/v1/subscribers/gameplan/preview` | Server-owned paper scenario preview |
+| POST | `/api/v1/subscribers/gameplan/plans` | Freeze selected eligible scenarios |
+| GET | `/api/v1/subscribers/gameplan/plans` | List this subscriber's plans only |
+| GET | `/api/v1/subscribers/gameplan/plans/{plan_id}` | This subscriber's frozen plan |
+| GET | `/api/v1/subscribers/gameplan/plans/{plan_id}/results` | Gamehut current actual results |
+
+Every route verifies Google identity and checks the account's active invitation.
+Plan ownersh.ip is derived server-side as `subscriber:<subscriber UUID>`, never taken
+from request input or mutable Google email. The existing Gameplan repository enforces
+preview, parent-plan and saved-plan ownership, immutable snapshots, source revalidation,
+expiry/kickoff bounds and idempotency for both workflows. Staff routes keep their
+original allowlist and email ownership. No global Game Replay or Gameadmin endpoints
+are opened to subscribers.
+
+Before enabling the proxy, an administrator must review and manually apply
+[`../Sql/market_intel/010_subscriber_accounts.sql`](../Sql/market_intel/010_subscriber_accounts.sql).
+Grant the runtime role `USAGE` on `market_intel`, `SELECT` on
+`subscriber_invitations`, and `SELECT, INSERT` on `subscriber_accounts`; do not grant runtime
+permission to change invitations. An administrator preapproves an email by inserting its normalized
+lowercase address into `subscriber_invitations`; set `active = false` to revoke access. Handle
+approval changes through a trusted administrative process, not the public API.
+
+Before applying migration 010, an authorized administrator should verify the intended
+database, the applied migration state, and whether either new table already exists; stop
+on partial or unexpected state. In `bettor_db`, the following commands show table presence:
+
+```sql
+SELECT current_database(),
+       to_regclass('market_intel.subscriber_invitations'),
+       to_regclass('market_intel.subscriber_accounts');
+```
+
+After review, apply the migration once, then grant the runtime role and insert the
+confirmed email. Replace the placeholder with the verified email; `DO NOTHING` avoids
+silently reactivating a revoked invitation:
+
+```sql
+GRANT USAGE ON SCHEMA market_intel TO "market-intel-runtime-648@ac215-l3d-labs.iam";
+GRANT SELECT ON market_intel.subscriber_invitations TO "market-intel-runtime-648@ac215-l3d-labs.iam";
+GRANT SELECT, INSERT ON market_intel.subscriber_accounts TO "market-intel-runtime-648@ac215-l3d-labs.iam";
+INSERT INTO market_intel.subscriber_invitations (email)
+VALUES (lower(btrim('VERIFIED_GOOGLE_EMAIL')))
+ON CONFLICT (email) DO NOTHING;
+```
+
+Verify the actual database user and grants rather than assuming Cloud SQL IAM access
+provides database administrator privileges. On 2026-11-26, activation inspection found
+both subscriber tables already present and owned by `better_bettor`; migration 010
+was not reapplied. The subscriber backend is deployed as `market-intel-00017-nem`.
+At that initial inspection the confirmed `liliwei365@gmail.com` invitation was absent,
+and runtime grants were broader than intended. The user subsequently confirmed working
+signup/login; the 2026-11-26 subscriber-tools release verified the selected account has an
+active invitation. The backend is now `market-intel-00020-les`; see the
+[activation record](../cfb-predictor/docs/cloud_run_deployment.md).
+
+The CFB orchestrator's `SUBSCRIBER_API_URL` and `SUBSCRIBER_SERVICE_AUTH` settings connect the
+frontend to these endpoints; see the [Gameintel frontend README](../cfb-predictor/frontend/README.md).
+The migration, IAM grants, and deployments are not applied by application startup.
+
 | Environment variable | Purpose |
 | --- | --- |
 | `GOOGLE_CLOUD_PROJECT` | Google Cloud project |
@@ -179,7 +253,13 @@ on the final 15% test period. Missing/incomplete/non-finite/negative scores
 are excluded. Forecasts are marked `insufficient_data` unless there are
 enough training games, team appearances, calibration examples, and test
 examples. Metrics include margin and score/total MAE/RMSE; calibration
-coverage is measured on the later test period. No win probability is claimed.
+coverage is measured on the later test period. A separate `research_probability` field
+reports current empirical home/away/tie estimates when at least 100 chronological
+calibration-period residuals are available. Each latest bookmaker quote can also expose
+research home/away/push cover estimates for its own spread. These are exploratory,
+unvalidated estimates, not calibrated probabilities; the calibrated `probability` remains
+null, and the estimates do not change Gameplan, approval, or wagering behavior. The score
+records are current stored revisions, not a full historical data-vintage replay.
 Intervals are empirical diagnostics, not guaranteed calibrated coverage.
 Evaluation uses currently stored score revisions; the scores table does not
 retain historical label vintages, so this is not a full point-in-time replay.
@@ -511,8 +591,23 @@ be reconstructed. Approved injury signals retain the original alias approval,
 review time, observation/published time, exact UTC date/seven-day undated policy,
 and current-document/deletion checks.
 
-Gameday list/load/history use the shared canonical and cutoff surfaces: one row
-per contest trains the model. `gameday_market_quotes` still provides the latest
+Gametime list, detail and history use the same eligibility policy: display the
+kickoff attached to the most recently observed source snapshot no later than
+the request time, or fall back to the conservative kickoff if none exists.
+Equal observation times choose the earlier kickoff, then source ID. This is a
+source-reported schedule, not an independently verified one; conflicting
+source/captured times are flagged. The display time controls scheduled/started
+status and visibility until six hours after that time, unless one unambiguous,
+nonnegative completed score is already known. Conflicting scores do not establish
+a final. Started means the reported kickoff has passed, not that live status is
+known. Times and comparisons are UTC instants; clients display local time.
+
+The original canonical `commence_time` remains the conservative cutoff for
+pregame quotes and immutable replay/plan eligibility, even when the displayed
+schedule is later. Analysis computed after that cutoff is current analysis, not a
+frozen pregame forecast; it may include score revisions available after the cutoff.
+No live odds or score are implied. One row per contest trains the model.
+`gameday_market_quotes` still provides the latest
 eligible quote per bookmaker, now across all contest sources. The separate
 `gameday_quote_history` exposes **every snapshot** to replay. Pregame eligibility
 uses the exact snapshot instant strictly before the earliest source kickoff,
@@ -618,9 +713,12 @@ Workflow:
    **View results in Gamehut** uses the exact frozen selections, not Gamehut's
    reconstructed/hybrid forecast machinery. Current final-score revisions are
    explicitly as-of/provenance labeled, and recomputing results never updates a
-   saved plan. Ambiguous/missing/remapped source identities are unresolved;
-   contests awaiting an eligible final score are pending, including in-progress
-   games. Unsettled P/L is unavailable, not zero.
+   saved plan. If source-game IDs later change, results may reconcile by exact
+   sport and oriented home/away names plus UTC kickoff calendar date within one
+   day on either side, but only when exactly one current canonical contest
+   matches. Missing/ambiguous composite identities remain unresolved. Contests
+   awaiting an eligible final score are pending, including in-progress games.
+   Unsettled P/L is unavailable, not zero.
 
 Moneyline baseline means the unique valid odds favorite (ties unavailable).
 Spread baseline is an explicitly labeled **always-home benchmark**, not a
