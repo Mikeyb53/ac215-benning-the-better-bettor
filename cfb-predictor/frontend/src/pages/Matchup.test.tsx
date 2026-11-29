@@ -8,11 +8,12 @@ import { SlipProvider } from "../slip";
 import { sampleWeek } from "../test/fixtures";
 
 const matchup: Matchup = {
-  predicted_score: { "Ohio State": 27.4, Michigan: 24.1 },
+  predicted_score: { "Ohio State": 28.9, Michigan: 22.6 },
   predicted_range_50: { "Ohio State": [21, 33], Michigan: [18, 30] },
   odds: { provider: "DraftKings", as_of: "2026-11-21T09:00:00+00:00", home_spread: -3.5, home_moneyline: -165, away_moneyline: 140 },
   betting_analysis: {
     predicted_margin_home: 6.3,
+    margin_sd: 17.05,
     spread: { home_spread: -3.5, edge_points: 2.8, pick: "Ohio State", pick_line: -3.5, cover_prob: 0.556, "expected_value_per_$1": 0.061 },
     model_home_win_prob: 0.58,
     moneyline: { market_home_win_prob_no_vig: 0.6, market_away_win_prob_no_vig: 0.4, pick: "Michigan", price: 140,
@@ -20,7 +21,6 @@ const matchup: Matchup = {
   },
   coach_topics: ["model_edge", "expected_value"],
   news: { "Ohio State": [{ date: "2026-11-19", title: "Buckeyes list QB as probable", url: "https://example.com/qb", snippet: "…" }], Michigan: [] },
-  plot_png_base64: null,
   context: "Matchup: Michigan at Ohio State",
 };
 
@@ -64,7 +64,7 @@ describe("Matchup", () => {
     renderAt(URL);
 
     expect(await screen.findByText("Ohio State by 6.3")).toBeInTheDocument();
-    expect(screen.getByText("27.4")).toBeInTheDocument();
+    expect(screen.getByText("28.9")).toBeInTheDocument();
     expect(screen.getByText("50% range 18–30")).toBeInTheDocument();
     expect(screen.getByText("Ohio State −3.5")).toBeInTheDocument();
     expect(screen.getByText("+6.1%")).toBeInTheDocument();
@@ -94,13 +94,13 @@ describe("Matchup", () => {
 
     fakeApi({ "/predict/stream": [stream()] });
     const { unmount } = renderAt(URL, sampleWeek());
-    await screen.findByText("27.4");
+    await screen.findByText("28.9");
     expect(shells()).toEqual(["#00274c", "#ba0c2f"]);      // Michigan, Ohio State
     unmount();
 
     fakeApi({ "/predict/stream": [stream()] });
     renderAt(URL);
-    await screen.findByText("27.4");
+    await screen.findByText("28.9");
     expect(shells()).toEqual(["#D9CDB9", "#D9CDB9"]);
   });
 
@@ -127,7 +127,7 @@ describe("Matchup", () => {
       ["error", { message: "The coach couldn't finish this analysis." }]) }] });
     renderAt(URL);
     expect(await screen.findByRole("alert")).toHaveTextContent("The coach couldn't finish this analysis.");
-    expect(screen.getByText("27.4")).toBeInTheDocument();
+    expect(screen.getByText("28.9")).toBeInTheDocument();
   });
 
   it("asks for the access code when the server wants one", async () => {
