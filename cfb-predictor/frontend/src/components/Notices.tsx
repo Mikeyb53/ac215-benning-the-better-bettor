@@ -15,7 +15,7 @@ export function ErrorBanner({ message, onRetry }: { message: string; onRetry?: (
       <span><b>Something went wrong.</b> {message}</span>
       {onRetry && (
         <button type="button" onClick={onRetry}
-          className="rounded-lg border border-crimson bg-white px-3 py-1.5 font-semibold text-crimson">
+          className="rounded-lg border border-crimson bg-card px-3 py-1.5 font-semibold text-crimson">
           Try again
         </button>
       )}
@@ -25,7 +25,7 @@ export function ErrorBanner({ message, onRetry }: { message: string; onRetry?: (
 
 export function EmptyState({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
-    <div className="rounded-2xl border border-dashed border-field bg-white p-8 text-center">
+    <div className="rounded-2xl border border-dashed border-field bg-card p-8 text-center">
       <p className="m-0 text-lg font-semibold">{title}</p>
       {children && <p className="mx-auto mt-2 max-w-md text-sm text-muted">{children}</p>}
     </div>
@@ -39,7 +39,7 @@ export function AccessCodeForm({ wrong, onSubmit }: { wrong: boolean; onSubmit: 
     if (code.trim()) onSubmit(code.trim());
   };
   return (
-    <form onSubmit={submit} className="mx-auto flex w-full max-w-md flex-col gap-3 rounded-2xl border border-line bg-white p-6">
+    <form onSubmit={submit} className="mx-auto flex w-full max-w-md flex-col gap-3 rounded-2xl border border-line bg-card p-6">
       <h2 className="m-0 text-xl font-bold">Enter the access code</h2>
       <p className="m-0 text-sm text-muted">Predictions call paid services, so this app is limited to the team and course staff.</p>
       <label className="flex flex-col gap-1 text-sm font-medium">
@@ -48,7 +48,7 @@ export function AccessCodeForm({ wrong, onSubmit }: { wrong: boolean; onSubmit: 
           className="rounded-lg border border-field px-3 py-2.5 text-base" />
       </label>
       {wrong && <p role="alert" className="m-0 text-sm font-semibold text-crimson">That code isn’t right. Try again.</p>}
-      <button type="submit" className="rounded-[10px] bg-crimson px-4 py-2.5 font-semibold text-white hover:bg-crimson-dark">
+      <button type="submit" className="rounded-[10px] bg-crimson px-4 py-2.5 font-semibold text-on-crimson hover:bg-crimson-dark">
         Continue
       </button>
     </form>

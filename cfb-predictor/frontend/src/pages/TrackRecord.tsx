@@ -55,7 +55,7 @@ export function TrackRecord() {
         </div>
         {hasWeeks && (
           <button type="button" onClick={() => void update()} disabled={grading}
-            className="rounded-[10px] bg-crimson px-4 py-2.5 font-semibold text-white hover:bg-crimson-dark disabled:opacity-50">
+            className="rounded-[10px] bg-crimson px-4 py-2.5 font-semibold text-on-crimson hover:bg-crimson-dark disabled:opacity-50">
             {grading ? "Grading…" : "Update results"}
           </button>
         )}
@@ -66,7 +66,7 @@ export function TrackRecord() {
       {load.state === "error" && <ErrorBanner message={load.message} onRetry={() => void fetchRecord()} />}
       {load.state === "loading" && (
         <div aria-busy="true" aria-label="Loading the track record" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          {Array.from({ length: 4 }, (_, i) => <div key={i} className="h-28 animate-pulse rounded-2xl border border-line bg-white" />)}
+          {Array.from({ length: 4 }, (_, i) => <div key={i} className="h-28 animate-pulse rounded-2xl border border-line bg-card" />)}
         </div>
       )}
       {load.state === "ready" && !hasWeeks && (
@@ -97,7 +97,7 @@ function Record({ perf }: { perf: Performance }) {
     <>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {kpis.map((k) => (
-          <div key={k.label} className="flex flex-col gap-1.5 rounded-2xl border border-line bg-white p-5">
+          <div key={k.label} className="flex flex-col gap-1.5 rounded-2xl border border-line bg-card p-5">
             <span className="text-[13px] font-semibold text-muted">{k.label}</span>
             <span className="text-[32px] font-bold tracking-tight">{k.value}</span>
             <span className="text-[13px] text-muted">{k.note}</span>
@@ -122,16 +122,16 @@ function ProfitChart({ weeks }: { weeks: WeekRecord[] }) {
   const y = (v: number) => pad + ((hi - v) * (H - 2 * pad)) / span;
   const last = points[points.length - 1];
   return (
-    <section className="flex flex-col gap-3 rounded-2xl border border-line bg-white p-6">
+    <section className="flex flex-col gap-3 rounded-2xl border border-line bg-card p-6">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="m-0 text-base font-semibold text-muted">Profit over the season</h2>
         <span className="text-[13px] text-muted">After week {last.week}: <b className={last.total >= 0 ? "text-gain" : "text-loss"}>{money(last.total)}</b></span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img"
         aria-label={`Cumulative profit by week: ${points.map((p) => `week ${p.week} ${money(p.total)}`).join(", ")}`}>
-        <line x1={pad} x2={W - pad} y1={y(0)} y2={y(0)} stroke="#A89D8F" strokeDasharray="4 4" />
-        <polyline points={points.map((p, i) => `${x(i)},${y(p.total)}`).join(" ")} fill="none" stroke="#A51C30" strokeWidth={3} strokeLinejoin="round" />
-        {points.map((p, i) => <circle key={p.week} cx={x(i)} cy={y(p.total)} r={4} fill="#A51C30" />)}
+        <line x1={pad} x2={W - pad} y1={y(0)} y2={y(0)} stroke="var(--color-market)" strokeDasharray="4 4" />
+        <polyline points={points.map((p, i) => `${x(i)},${y(p.total)}`).join(" ")} fill="none" stroke="var(--color-crimson)" strokeWidth={3} strokeLinejoin="round" />
+        {points.map((p, i) => <circle key={p.week} cx={x(i)} cy={y(p.total)} r={4} fill="var(--color-crimson)" />)}
       </svg>
       <div className="flex justify-between text-[13px] text-muted">
         <span>Week {points[0].week}</span><span>Dashed line: break-even</span><span>Week {last.week}</span>
@@ -143,7 +143,7 @@ function ProfitChart({ weeks }: { weeks: WeekRecord[] }) {
 function WeekTable({ weeks }: { weeks: WeekRecord[] }) {
   const rows = [...weeks].sort((a, b) => b.week - a.week);
   return (
-    <section className="flex flex-col gap-3 rounded-2xl border border-line bg-white p-6">
+    <section className="flex flex-col gap-3 rounded-2xl border border-line bg-card p-6">
       <h2 className="m-0 text-base font-semibold text-muted">By week</h2>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[720px] border-collapse text-[15px]">
