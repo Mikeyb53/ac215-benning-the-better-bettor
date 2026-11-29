@@ -13,6 +13,8 @@ export type Odds = {
 
 export type BettingAnalysis = {
   predicted_margin_home: number;
+  /** Std dev of the final margin around the prediction: the curve behind the win chances. */
+  margin_sd: number;
   spread: { home_spread: number; edge_points: number; pick: string; pick_line: number; cover_prob: number;
     "expected_value_per_$1": number };
   model_home_win_prob: number;
@@ -128,7 +130,6 @@ export type Matchup = {
   betting_analysis: BettingAnalysis;
   coach_topics: string[];
   news: Record<string, NewsItem[]>;
-  plot_png_base64: string | null;
   context: string;
 };
 

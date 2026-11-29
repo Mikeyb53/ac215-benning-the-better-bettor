@@ -4,6 +4,7 @@ import Markdown from "react-markdown";
 import { AccessCodeError, api, getAccessCode, setAccessCode, type Matchup as MatchupData, type Turn } from "../api";
 import { percent, price, signed } from "../cards";
 import { Helmet } from "../components/Brand";
+import { MarginChart } from "../components/MarginChart";
 import { AccessCodeForm, EmptyState, ErrorBanner } from "../components/Notices";
 import { useSlip } from "../useSlip";
 import { SEASON } from "./ThisWeek";
@@ -108,13 +109,12 @@ export function Matchup() {
           <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
             <Scoreboard m={load.matchup} home={home} away={away} colors={colors} />
             <LinesTable m={load.matchup} home={home} />
-            {load.matchup.plot_png_base64 && (
-              <section className="flex flex-col gap-3 rounded-2xl border border-line bg-white p-6">
-                <h2 className="m-0 text-base font-semibold text-muted">How the scores could land</h2>
-                <img alt={`Simulated score distributions for ${away} and ${home}`} className="w-full rounded-lg"
-                  src={`data:image/png;base64,${load.matchup.plot_png_base64}`} />
-              </section>
-            )}
+            <section className="flex flex-col gap-3 rounded-2xl border border-line bg-white p-6">
+              <h2 className="m-0 text-base font-semibold text-muted">How the margin could land</h2>
+              <MarginChart home={home} away={away} margin={load.matchup.betting_analysis.predicted_margin_home}
+                sd={load.matchup.betting_analysis.margin_sd} homeSpread={load.matchup.odds.home_spread}
+                homeWinProb={load.matchup.betting_analysis.model_home_win_prob} />
+            </section>
             <ModelDoesntKnow m={load.matchup} />
           </div>
 

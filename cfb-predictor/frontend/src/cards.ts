@@ -114,3 +114,16 @@ export function filterCards(cards: GameCardData[], filter: Filter, search: strin
     (filter === "all" || c.tag === filter) &&
     (!q || c.home.toLowerCase().includes(q) || c.away.toLowerCase().includes(q)));
 }
+
+/** Margin chart ticks every two touchdowns, inside [lo, hi]: few enough to read on a phone. */
+export function marginTicks(lo: number, hi: number, step = 14): number[] {
+  const out = [];
+  for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) out.push(t);
+  return out;
+}
+
+/** The margin chart's x-range: 2.5 standard deviations either side of the prediction, widened to show zero and the line. */
+export function marginDomain(margin: number, sd: number, lineAt: number | null): [number, number] {
+  const marks = [0, margin, ...(lineAt === null ? [] : [lineAt])];
+  return [Math.min(margin - 2.5 * sd, ...marks.map((m) => m - 7)), Math.max(margin + 2.5 * sd, ...marks.map((m) => m + 7))];
+}

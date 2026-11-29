@@ -32,6 +32,20 @@ def blended_prob(p_model: float, p_market: float) -> float:
     return config.MODEL_WEIGHT * p_model + (1 - config.MODEL_WEIGHT) * p_market
 
 
+def shown_scores(home: str, away: str, pred: dict, neutral_site: bool = False) -> dict:
+    """The scores and 50% ranges as the app shows them. The regression has no home/away feature, so
+    half the home-field points go to the home team and half come off the away team: the shown scores
+    then differ by exactly `predicted_margin_home`, and their total is still the model's."""
+    half = 0.0 if neutral_site else config.HOME_FIELD_PTS / 2
+    def shift(xs, d):
+        return [round(x + d, 1) for x in xs] if xs else None
+    return {
+        "predicted_score": {home: round(pred["home_score"] + half, 1), away: round(pred["away_score"] - half, 1)},
+        "predicted_range_50": {home: shift(pred.get("home_range_50"), half),
+                               away: shift(pred.get("away_range_50"), -half)},
+    }
+
+
 def analyze(home: str, away: str, pred: dict, odds: dict, neutral_site: bool = False) -> dict:
     hfa = 0.0 if neutral_site else config.HOME_FIELD_PTS
     margin = pred["home_score"] - pred["away_score"] + hfa   # + means home wins
@@ -44,6 +58,7 @@ def analyze(home: str, away: str, pred: dict, odds: dict, neutral_site: bool = F
     result = {
         "predicted_margin_home": round(margin, 1),
         "home_field_pts": hfa,
+        "margin_sd": config.MARGIN_SD,    # spread of the normal margin curve behind the win chances
         "predicted_total": round(pred["home_score"] + pred["away_score"], 1),
         "spread": {
             "home_spread": spread,

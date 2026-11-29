@@ -76,8 +76,9 @@ class PredictStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["x-accel-buffering"], "no")
         self.assertEqual([name for name, _ in events], ["matchup", "delta", "delta", "delta", "done"])
         matchup = events[0][1]
-        self.assertEqual(matchup["predicted_score"], {"Ohio State": 27.4, "Michigan": 24.1})
-        self.assertEqual(matchup["predicted_range_50"], {"Ohio State": [21, 33], "Michigan": [18, 30]})
+        half = main.config.HOME_FIELD_PTS / 2     # the shown scores carry home field
+        self.assertEqual(matchup["predicted_score"], {"Ohio State": round(27.4 + half, 1), "Michigan": round(24.1 - half, 1)})
+        self.assertEqual(matchup["predicted_range_50"], {"Ohio State": [21 + half, 33 + half], "Michigan": [18 - half, 30 - half]})
         self.assertIn("Matchup: Michigan at Ohio State", matchup["context"])
         self.assertEqual("".join(d["text"] for name, d in events if name == "delta"),
                          "**Prediction narrative** Ohio State by 3.")

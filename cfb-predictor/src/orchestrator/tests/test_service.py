@@ -51,7 +51,7 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
         response = SimpleNamespace(content=[SimpleNamespace(type="text", text="Matchup analysis")])
         with (
             patch.object(main.clients, "etl_ingest", new_callable=AsyncMock, return_value=[{"id": "doc"}]) as ingest,
-            patch.object(main.clients, "regression_predict", new_callable=AsyncMock, return_value={"home_score": 28, "away_score": 21, "plot_png_base64": "plot"}),
+            patch.object(main.clients, "regression_predict", new_callable=AsyncMock, return_value={"home_score": 28, "away_score": 21}),
             patch.object(main.clients, "etl_odds", new_callable=AsyncMock, return_value={
                 "home_spread": -7,
                 "home_moneyline": -300,
@@ -75,9 +75,12 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
                 home_team="Ohio State", away_team="Michigan", season=2026, refresh=True,
             ))
 
-        self.assertEqual(result["predicted_score"], {"Ohio State": 28, "Michigan": 21})
+        half = config.HOME_FIELD_PTS / 2      # shown scores carry home field, so they match the margin
+        self.assertEqual(result["predicted_score"], {"Ohio State": 28 + half, "Michigan": 21 - half})
         self.assertEqual(result["narrative"], "Matchup analysis")
-        self.assertEqual(result["plot_png_base64"], "plot")
+        self.assertIn(f"Ohio State {28 + half:.1f} - Michigan {21 - half:.1f} (home field included",
+                      create.await_args.kwargs["messages"][0]["content"])
+        self.assertNotIn("plot_png_base64", result)
         ingest.assert_awaited_once_with(["Ohio State", "Michigan"], 2026)
         prompt = create.await_args.kwargs["messages"][0]["content"]
         self.assertIn("- A model edge is not a guarantee.", prompt)
@@ -135,6 +138,7 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
             ):
                 result = await main.predict(main.PredictRequest(home_team="Army", away_team="Navy"))
             margins[neutral] = result["betting_analysis"]["predicted_margin_home"]
+            self.assertEqual(result["predicted_score"]["Army"] - result["predicted_score"]["Navy"], margins[neutral])
         self.assertEqual(margins, {True: 7, False: 7 + config.HOME_FIELD_PTS})
 
     async def test_week_predicts_and_analyzes_every_slate_game(self):
@@ -165,6 +169,10 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["week"], 9)
         self.assertEqual([g["game_id"] for g in result["games"]], [1, 2])
         self.assertEqual(result["games"][0]["betting_analysis"]["spread"]["pick"], "Ohio State")
+        half = config.HOME_FIELD_PTS / 2
+        self.assertEqual(result["games"][0]["predicted_score"], {"Ohio State": 28 + half, "Michigan": 21 - half})
+        self.assertEqual(result["games"][0]["predicted_range_50"],
+                         {"Ohio State": [24 + half, 31 + half], "Michigan": [17 - half, 25 - half]})
         self.assertIsNone(result["games"][1]["betting_analysis"])
         self.assertEqual(len(result["skipped"]), 1)
         self.assertEqual([(o["game_id"], o["market"], o["pick"]) for o in result["opportunities"]],
@@ -207,10 +215,20 @@ class BettingTests(unittest.TestCase):
         return {"game_id": game_id, "home_team": "H", "away_team": "A", "betting_analysis": analysis, **extra}
 
     def test_analyze_adds_home_field_except_at_neutral_sites(self):
+        self.assertEqual(betting.analyze("H", "A", self.pred, self.odds)["margin_sd"], config.MARGIN_SD)
         home = betting.analyze("H", "A", self.pred, self.odds)
         neutral = betting.analyze("H", "A", self.pred, self.odds, neutral_site=True)
         self.assertEqual(home["predicted_margin_home"], 7 + config.HOME_FIELD_PTS)
         self.assertEqual(neutral["predicted_margin_home"], 7)
+
+    def test_shown_scores_split_home_field_and_keep_the_total(self):
+        shown = betting.shown_scores("H", "A", {**self.pred, "home_range_50": [24, 31], "away_range_50": None})
+        h, a = shown["predicted_score"]["H"], shown["predicted_score"]["A"]
+        self.assertEqual(h - a, betting.analyze("H", "A", self.pred, self.odds)["predicted_margin_home"])
+        self.assertEqual(h + a, 49)
+        self.assertIsNone(shown["predicted_range_50"]["A"])
+        neutral = betting.shown_scores("H", "A", self.pred, neutral_site=True)
+        self.assertEqual(neutral["predicted_score"], {"H": 28, "A": 21})
 
     def test_best_bet_skips_moneylines_beyond_price_limit(self):
         analysis = betting.analyze("H", "A", {"home_score": 20, "away_score": 21},
