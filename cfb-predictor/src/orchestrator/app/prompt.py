@@ -35,7 +35,7 @@ def build_prompt(home: str, away: str, season: int, pred: dict, odds: dict, anal
     return f"""Matchup: {away} at {home} ({season} season). Home team: {home}.
 
 MODEL PREDICTION
-{home} {pred['home_score']:.1f} - {away} {pred['away_score']:.1f}
+{home} {pred['home_score']:.1f} - {away} {pred['away_score']:.1f} (home field included, as in predicted_margin_home)
 
 SPORTSBOOK LINES ({odds.get('provider', 'unknown')}, as of {odds.get('as_of', 'unknown')})
 Home spread: {odds['home_spread']}; {ml_line}

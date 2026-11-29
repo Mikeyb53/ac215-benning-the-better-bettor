@@ -18,7 +18,7 @@ import json
 # from .betting import analyze, guidance_topics
 from .betting_guidance import ingest_guidance
 from .prompt import ASK_SYSTEM, SYSTEM, build_prompt
-from .betting import analyze, guidance_topics, rank_opportunities
+from .betting import analyze, guidance_topics, rank_opportunities, shown_scores
 from pydantic import BaseModel, Field, field_validator
 from typing import Literal
 # from . import clients, config, portfolio, vectorstore
@@ -156,7 +156,7 @@ async def predict(req: PredictRequest):
 
     Returns `predicted_score`, `odds`, `betting_analysis` (edge, probabilities and expected value per
     market), `narrative` (Markdown), `coach_topics`, `news` (recent Exa headlines per team; empty without
-    an Exa key) and `plot_png_base64` (the score distributions)."""
+    an Exa key). The shown scores include home field, so they differ by the predicted margin."""
     m = await _matchup(req)
     h, a = req.home_team, req.away_team
     started = time.monotonic()
@@ -169,13 +169,12 @@ async def predict(req: PredictRequest):
     narrative = "".join(b.text for b in msg.content if b.type == "text")
     _log_llm_call(f"LLM analysis for {a} at {h}", started, getattr(msg, "usage", None))
     return {
-        "predicted_score": {h: m["pred"]["home_score"], a: m["pred"]["away_score"]},
+        **m["shown"],
         "odds": m["odds"],
         "betting_analysis": m["analysis"],
         "narrative": narrative,
         "coach_topics": m["topics"],
         "news": m["news"],
-        "plot_png_base64": m["pred"].get("plot_png_base64"),
     }
 
 
@@ -207,8 +206,10 @@ async def _matchup(req: PredictRequest) -> dict:
     # home_ctx = vectorstore.search_team(h, s, q)
     away_ctx = await asyncio.to_thread(vectorstore.search_team, a, s, q)
     home_news, away_news = await asyncio.gather(news.team_news(h), news.team_news(a))
-    prompt = build_prompt(h, a, s, pred, odds, analysis, home_ctx, away_ctx, guidance, home_news, away_news)
-    return {"pred": pred, "odds": odds, "analysis": analysis, "topics": topics,
+    shown = shown_scores(h, a, pred, odds.get("neutral_site", False))
+    shown_pred = {"home_score": shown["predicted_score"][h], "away_score": shown["predicted_score"][a]}
+    prompt = build_prompt(h, a, s, shown_pred, odds, analysis, home_ctx, away_ctx, guidance, home_news, away_news)
+    return {"pred": pred, "shown": shown, "odds": odds, "analysis": analysis, "topics": topics,
             "news": {h: home_news, a: away_news}, "prompt": prompt}
 
 
@@ -256,19 +257,17 @@ async def predict_stream(req: PredictRequest):
     the numbers at once and type out the analysis while the LLM writes it:
 
     - `matchup`: `predicted_score`, `predicted_range_50`, `odds`, `betting_analysis`, `coach_topics`,
-      `news`, `plot_png_base64`, and `context` (the prompt, which `/ask` takes back for follow-ups)
+      `news`, and `context` (the prompt, which `/ask` takes back for follow-ups)
     - `delta`: `{"text": ...}`, the next piece of the analysis (Markdown)
     - `done`, or `error` with a `message` if the LLM fails part way
 
     Failures before streaming starts (a wrong code, an unknown team) are ordinary 4xx/5xx responses."""
     m = await _matchup(req)
     h, a = req.home_team, req.away_team
-    pred = m["pred"]
     matchup = {
-        "predicted_score": {h: pred["home_score"], a: pred["away_score"]},
-        "predicted_range_50": {h: pred.get("home_range_50"), a: pred.get("away_range_50")},
+        **m["shown"],
         "odds": m["odds"], "betting_analysis": m["analysis"], "coach_topics": m["topics"],
-        "news": m["news"], "plot_png_base64": pred.get("plot_png_base64"), "context": m["prompt"],
+        "news": m["news"], "context": m["prompt"],
     }
 
     async def events():
@@ -359,9 +358,7 @@ async def predict_week(req: WeekRequest):
             continue
         games.append({
             **g,
-            "predicted_score": {h: pred["home_score"], a: pred["away_score"]},
-            "predicted_range_50": {h: pred["home_range_50"], a: pred["away_range_50"]},
-            # "betting_analysis": analyze(h, a, pred, g["odds"]) if g["odds"] else None,
+            **shown_scores(h, a, pred, g.get("neutral_site", False)),
             "betting_analysis": analyze(h, a, pred, g["odds"], g.get("neutral_site", False)) if g["odds"] else None,
         })
     opportunities = rank_opportunities(games)

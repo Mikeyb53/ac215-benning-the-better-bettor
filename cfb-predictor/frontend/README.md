@@ -15,7 +15,8 @@ orchestrator's API, always through `/api/...`:
 | `src/cards.ts` | Turns API responses into what the screens show (plain functions, easy to test) |
 | `src/components/` | Building blocks: layout, game card, logo and helmet, notices |
 | `src/pages/` | One file per screen |
-| `src/index.css` | The crimson-and-cream palette, as Tailwind theme colors |
+| `src/index.css` | The crimson-and-cream palette as Tailwind theme colors, and its dark-theme values |
+| `src/theme.ts`, `components/ThemeToggle.tsx` | Light or dark: the saved choice or the system setting (applied before first paint by `index.html`) |
 
 ## Unified subscriber workflow
 

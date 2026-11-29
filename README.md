@@ -34,12 +34,12 @@ Previous milestone documentations: [Milestone 3](cfb-predictor/docs/milestone3/R
 
 ## 2. The App
 
-Feedback suggested making the user interface as clean and inviting as possible, taking cues from sites including Kalshi, DraftKings and FanDuel. The result is four screens in Harvard crimson and cream:
+Feedback suggested making the user interface as clean and inviting as possible, taking cues from sites including Kalshi, DraftKings and FanDuel. The result is four screens in Harvard crimson and cream, with a dark theme (the header toggle, or the system setting) for higher contrast:
 
 | Screen | What it does |
 |---|---|
 | **This Week** | Every FBS game as a card: the predicted score, the line, the model's and the market's win chance side by side, and the best bet with its expected value, tagged *Value*, *Caution* or *No value bet*. Team helmets in each team's colors. Filters, search, a week picker and **Refresh data**. |
-| **Matchup** | The scoreboard, our side of each bet, the score distributions and recent news, and the **Betting coach**: its analysis streams in as the LLM writes it, then **Ask the coach** takes follow-up questions. |
+| **Matchup** | The scoreboard, our side of each bet, a chart of how the final margin could land (with the line marked) and recent news, and the **Betting coach**: its analysis streams in as the LLM writes it, then **Ask the coach** takes follow-up questions. |
 | **Bet slip** | The chosen bets, sizing settings, **Suggest stakes** (fractional Kelly with caps) with a simulated summary of the week, and **Lock plan**. |
 | **Track record** | Return on stakes, record, beat-the-close rate and margin error, a season profit chart, and a table by week, with **Update results** to grade locked weeks. |
 

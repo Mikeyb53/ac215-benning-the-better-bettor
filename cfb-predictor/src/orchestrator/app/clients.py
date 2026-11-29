@@ -57,7 +57,7 @@ async def regression_predict(home: str, away: str, season: int) -> dict:
     async with await _client(config.REGRESSION_URL, TIMEOUT) as c:
         r = await c.post(
             f"{config.REGRESSION_URL}/predict",
-            json={"home_team": home, "away_team": away, "season": season, "include_plot": True},
+            json={"home_team": home, "away_team": away, "season": season, "include_plot": False},
         )
         r.raise_for_status()
         return r.json()
