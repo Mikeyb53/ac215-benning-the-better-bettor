@@ -1,5 +1,6 @@
 export type Contest = {
   game_id?: string;
+  canonical_contest_id?: string;
   home_team: string;
   away_team: string;
   commence_time: string;
@@ -18,7 +19,7 @@ export type UpcomingGame = Contest & {
 export type OutcomeProbabilities = { home: number; away: number; push: number };
 
 export type Quote = {
-  snapshot_id?: number;
+  snapshot_id?: number | string;
   bookmaker_key: string;
   bookmaker_title?: string | null;
   snapshot_timestamp: string;
@@ -47,20 +48,38 @@ export type ScenarioRow = {
   conditional_net: { win: string | null; loss: string | null; push: string | null };
   model_actual?: string;
   model_net?: string | null;
+  wager_pick?: "home" | "away";
+  wager_price?: number;
+  wager_actual?: string;
+  wager_net?: string | null;
   actual_availability_reason?: string;
+  result_identity_method?: string | null;
+  result_provenance?: {
+    completed?: boolean;
+    home_score?: number | null;
+    away_score?: number | null;
+    mapping_status?: string | null;
+    identity_mapping_status?: string | null;
+  } | null;
 };
 
 export type Totals = {
   model_stake: number;
   model_settled_rows: number;
   model_net: string | null;
+  wager_stake?: number;
+  wager_settled_rows?: number;
+  wager_net?: string | null;
 };
 
 export type Preview = {
   preview_id: string;
   expires_at: string;
   notice: string;
-  contests: Record<string, { game: Contest; no_quote_reason?: string }>;
+  contests: Record<string, {
+    game: Contest; no_quote_reason?: string;
+    projection?: { forecast: { home_points: number; away_points: number; home_margin: number } | null };
+  }>;
   rows: ScenarioRow[];
   summary: { all: Totals };
   pagination: { next_offset: number | null; total_contests: number };

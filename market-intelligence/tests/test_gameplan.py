@@ -8,7 +8,7 @@ import pytest
 
 from market_intelligence.api import create_app
 from market_intelligence.gameplan import (
-    PreviewRequest, SaveRequest, _unique_identity_candidate, quote_row, scenarios, summary,
+    PreviewRequest, SaveRequest, WagerSelection, _unique_identity_candidate, quote_row, scenarios, selected_wagers, settle_strategy, summary,
 )
 from test_api import FakeRepository, make_settings
 
@@ -104,6 +104,41 @@ def test_selection_rejects_duplicate_keys_and_client_predictions():
         SaveRequest(**args, forecast={"home_margin": 100})
 
 
+def test_manual_wagers_validate_sides_prices_and_preserve_model_pick():
+    original = row()
+    choices = [WagerSelection(row_key=original["key"], side=side) for side in ("home", "away")]
+    wagers = selected_wagers([original], choices)
+    assert [item["wager_pick"] for item in wagers] == ["home", "away"]
+    assert [item["wager_price"] for item in wagers] == [-150, 130]
+    assert all(item["model_pick"] == "home" for item in wagers)
+    assert summary(wagers)["all"]["wager_stake"] == 2
+    with pytest.raises(HTTPException):
+        selected_wagers([row(away_h2h_price=None)], choices)
+    with pytest.raises(HTTPException):
+        selected_wagers([row(market="spread", away_spread=4)], choices)
+    with pytest.raises(HTTPException):
+        selected_wagers([original], [WagerSelection(row_key="unknown", side="home")])
+    with pytest.raises(ValueError):
+        SaveRequest(preview_id=uuid4(), selections=[choices[0], choices[0]], name="plan", idempotency_key="abcdefgh")
+
+
+@pytest.mark.parametrize(("market", "home_score", "away_score", "side", "outcome", "profit"), [
+    ("moneyline", 21, 14, "home", "win", str(Decimal(100) / Decimal(150))),
+    ("moneyline", 21, 14, "away", "loss", "-1"),
+    ("moneyline", 14, 21, "away", "win", "1.3"),
+    ("spread", 21, 14, "home", "win", str(Decimal(100) / Decimal(110))),
+    ("spread", 21, 14, "away", "loss", "-1"),
+    ("spread", 17, 14, "away", "push", "0"),
+])
+def test_manual_wager_settlement(market, home_score, away_score, side, outcome, profit):
+    source = row(market=market, home_spread=-3, away_spread=3)
+    wager = selected_wagers([source], [WagerSelection(row_key=source["key"], side=side)])[0]
+    settle_strategy(wager, "wager", {"home_score": home_score, "away_score": away_score}, True, False)
+    assert wager["wager_actual"] == outcome
+    assert wager["wager_net"] == profit
+    assert wager["model_pick"] == source["model_pick"]
+
+
 class Store:
     def preview(self, body, creator):
         return {"creator": creator, "limit": body.limit}
@@ -140,6 +175,19 @@ def test_api_auth_allowlist_no_store_and_errors():
         "preview_id": str(uuid4()), "row_keys": ["x"], "name": "Paper", "idempotency_key": "abcdefgh"
     }, headers=headers)
     assert result.status_code == 409
+
+
+def test_plan_list_team_filter_is_trimmed_and_bounded():
+    class TeamStore(Store):
+        def plans(self, creator, limit, offset, **kwargs):
+            return {"creator": creator, "team": kwargs["team"]}
+
+    api = client(store=TeamStore())
+    headers = {"Authorization": "Bearer test"}
+    response = api.get("/api/v1/gameplan/plans", params={"team": "  Home U  "}, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {"creator": "analyst@example.com", "team": "Home U"}
+    assert api.get("/api/v1/gameplan/plans", params={"team": "a" * 101}, headers=headers).status_code == 422
     assert api.get("/api/v1/gameplan/plans", headers=headers).status_code == 200
 
 

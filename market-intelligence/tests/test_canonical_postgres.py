@@ -759,6 +759,11 @@ def test_gameplan_save_freeze_ownership_versions_idempotency_concurrency_and_imm
     assert plan["payload"]["training_snapshots"] == preview["training_snapshots"]
     assert plan["created_by"] == "paper@example.com"
     assert store.plans("paper@example.com", 25, 0)["total"] == 1
+    assert store.plans("paper@example.com", 25, 0, team="plan home")["total"] == 1
+    assert store.plans("paper@example.com", 25, 0, team="AWAY")["total"] == 1
+    assert store.plans("paper@example.com", 25, 0, team="not a team")["total"] == 0
+    assert store.plans("paper@example.com", 25, 0, team="%")["total"] == 0
+    assert store.plans("other@example.com", 25, 0, team="plan")["total"] == 0
     changed = request.model_copy(update={"name": "Changed"})
     with pytest.raises(HTTPException) as error:
         store.save(changed, "paper@example.com")
@@ -957,7 +962,8 @@ def test_gameplan_revalidation_changed_quote_grouping_and_snapshot_confirmation(
 
 def test_gameplan_real_clock_kickoff_and_frozen_result_revision(paper, monkeypatch):
     from fastapi import HTTPException
-    from market_intelligence.gameplan import PreviewRequest
+    from market_intelligence.gameplan import PreviewRequest, SaveRequest
+    from uuid import uuid4
     database, store = paper
     with database.connection() as connection, connection.cursor() as c:
         c.execute("""INSERT INTO game_tracker.games
@@ -971,6 +977,12 @@ def test_gameplan_real_clock_kickoff_and_frozen_result_revision(paper, monkeypat
     preview = store.preview(PreviewRequest(team="Plan Result", limit=1), "paper@example.com")
     request = paper_request(preview)
     plan = store.save(request, "paper@example.com")
+    manual = SaveRequest(preview_id=preview["preview_id"], name="Manual sides", idempotency_key=str(uuid4()),
+                         selections=[{"row_key": r["key"], "side": side}
+                                     for r in preview["rows"] for side in ("home", "away")])
+    manual_plan = store.save(manual, "paper@example.com")
+    assert store.save(manual, "paper@example.com")["plan_id"] == manual_plan["plan_id"]
+    assert manual_plan["payload"]["summary"]["all"]["wager_stake"] == 4
     with database.connection() as connection, connection.cursor() as c:
         c.execute("""SELECT pg_sleep(GREATEST(0,extract(epoch FROM
             (commence_time-clock_timestamp())))+0.1) FROM game_tracker.games WHERE game_id='plan-result'""")
@@ -989,6 +1001,10 @@ def test_gameplan_real_clock_kickoff_and_frozen_result_revision(paper, monkeypat
     assert store.save(request, "paper@example.com")["plan_id"] == plan["plan_id"]
     monkeypatch.setattr("market_intelligence.gameplan.build_projection", lambda *a, **k: (_ for _ in ()).throw(AssertionError("refit")))
     results = store.detail(plan["plan_id"], "paper@example.com", results=True)
+    manual_results = store.detail(manual_plan["plan_id"], "paper@example.com", results=True)
+    for selected in manual_results["payload"]["rows"]:
+        assert selected["wager_actual"] == ("win" if selected["wager_pick"] == "home" else "loss")
+        assert selected["wager_price"] == selected["quote"][f'{selected["wager_pick"]}_{"h2h" if selected["market"] == "moneyline" else "spread"}_price']
     assert all(r["model_actual"] == "win" and r["model_comparison"] == "match" for r in results["payload"]["rows"])
     ml = next(r for r in results["payload"]["rows"] if r["market"] == "moneyline")
     assert ml["model_price"] == -150 and ml["model_net"] == str(Decimal(100) / Decimal(150))
@@ -1003,6 +1019,9 @@ def test_gameplan_real_clock_kickoff_and_frozen_result_revision(paper, monkeypat
         c.execute("UPDATE game_tracker.scores SET home_score=14,away_score=11,last_update=clock_timestamp() WHERE game_id='plan-result'")
         connection.commit()
     pushed = store.detail(plan["plan_id"], "paper@example.com", results=True)
+    manual_pushed = store.detail(manual_plan["plan_id"], "paper@example.com", results=True)
+    assert all(r["wager_actual"] == "push" and r["wager_net"] == "0"
+               for r in manual_pushed["payload"]["rows"] if r["market"] == "spread")
     spread = next(r for r in pushed["payload"]["rows"] if r["market"] == "spread")
     assert spread["model_actual"] == "push" and spread["model_net"] == "0"
     assert spread["baseline_actual"] == "push" and spread["baseline_net"] == "0"

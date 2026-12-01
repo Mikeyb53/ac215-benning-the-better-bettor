@@ -24,7 +24,7 @@ UTC = timezone.utc
 SPORT = "americanfootball_ncaaf"
 NOTICE = (
     "Paper scenario captured now at displayed historical odds, not a prequote forecast "
-    "or executable wager. Every selected snapshot/market is a separate $1 model stake. "
+    "or executable wager. Every selected snapshot/market/side is a separate $1 paper stake. "
     "Conditional net gains are not statistical EV; no calibrated probabilities or numeric injury adjustments. "
     "Totals are unavailable. Spread baseline is always-home, not a market prediction."
 )
@@ -77,10 +77,17 @@ class PreviewRequest(BaseModel):
         return self
 
 
+class WagerSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    row_key: str
+    side: Literal["home", "away"]
+
+
 class SaveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     preview_id: UUID
-    row_keys: list[str] = Field(min_length=1, max_length=2000)
+    row_keys: list[str] = Field(default_factory=list, max_length=2000)
+    selections: list[WagerSelection] = Field(default_factory=list, max_length=2000)
     name: str = Field(min_length=1, max_length=120)
     idempotency_key: str = Field(min_length=8, max_length=128)
     confirm_all_snapshots: bool = False
@@ -88,14 +95,58 @@ class SaveRequest(BaseModel):
 
     @model_validator(mode="after")
     def unique(self):
-        if len(set(self.row_keys)) != len(self.row_keys) or not self.name.strip():
+        pairs = [(selection.row_key, selection.side) for selection in self.selections]
+        if (bool(self.row_keys) == bool(self.selections) or len(set(self.row_keys)) != len(self.row_keys)
+                or len(set(pairs)) != len(pairs) or not self.name.strip()):
             raise ValueError("select unique rows and a nonblank name")
         return self
+
+
+def selected_wagers(rows, selections):
+    by_key = {row["key"]: row for row in rows}
+    result = []
+    for selection in selections:
+        row = by_key.get(selection.row_key)
+        if row is None:
+            conflict("Unknown selection; create a new preview.")
+        quote = row["quote"]
+        if row["market"] == "moneyline":
+            price = quote.get(f"{selection.side}_h2h_price")
+        elif row["market"] == "spread":
+            home, away = quote.get("home_spread"), quote.get("away_spread")
+            if (not isinstance(home, (int, float)) or isinstance(home, bool) or not math.isfinite(home)
+                    or not isinstance(away, (int, float)) or isinstance(away, bool) or not math.isfinite(away)
+                    or Decimal(str(home)) != -Decimal(str(away))):
+                conflict("Spread lines are unavailable or invalid; create a new preview.")
+            price = quote.get(f"{selection.side}_spread_price")
+        else:
+            conflict("Unsupported wager market.")
+        if valid_american(price) is None:
+            conflict("Selected price is unavailable or invalid; create a new preview.")
+        result.append({**row, "wager_pick": selection.side, "wager_price": price})
+    return result
 
 
 def money(price, outcome):
     value = net_profit(price, outcome)
     return str(value) if value is not None else None
+
+
+def settle_strategy(row, strategy, score, complete, pending):
+    outcome = None
+    pick = row[f"{strategy}_pick"]
+    if complete and pick:
+        if row["market"] == "moneyline":
+            outcome = settle_moneyline(pick, score["home_score"], score["away_score"])
+        else:
+            outcome = settle_spread(score["home_score"], score["away_score"], row["quote"]["home_spread"])
+            if pick == "away" and outcome in ("win", "loss"):
+                outcome = "loss" if outcome == "win" else "win"
+    row[f"{strategy}_actual"] = outcome or (
+        "unavailable" if not pick else "pending" if pending else "unresolved"
+    )
+    row[f"{strategy}_comparison"] = {"win": "match", "loss": "mismatch", "push": "push"}.get(outcome, row[f"{strategy}_actual"])
+    row[f"{strategy}_net"] = money(row[f"{strategy}_price"], outcome)
 
 
 def scenarios(model, baseline, model_price, baseline_price, *, spread):
@@ -172,7 +223,9 @@ def summary(rows):
         result = {"rows": len(selected), "unique_contests": len({r["canonical_contest_id"] for r in selected}),
                   "model_stake": sum(r["model_pick"] is not None for r in selected),
                   "baseline_stake": sum(r["baseline_pick"] is not None for r in selected)}
-        for strategy in ("model", "baseline"):
+        for strategy in ("model", "baseline", "wager"):
+            if strategy == "wager":
+                result["wager_stake"] = sum(r.get("wager_pick") is not None for r in selected)
             settled = [r for r in selected if r.get(f"{strategy}_net") is not None]
             result[f"{strategy}_settled_rows"] = len(settled)
             result[f"{strategy}_net"] = str(sum((Decimal(r[f"{strategy}_net"]) for r in settled), Decimal(0))) if settled else None
@@ -316,6 +369,10 @@ class GameplanRepository:
     def save(self, request: SaveRequest, creator: str):
         body = request.model_dump(mode="json")
         body["row_keys"] = sorted(body["row_keys"])
+        if body["selections"]:
+            body["selections"] = sorted(body["selections"], key=lambda item: (item["row_key"], item["side"]))
+        else:
+            body.pop("selections")
         digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
         with self.transaction(saving=True) as c:
             # Serialize retries across processes, before establishing the transaction snapshot.
@@ -333,10 +390,13 @@ class GameplanRepository:
             if not preview:
                 raise HTTPException(404, "Preview not found.")
             payload, expires = preview
-            selected = set(request.row_keys)
-            rows = [r for r in payload["rows"] if r["key"] in selected]
-            if len(rows) != len(selected) or any(r["model_pick"] is None for r in rows):
-                conflict("Unknown or unavailable selections; no-wager rows cannot be saved.")
+            if request.selections:
+                rows = selected_wagers(payload["rows"], request.selections)
+            else:
+                selected = set(request.row_keys)
+                rows = [r for r in payload["rows"] if r["key"] in selected]
+                if len(rows) != len(selected) or any(r["model_pick"] is None for r in rows):
+                    conflict("Unknown or unavailable selections; no-wager rows cannot be saved.")
             if payload["filters"]["snapshot_mode"] == "all" and not request.confirm_all_snapshots:
                 conflict("Explicit confirmation required: every snapshot repeats the $1 exposure.")
             if request.parent_plan_id:
@@ -394,13 +454,20 @@ class GameplanRepository:
                 conflict("Preview expired or kickoff passed before insert. Create a new preview.")
             return freeze(inserted[0])
 
-    def plans(self, creator, limit, offset, *, created_from=None, created_to=None, name=None):
+    def plans(self, creator, limit, offset, *, created_from=None, created_to=None, name=None, team=None):
         where, params = ["created_by=%s"], [creator]
         for sql, value in (("created_at>=%s", created_from), ("created_at<=%s", created_to),
                            ("name ILIKE %s", f"%{name}%" if name else None)):
             if value is not None:
                 where.append(sql)
                 params.append(value)
+        if team:
+            where.append("""EXISTS (
+                SELECT 1 FROM jsonb_each(payload->'contests') AS contest(id, value)
+                WHERE strpos(lower(contest.value->'game'->>'home_team'), lower(%s)) > 0
+                   OR strpos(lower(contest.value->'game'->>'away_team'), lower(%s)) > 0
+            )""")
+            params.extend([team, team])
         clause = " AND ".join(where)
         with self.transaction(readonly=True) as c:
             c.execute("SELECT count(*) FROM market_intel.gameplans WHERE " + clause, tuple(params))
@@ -489,21 +556,8 @@ class GameplanRepository:
                 )
                 row["result_identity_method"] = identity_method
                 row["result_provenance"] = freeze(score) if score else None
-                for strategy in ("model", "baseline"):
-                    outcome = None
-                    pick = row[f"{strategy}_pick"]
-                    if complete and pick:
-                        if row["market"] == "moneyline":
-                            outcome = settle_moneyline(pick, score["home_score"], score["away_score"])
-                        else:
-                            outcome = settle_spread(score["home_score"], score["away_score"], row["quote"]["home_spread"])
-                            if pick == "away" and outcome in ("win", "loss"):
-                                outcome = "loss" if outcome == "win" else "win"
-                    row[f"{strategy}_actual"] = outcome or (
-                        "unavailable" if not pick else "pending" if pending else "unresolved"
-                    )
-                    row[f"{strategy}_comparison"] = {"win": "match", "loss": "mismatch", "push": "push"}.get(outcome, row[f"{strategy}_actual"])
-                    row[f"{strategy}_net"] = money(row[f"{strategy}_price"], outcome)
+                for strategy in ("model", "baseline", "wager") if "wager_pick" in row else ("model", "baseline"):
+                    settle_strategy(row, strategy, score, complete, pending)
             plan["results_as_of"] = now.isoformat()
             plan["results_policy"] = "Current actual source revision; frozen predictions and quotes, never reconstructed. Plan is not mutated."
             plan["result_summary"] = summary(plan["payload"]["rows"])
@@ -532,6 +586,7 @@ def install_routes(app, store, *, prefix="/api/v1/gameplan", authorize=require_t
     def plans(limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0),
               created_from: datetime | None = None, created_to: datetime | None = None,
               name: str | None = Query(None, max_length=120),
+              team: str | None = Query(None, max_length=100),
               principal: Principal = Depends(authorize)):
         for value in (created_from, created_to):
             if value is not None and value.utcoffset() is None:
@@ -539,7 +594,8 @@ def install_routes(app, store, *, prefix="/api/v1/gameplan", authorize=require_t
         if created_from and created_to and created_from > created_to:
             raise HTTPException(422, "created_from must precede created_to.")
         return call(lambda s: s.plans(principal.email, limit, offset,
-                                     created_from=created_from, created_to=created_to, name=name))
+                                     created_from=created_from, created_to=created_to, name=name,
+                                     team=team.strip() if team else None))
 
     @app.get(f"{prefix}/plans/{{plan_id}}")
     def detail(plan_id: UUID, principal: Principal = Depends(authorize)):

@@ -743,11 +743,17 @@ API:
 * `POST /api/v1/gameplan/preview` — filters plus `limit` (1–25, default 10) and
   `offset`; returns `preview_id`, immutable rows, shared training snapshots,
   exposure summary and `pagination.total_contests/next_offset/row_limit`.
-* `POST /api/v1/gameplan/plans` — `preview_id`, unique `row_keys`, `name`,
-  `idempotency_key`, optional `parent_plan_id` and `confirm_all_snapshots`.
-  Client forecasts/configuration/odds are forbidden.
+* `POST /api/v1/gameplan/plans` — `preview_id`, `name`, `idempotency_key`,
+  optional `parent_plan_id` and `confirm_all_snapshots`, plus exactly one of
+  unique legacy `row_keys` (MI picks) or unique `selections` objects containing
+  `row_key` and `side` (`home` or `away`). Each selected side is a separate $1
+  paper wager, validated against the server-owned snapshot and frozen with its
+  own price. Wager picks, outcomes, net and summary fields are separate from
+  the model and baseline fields; older plans remain unchanged. Client
+  forecasts/configuration/odds are forbidden.
 * `GET /api/v1/gameplan/plans?limit=25&offset=0` — creator-scoped pagination;
-  optional `name`, timezone-aware `created_from` and `created_to`.
+  optional `name`, timezone-aware `created_from` and `created_to`, and `team`
+  (case-insensitive literal substring of a frozen home or away team name).
 * `GET /api/v1/gameplan/plans/{id}` — original frozen plan.
 * `GET /api/v1/gameplan/plans/{id}/results` — current actuals versus frozen plan.
 

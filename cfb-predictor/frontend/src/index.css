@@ -19,6 +19,7 @@
   --color-chip: #efe8da;
   --color-field: #d9cdb9;
   --color-market: #a89d8f;
+  --color-chart-home: #1d4ed8;
   --color-gain: #067647;
   --color-gain-tint: #ecfdf3;
   --color-loss: #6b5e55;
@@ -52,6 +53,7 @@
   --color-chip: #2f2728;
   --color-field: #7a6d6e;
   --color-market: #8f847b;
+  --color-chart-home: #a5c7ff;
   --color-gain: #5fd08f;
   --color-gain-tint: #12291c;
   --color-loss: #aa9f97;
@@ -78,4 +80,15 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes agreement-flow {
+  to { stroke-dashoffset: -22; }
+}
+.agreement-edge-animated {
+  stroke-dasharray: 6 5;
+  animation: agreement-flow 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agreement-edge-animated { animation: none; }
 }

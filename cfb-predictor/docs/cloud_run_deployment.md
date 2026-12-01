@@ -3,6 +3,241 @@
 The app runs serverless on Cloud Run: four services that scale to zero, so the VM can stay off.
 `docker compose` remains the way to run it locally.
 
+## Gamehut inline plans and team search: 2026-11-30
+
+Frontend `bettor-web-00048-quh` and backend `market-intel-00029-ruw` each receive
+100% of traffic. Roll back the frontend to `bettor-web-00046-liv` before rolling
+the backend back to `market-intel-00027-suy`, because the new frontend requires
+the team-filter API. The orchestrator was not redeployed.
+
+Cloud Builds `5c9d60eb-c5d2-46e8-9a27-d712b70a52d6` (frontend) and
+`095dcdb5-dd0b-46df-be86-637f3358cf44` (backend) produced image digests
+`sha256:7cdb32209e53e77c13d0a2b2681eb967ee68181b738a853def1c9770b9e05ad6`
+and `sha256:678bd4067a05c1d9639a254edf0928db49f3617f98401d02cd9210105c08e143`,
+respectively. Runtime specifications matched the previous revisions except for
+their images.
+
+Gamehut now lists compact results inside saved plans and searches owned plans
+across pages by frozen team name. All 122 frontend tests, 27 targeted backend
+tests, and the disposable PostgreSQL ownership/search test passed; lint and
+build passed. Staged and live frontend assets matched the release build, backend
+health and the new API contract were verified, and unauthenticated plan search
+returned 401/no-store. Signed-in production search was not verified end-to-end.
+Cloud Build reported 15 npm vulnerabilities (11 moderate, 2 high, 2 critical),
+with production impact unassessed, and a bundle-size warning.
+
+## Gamehut saved results: 2026-11-30
+
+Frontend revision `bettor-web-00046-liv` receives 100% of traffic; rollback is
+`bettor-web-00044-qog`. Cloud Build `0f8910e6-f4ac-4e4f-bbe3-f80084f5950d`
+produced image digest `sha256:729cd62634909e4c5bd8ef6af0129abd63615ab35c81c17e1c8ac3842498e645`.
+The runtime specification matched the previous revision except for the image.
+Backend and orchestrator were not redeployed.
+
+Saved games now use compact and expandable comparison cards, with a table of
+frozen Moneyline and Spread results. All 120 frontend tests, lint, and build
+passed. Staged and live HTML and JavaScript matched the tested build, the status
+endpoint returned 200, and unauthenticated plans returned 401/no-store. Signed-in
+production results were not verified end-to-end. Cloud Build reported 15 npm
+vulnerabilities (11 moderate, 2 high, 2 critical), with production impact
+unassessed, and a bundle-size warning.
+
+## Gameplan weekly GI preview: 2026-11-30
+
+Frontend revision `bettor-web-00044-qog` receives 100% of traffic. Cloud Build
+`2170bbb0-5a10-4f5a-a3b8-b2c73b2e1751` produced image digest
+`sha256:4defd10a08f2c0e2e6c816412ec13be2cdd58ecc3dda47148fc2d89d35bc5be3`.
+The runtime specification matched `bettor-web-00042-rir` except for the image;
+that revision is the rollback target. Backend and orchestrator were not redeployed.
+
+Gameplan automatically loads all current GI-week preview pages, filters out games
+without a unique GI match or usable GI picks, and retains each contest's source
+preview ID for saving. The saved-plans navigation link was removed. All 117
+frontend tests, lint, and build passed; staged and live assets matched the tested
+build, routes and status returned 200, and unauthenticated plans returned
+401/no-store. Signed-in production loading and saving were not verified end-to-end.
+Cloud Build reported 15 npm vulnerabilities (11 moderate, 2 high, 2 critical),
+with production impact unassessed, and a bundle-size warning.
+
+## Gameplan preview control: 2026-11-30
+
+Frontend revision `bettor-web-00042-rir` receives 100% of traffic; rollback is
+`bettor-web-00040-piy`. Cloud Build `5e54559d-4917-4444-86f4-2031b1d74532`
+produced image digest
+`sha256:d98dd04dccb52fcb621f68d558127a6b0eadb9b39fd76324cd2ab197813332ba`.
+The runtime specification matched the previous revision except for the image.
+The Market selector was removed and the button renamed Preview; both markets
+remain included. Automatic loading and GI-eligible filtering are not implemented.
+Frontend focused tests, lint, and build passed; staged and live assets matched
+the tested build, routes and status returned 200, and unauthenticated plans
+returned 401/no-store. Signed-in production behavior was not tested end-to-end.
+Cloud Build reported 15 npm vulnerabilities (11 moderate, 2 high, 2 critical),
+with production impact unassessed. Backend and orchestrator were not redeployed.
+
+## Gametime TRUEUP and animated comparisons: 2026-11-30
+
+Frontend revision `bettor-web-00040-piy` receives 100% of traffic. Cloud Build
+`028b06a9-a182-4dc2-9e2c-675190475597` built the prior release snapshot with
+the tested frontend changes overlaid. Image digest:
+`sha256:e63c9af277125cd16ca6c8ed6027eb65c8281ae409e8b3e0d9c8fdb3c8d9b3a9`.
+The runtime specification matched `bettor-web-00038-xij` except for the image;
+that revision is the rollback target. Backend and orchestrator were not redeployed.
+
+TRUEUP groups games with missing GI matches or picks; compact charts show
+per-node probability bars and agreement edges animate in compact and expanded
+views, with a toggle and reduced-motion support. All 114 frontend tests, lint,
+and build passed. A local fixture was visually checked including a narrow
+viewport and reduced-motion setting. Staged and live assets matched the tested
+build, routes and API status returned 200, and unauthenticated plans returned
+401/no-store. Signed-in production behavior was not verified end-to-end.
+Cloud Build again reported 15 npm vulnerabilities (11 moderate, 2 high,
+2 critical), with production impact unassessed, and a bundle-size warning.
+
+## Gametime date grouping and Gameplan charts: 2026-11-30
+
+Frontend revision `bettor-web-00038-xij` receives 100% of traffic. It was built
+by Cloud Build `733d8b2c-56af-49c7-a7c5-022850f0d540` from the previous release
+snapshot with the tested frontend changes overlaid. Image digest:
+`sha256:d690f9b49f8e9b61a8470050f35f1dfc3da556842b48bb30785b3be2a7fe1fc2`.
+The runtime configuration matched `bettor-web-00036-but` except for the image;
+that revision is the frontend rollback target. Backend and orchestrator were not
+redeployed.
+
+Gametime groups games by local kickoff date and orders undecided games within
+each day. Gameplan displays grouped Moneyline and Spread probability charts,
+hides unavailable bars, and moves incomplete games to the bottom of their day.
+All 112 frontend tests passed; lint and build passed, and the date tests also
+passed in a different timezone. Staged and live assets matched the tested build;
+routes and status returned 200, and unauthenticated plans returned 401/no-store.
+Signed-in production behavior was not verified end-to-end. Cloud Build again
+reported 15 npm vulnerabilities (11 moderate, 2 high, 2 critical), with
+production impact unassessed, and a bundle-size warning.
+
+## Gameplan manual paper wagers release: 2026-11-30
+
+| Service | Revision (100% traffic) | Previous revision | Image digest |
+|---|---|---|---|
+| Market Intelligence | `market-intel-00027-suy` | `market-intel-00025-ziv` | `sha256:2852433a3e68e97fef00a5f5396fffad3931636a630e892b48e927fe47e27974` |
+| Web | `bettor-web-00036-but` | `bettor-web-00034-vur` | `sha256:75b20c625c2773f0355cab0a41671a906faac133dd1b30045e0d84c0571f6758` |
+
+Cloud Builds `aa9844f9-a595-4434-bf22-6d8d7d246fc3` (backend) and
+`6d9b9b87-7618-4948-9d63-42ef7276cbc7` (web) used the previous deployed
+sources overlaid with the tested changes. The new backend was staged and
+promoted before the web. Both staged runtime specs matched their predecessors
+except for image; no database migration or orchestrator change was deployed.
+
+Gameplan now saves contest-named paper plans with selected sides and frozen
+prices, supports bookmaker switching and per-team selection, and places
+explanations in page notes. Manual wager settlement remains separate from the
+MI model result. Frontend rollback can use `bettor-web-00034-vur` while keeping
+the new backend. **Do not roll back the backend without addressing plans saved
+with explicit wager sides**: the prior backend cannot correctly settle those
+new fields.
+
+All 109 frontend tests, lint and build, 25 backend tests, and two disposable
+PostgreSQL save/settlement integration tests passed. Staged and live web assets
+matched the local build; routes and API status returned 200, subscriber plans
+returned 401/no-store without authentication, and IAM-authenticated staged and
+live backend health and save-schema checks passed. Signed-in production
+preview/save/settlement was not verified end-to-end. The web build reported
+15 npm dependency vulnerabilities (11 moderate, 2 high, 2 critical), whose
+production impact was not assessed, and a bundle-size warning.
+
+## Gametime compact cards release: 2026-11-30
+
+Web revision `bettor-web-00034-vur` receives 100% of traffic; rollback target
+is `bettor-web-00032-hif`. Image digest:
+`sha256:47abe329acbf9631fdee690880a122b1166ddfd277ce2709eae404d58c24977d`
+(Cloud Build `4913a04c-5858-4b91-8588-29a5d5060fb5`). This frontend-only
+release initially collapses all Gametime cards and displays compact GI, MI and
+BM agreement diagrams for Moneyline and Spread. No backend or database changes
+were deployed.
+
+All 107 frontend tests, lint and build passed. The staged revision's runtime
+spec matched its predecessor except for the image. Staged and live assets
+matched the tested build, routes and API status returned 200, and the
+unauthenticated subscriber plans endpoint returned 401 with `no-store`.
+Signed-in production screens were not verified end-to-end. Cloud Build
+reported 15 npm dependency vulnerabilities (11 moderate, 2 high, 2 critical);
+production impact was not assessed.
+
+## Gametime card actions release: 2026-11-30
+
+Web revision `bettor-web-00032-hif` receives 100% of traffic; rollback target
+is `bettor-web-00030-nep`. Image digest:
+`sha256:4f25d292303ae167a9a8020902af0e1ad02cfe090e98582160e527085956d80b`
+(Cloud Build `d87ac41f-21c5-43bb-9f4d-ae2afd4a383f`). This frontend-only
+release moves shared game-card notes to the page footer and places icon-only
+analysis, paper-plan and expand/collapse actions in each card header.
+No backend or database changes were deployed.
+
+All 106 frontend tests, lint and build passed. The staged revision's runtime
+spec matched its predecessor except for the image. Staged and live assets
+matched the tested build, routes and API status returned 200, and the
+unauthenticated subscriber plans endpoint returned 401 with `no-store`.
+Signed-in production screens were not verified end-to-end. Cloud Build
+reported 15 npm dependency vulnerabilities (11 moderate, 2 high, 2 critical);
+production impact was not assessed.
+
+## Gametime card ordering release: 2026-11-30
+
+Web revision `bettor-web-00030-nep` receives 100% of traffic; rollback target
+is `bettor-web-00028-kud`. Image digest:
+`sha256:3bd69c0ea5aaa824190fbf8425f8ddb802a847bee387f8b99bb43ef270f91858`
+(Cloud Build `19ed79b3-d588-4b75-8470-e2a2bd366205`). This frontend-only
+release orders games with two or more undecided nodes in either comparison
+after other games and initially collapses them, with a card-level toggle.
+No backend or database changes were deployed.
+
+All 106 frontend tests, lint and build passed. The staged revision's runtime
+spec matched its predecessor except for the image. Staged and live assets
+matched the tested build, routes and API status returned 200, and the
+unauthenticated subscriber plans endpoint returned 401 with `no-store`.
+Signed-in production screens were not verified end-to-end. Cloud Build
+reported 15 npm dependency vulnerabilities (11 moderate, 2 high, 2 critical);
+production impact was not assessed.
+
+## Gametime probability nodes release: 2026-11-30
+
+Web revision `bettor-web-00028-kud` receives 100% of traffic; rollback target
+is `bettor-web-00026-sap`. Image digest:
+`sha256:41bc08743abfdde91668eb9ee7f65afa11b0ce3a8d6e23e189efa24b856e4544`
+(Cloud Build `c88ba203-7471-4da8-9312-21a5fba65f32`). The previous deployed
+frontend source was overlaid with the tested subscriber UI changes. The
+revision was staged with no traffic and its runtime spec matched its
+predecessor except for the image; no backend or database changes were deployed.
+
+The release adds subscriber team searches, general footer disclaimers, and
+full-width Gametime cards with responsive comparison panels and node probability
+bars. GI spread's not-cover complement includes possible pushes; BM spread
+probabilities are conditional on no push.
+All 105 frontend tests, lint and build passed. Staged and live assets matched
+the tested build; route, API status and subscriber 401/no-store checks passed.
+Signed-in production screens were not verified end-to-end. Cloud Build
+reported 15 npm dependency vulnerabilities (11 moderate, 2 high, 2 critical);
+production impact was not assessed.
+
+## Gameplan and Gamehut UI release: 2026-11-29
+
+Web revision `bettor-web-00026-sap` receives 100% of traffic; rollback target
+is `bettor-web-00024-hoz`. The image digest is
+`sha256:7a798bea2fc4b9dbf8188d1fe7d2992bc792615746516fe27d280e937bb0f7a7`
+(Cloud Build `fcb9d1c9-c833-44f5-a54e-6c32c5e40182`). The build used the
+previously deployed frontend source with the tested UI changes overlaid.
+The revision was staged at zero traffic and its runtime spec matched the
+previous revision apart from the image. No backend or database changes were
+deployed.
+
+The release includes Gameplan layout and probability bars, Gametime helmets,
+and Gamehut saved-plan comparison diagrams with verified final results and
+selectable current or saved pregame quotes. The subsequently discussed
+year/week browser and retrospective MI projections are not implemented.
+All 98 frontend tests, lint and build passed. Staged and live assets matched
+the tested build; routes, API status and subscriber 401/no-store checks passed.
+Signed-in production screens were not verified end-to-end. Cloud Build
+reported 15 npm dependency vulnerabilities (11 moderate, 2 high, 2 critical);
+production impact was not assessed.
+
 ## Merged dark theme and margin chart release: 2026-11-29
 
 Web revision `bettor-web-00024-hoz` and orchestrator revision

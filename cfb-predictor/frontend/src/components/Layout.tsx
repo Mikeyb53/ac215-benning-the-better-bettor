@@ -38,7 +38,8 @@ export function Layout() {
         <Outlet />
       </main>
       <footer className="pb-8 text-center text-[13px] text-muted">
-        AC215 · Harvard · Educational class project, not betting or financial advice.
+        <p>AC215 · Harvard · Educational class project, not betting or financial advice.</p>
+        <p>Subscriber tools provide paper analysis only; no wagers are placed.</p>
       </footer>
     </div>
   );

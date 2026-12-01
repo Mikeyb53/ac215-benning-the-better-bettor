@@ -106,6 +106,42 @@ def test_plan_owner_is_stable_subscriber_namespace_and_cross_owner_is_denied():
     assert client.get(prefix + "/plans/not-uuid/results", headers=one).status_code == 422
 
 
+def test_subscriber_team_filter_uses_subscriber_owner():
+    client, _, plans = setup()
+    seen = []
+    def list_plans(creator, limit, offset, **kwargs):
+        seen.append((creator, limit, offset, kwargs["team"]))
+        return {"items": [], "total": 0}
+    plans.plans = list_plans
+    response = client.get("/api/v1/subscribers/gameplan/plans?team=Home&limit=10",
+                          headers={"Authorization": "Bearer one"})
+    assert response.status_code == 200
+    assert seen == [("subscriber:one", 10, 0, "Home")]
+
+
+def test_subscriber_save_accepts_explicit_sides():
+    client, _, plans = setup()
+    captured = []
+    original = plans.save
+
+    def save(body, creator):
+        captured.append((body, creator))
+        return original(body, creator)
+
+    plans.save = save
+    response = client.post("/api/v1/subscribers/gameplan/plans",
+                           headers={"Authorization": "Bearer one"},
+                           json={"preview_id": str(uuid4()), "selections": [
+                               {"row_key": "snapshot:moneyline", "side": "away"},
+                               {"row_key": "snapshot:moneyline", "side": "home"},
+                           ], "name": "Paper", "idempotency_key": "abcdefgh"})
+    assert response.status_code == 201
+    assert captured[0][1] == "subscriber:one"
+    assert [(item.row_key, item.side) for item in captured[0][0].selections] == [
+        ("snapshot:moneyline", "away"), ("snapshot:moneyline", "home")
+    ]
+
+
 def test_authorization_database_error_is_explicit_and_sanitized():
     client, accounts, _ = setup()
 

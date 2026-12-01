@@ -10,4 +10,5 @@ it("keeps subscriber access and theme controls in the shared header", () => {
   expect(screen.getByRole("button", { name: "Log in" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Sign up" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Dark theme" })).toBeInTheDocument();
+  expect(screen.getByRole("contentinfo")).toHaveTextContent("Subscriber tools provide paper analysis only; no wagers are placed.");
 });

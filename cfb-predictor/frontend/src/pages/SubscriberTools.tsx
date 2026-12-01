@@ -1,19 +1,22 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
-import { EmptyState, ErrorBanner } from "../components/Notices";
+import { AccessCodeForm, EmptyState, ErrorBanner } from "../components/Notices";
+import { api, AccessCodeError, getAccessCode, setAccessCode, type Game } from "../api";
+import { SEASON } from "./ThisWeek";
 import {
-  SubscriberAccessError, subscriberRequest, type Contest,
-  type Plan, type PlanSummary, type Preview, type ScenarioRow, type Totals,
+  SubscriberAccessError, subscriberRequest,
+  type Plan, type PlanSummary, type Preview, type Totals,
 } from "../subscriberApi";
 import { GamedayBoard } from "./GamedayBoard";
+import { GameplanPreview } from "../components/GameplanPreview";
+import { GamehutResults } from "../components/GamehutResults";
+import { TeamSearch } from "../components/TeamSearch";
 import { useSubscriberSession } from "../useSubscriberSession";
 
-const field = "rounded-lg border border-field bg-card px-3 py-2 text-ink";
 const button = "rounded-lg bg-crimson px-4 py-2 font-semibold text-on-crimson hover:bg-crimson-dark disabled:opacity-50";
 const panel = "rounded-2xl border border-line bg-card p-5";
 const dollars = (value: string | number | null) => value === null ? "Not settled" : `$${Number(value).toFixed(2)}`;
 const date = (value: string) => new Date(value).toLocaleString();
-const matchup = (game: Contest) => `${game.away_team} at ${game.home_team}`;
 
 function useRequest() {
   const { session, signOut } = useSubscriberSession();
@@ -44,37 +47,9 @@ function Access({ title, subtitle, children }: { title: string; subtitle: string
 
 function Summary({ totals }: { totals: Totals }) {
   return <div className="flex flex-wrap gap-6 rounded-xl bg-panel p-4 text-sm">
-    <span>Paper exposure <b>{dollars(totals.model_stake)}</b></span>
-    <span>Settled rows <b>{totals.model_settled_rows}</b></span>
-    <span>Actual model net <b>{dollars(totals.model_net)}</b></span>
-  </div>;
-}
-
-function Rows({ preview, selected, toggle, results = false }: {
-  preview: Preview; selected?: string[]; toggle?: (key: string) => void; results?: boolean;
-}) {
-  return <div className="grid gap-4 md:grid-cols-2">
-    {preview.rows.map((row: ScenarioRow) => {
-      const game = preview.contests[row.canonical_contest_id].game;
-      const pick = row.model_pick ? game[`${row.model_pick}_team`] : "No paper pick";
-      return <article key={row.key} className={panel} aria-label={`${matchup(game)} ${row.market}`}>
-        <h3 className="m-0 text-lg font-semibold">{matchup(game)}</h3>
-        <p className="text-sm text-muted">{date(game.commence_time)} · {row.market} · {row.quote.bookmaker_title || row.quote.bookmaker_key}</p>
-        <p className="font-semibold text-crimson">{pick} {row.model_price === null ? "" : `(${row.model_price > 0 ? "+" : ""}${row.model_price})`}</p>
-        <p className="text-sm text-muted">Observed {date(row.quote.snapshot_timestamp)} · {row.freshness}</p>
-        <p className="text-sm">{row.agreement} · {row.baseline_label}</p>
-        {row.market === "spread" && <p className="text-sm">Home spread {row.quote.home_spread} · away spread {row.quote.away_spread}</p>}
-        {row.no_wager_reason && <p className="text-sm text-warn">{row.no_wager_reason}</p>}
-        {results ? <>
-          <p className="text-sm font-semibold">Result: {row.model_actual} · Net: {dollars(row.model_net ?? null)}</p>
-          <p className="text-sm text-muted">{row.actual_availability_reason}</p>
-        </> : <p className="text-sm">Conditional $1 net: win {row.conditional_net.win === null ? "unavailable" : dollars(row.conditional_net.win)}, loss {row.conditional_net.loss === null ? "unavailable" : dollars(row.conditional_net.loss)}. Not statistical EV.</p>}
-        {toggle && <label className="flex items-center gap-2 text-sm font-semibold">
-          <input type="checkbox" disabled={!row.model_pick} checked={selected?.includes(row.key) ?? false} onChange={() => toggle(row.key)} />
-          Select $1 paper scenario
-        </label>}
-      </article>;
-    })}
+    <span>Paper exposure <b>{dollars(totals.wager_stake ?? totals.model_stake)}</b></span>
+    <span>Settled rows <b>{totals.wager_stake ? totals.wager_settled_rows : totals.model_settled_rows}</b></span>
+    <span>Actual paper net <b>{dollars(totals.wager_stake ? totals.wager_net ?? null : totals.model_net)}</b></span>
   </div>;
 }
 
@@ -90,82 +65,132 @@ function GameplanContent() {
   const request = useRequest();
   const [params] = useSearchParams();
   const [team, setTeam] = useState(params.get("team") || "");
-  const [market, setMarket] = useState("all");
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [name, setName] = useState("");
+  const [giGames, setGiGames] = useState<Game[] | null>(null);
+  const [needsCode, setNeedsCode] = useState<boolean | null>(null);
+  const [appliedTeam, setAppliedTeam] = useState(params.get("team") || "");
+  const [refresh, setRefresh] = useState(0);
+  const previewOwners = useRef<Record<string, string>>({});
+  const [selected, setSelected] = useState<{ row_key: string; side: "home" | "away" }[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<Plan | null>(null);
-  const saveKey = useRef<{ body: string; key: string } | null>(null);
-  const nextOffset = preview?.pagination.next_offset;
-  useEffect(() => { setTeam(params.get("team") || ""); }, [params]);
-
-  async function generate(offset = 0) {
+  const saveKey = useRef<{ fingerprint: string; name: string; key: string } | null>(null);
+  useEffect(() => { const name = params.get("team") || ""; setTeam(name); setAppliedTeam(name); }, [params]);
+  useEffect(() => {
+    let active = true;
     setBusy(true);
     setError("");
+    setNeedsCode(null);
     setPreview(null);
+    setGiGames(null);
     setSaved(null);
     setSelected([]);
-    try {
-      setPreview(await request<Preview>("gameplan/preview", {
-        team: team.trim() || null, market, snapshot_mode: "latest", limit: 10, offset,
-      }));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Preview could not be generated.");
-    } finally { setBusy(false); }
-  }
-  async function save(event: FormEvent) {
-    event.preventDefault();
+    async function load() {
+      try {
+        const status = await api.status();
+        if (status.access_code_required && !getAccessCode()) {
+          if (active) setNeedsCode(false);
+          return;
+        }
+        const week = await api.week(SEASON);
+        if (!Array.isArray(week.games)) throw new Error("Gameintel returned an invalid game list.");
+        const days = week.games.map((game) => game.start_date ? Date.parse(game.start_date) : NaN).filter(Number.isFinite);
+        if (week.games.length && days.length !== week.games.length) throw new Error("Gameintel returned games without valid kickoff dates.");
+        if (!days.length) {
+          if (active) { setGiGames([]); setPreview(null); }
+          return;
+        }
+        const dayMs = 86_400_000;
+        const startDate = new Date(Math.min(...days) - dayMs).toISOString().slice(0, 10);
+        const endDate = new Date(Math.max(...days) + dayMs).toISOString().slice(0, 10);
+        const pages: Preview[] = [];
+        const seen = new Set<number>();
+        let offset: number | null = 0;
+        while (offset !== null && active) {
+          if (seen.has(offset)) throw new Error("Preview pagination did not advance.");
+          seen.add(offset);
+          const page: Preview = await request<Preview>("gameplan/preview", {
+            team: null, market: "all", snapshot_mode: "latest", limit: 25, offset, start_date: startDate, end_date: endDate,
+          });
+          pages.push(page);
+          if (page.pagination.next_offset !== null && page.pagination.next_offset <= offset) throw new Error("Preview pagination did not advance.");
+          offset = page.pagination.next_offset;
+        }
+        if (!active) return;
+        const first = pages[0];
+        const owners: Record<string, string> = {};
+        const contests: Preview["contests"] = {};
+        for (const page of pages) {
+          for (const [id, contest] of Object.entries(page.contests)) {
+            if (owners[id]) throw new Error("A contest appeared in multiple preview pages; refresh and try again.");
+            owners[id] = page.preview_id;
+            contests[id] = contest;
+          }
+        }
+        previewOwners.current = owners;
+        setGiGames(week.games);
+        setPreview({ ...first, contests, rows: pages.flatMap((page) => page.rows),
+          expires_at: pages.reduce((earliest, page) => Date.parse(page.expires_at) < Date.parse(earliest) ? page.expires_at : earliest, first.expires_at),
+          pagination: { ...first.pagination, next_offset: null } });
+      } catch (e) {
+        if (!active) return;
+        if (e instanceof AccessCodeError) setNeedsCode(true);
+        else setError(e instanceof Error ? e.message : "Preview could not be generated.");
+      } finally { if (active) setBusy(false); }
+    }
+    void load();
+    return () => { active = false; };
+  }, [request, refresh]);
+  async function save(contestId: string) {
     if (!preview) return;
+    const contest = preview.contests[contestId];
+    const rows = new Set(preview.rows.filter((row) => row.canonical_contest_id === contestId).map((row) => row.key));
+    const selections = selected.filter((item) => rows.has(item.row_key)).sort((a, b) =>
+      a.row_key.localeCompare(b.row_key) || a.side.localeCompare(b.side));
+    if (!contest || !selections.length) return;
     setError("");
     setBusy(true);
-    const body = { preview_id: preview.preview_id, row_keys: [...selected].sort(), name: name.trim() };
-    const fingerprint = JSON.stringify(body);
-    if (saveKey.current?.body !== fingerprint) saveKey.current = { body: fingerprint, key: crypto.randomUUID() };
+    const previewId = previewOwners.current[contestId];
+    if (!previewId) { setError("The contest's preview is unavailable. Refresh and try again."); setBusy(false); return; }
+    const fingerprint = JSON.stringify({ preview_id: previewId, selections });
+    if (saveKey.current?.fingerprint !== fingerprint) {
+      const timestamp = new Date().toISOString();
+      const contestName = `${contest.game.away_team} at ${contest.game.home_team}`.slice(0, 120 - timestamp.length - 1);
+      saveKey.current = { fingerprint, name: `${contestName} ${timestamp}`, key: crypto.randomUUID() };
+    }
     try {
-      setSaved(await request<Plan>("gameplan/plans", { ...body, idempotency_key: saveKey.current.key }));
+      setSaved(await request<Plan>("gameplan/plans", { preview_id: previewId, selections,
+        name: saveKey.current.name, idempotency_key: saveKey.current.key }));
+      setSelected((items) => items.filter((item) => !rows.has(item.row_key)));
+      saveKey.current = null;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Paper plan could not be saved.");
     } finally { setBusy(false); }
   }
   return <>
-    <form className={`${panel} flex flex-wrap items-end gap-4`} onSubmit={(e) => { e.preventDefault(); void generate(); }}>
-      <label className="flex flex-col gap-1 text-sm font-medium">Team
-        <input className={field} value={team} maxLength={100} placeholder="All teams" onChange={(e) => setTeam(e.target.value)} disabled={busy} />
-      </label>
-      <label className="flex flex-col gap-1 text-sm font-medium">Market
-        <select className={field} value={market} onChange={(e) => setMarket(e.target.value)} disabled={busy}>
-          <option value="all">Moneyline and spread</option><option value="moneyline">Moneyline</option><option value="spread">Spread</option>
-        </select>
-      </label>
-      <button className={button} disabled={busy}>Preview paper scenarios</button>
-      <Link to="/gamehut" className="text-sm font-semibold text-crimson">My saved plans and results</Link>
+    <form className={`${panel} flex flex-wrap items-end gap-4`} onSubmit={(e) => { e.preventDefault(); setAppliedTeam(team); }}>
+      <button className={button} disabled={busy}>Preview</button>
+      <div className="w-full sm:ml-auto sm:w-auto"><TeamSearch value={team} onChange={setTeam} disabled={busy} /></div>
     </form>
-    {error && <ErrorBanner message={error} />}
+    {needsCode !== null && <AccessCodeForm wrong={needsCode} onSubmit={(code) => { setAccessCode(code); setRefresh((n) => n + 1); }} />}
+    {error && <ErrorBanner message={error} onRetry={preview ? undefined : () => setRefresh((n) => n + 1)} />}
     {busy && <p role="status">Processing paper scenarios…</p>}
+    {giGames && !giGames.length && <EmptyState title="No upcoming GI games">Gameintel has no games in its current week.</EmptyState>}
     {saved && <section className={panel} role="status">
       <h2 className="text-xl font-bold">Paper plan saved</h2>
       <p>{saved.name}. Predictions and selected quotes are frozen; each selection is a separate $1 paper stake.</p>
       <Link className="font-semibold text-crimson" to={`/gamehut?plan=${saved.plan_id}`}>View in Gamehut</Link>
     </section>}
-    {preview && !saved && <>
-      <p role="note" className="rounded-xl border border-warn-line bg-warn-tint p-4 text-sm text-warn">{preview.notice}</p>
-      <p className="text-sm text-muted">Preview expires {date(preview.expires_at)}. Only latest snapshots are shown; unavailable picks cannot be saved.</p>
-      {Object.entries(preview.contests).filter(([, contest]) => contest.no_quote_reason).map(([id, contest]) =>
-        <p key={id} className="text-sm text-warn">{matchup(contest.game)}: {contest.no_quote_reason}</p>)}
-      {!preview.rows.length && <EmptyState title="No paper scenarios">No eligible quotes match these filters. Try a different team or market.</EmptyState>}
-      <Rows preview={preview} selected={selected} toggle={(key) => {
-        if (!busy) setSelected((items) => items.includes(key) ? items.filter((item) => item !== key) : [...items, key]);
-      }} />
-      {!!preview.rows.length && <form className={`${panel} flex flex-wrap items-end gap-4`} onSubmit={(e) => void save(e)}>
-        <label className="flex flex-col gap-1 text-sm font-medium">Plan name
-          <input required maxLength={120} className={field} value={name} onChange={(e) => setName(e.target.value)} disabled={busy} />
-        </label>
-        <p className="text-sm">Selected exposure: {dollars(selected.length)}</p>
-        <button className={button} disabled={busy || !selected.length || !name.trim()}>Save my paper plan</button>
-      </form>}
-      {nextOffset !== undefined && nextOffset !== null && <button className={button} disabled={busy} onClick={() => void generate(nextOffset)}>Next contests</button>}
+    {preview && <>
+      {giGames && <GameplanPreview preview={preview} giGames={giGames} teamFilter={appliedTeam} selected={selected} busy={busy} save={(id) => void save(id)} toggle={(row_key, side) => {
+        if (!busy) setSelected((items) => items.some((item) => item.row_key === row_key && item.side === side)
+          ? items.filter((item) => item.row_key !== row_key || item.side !== side) : [...items, { row_key, side }]);
+      }} />}
+      <section aria-label="Gameplan notes" className="border-t border-line pt-4 text-sm text-muted">
+        <p>{preview.notice}</p>
+        <p>Preview expires {date(preview.expires_at)}. Only latest snapshots are shown; unavailable prices cannot be saved. Each selected side is a separate $1 paper stake.</p>
+      </section>
     </>}
   </>;
 }
@@ -180,48 +205,90 @@ function GamehutContent() {
   const planId = params.get("plan");
   const [plans, setPlans] = useState<PlanSummary[] | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [results, setResults] = useState<Record<string, { plan?: Plan; error?: string }>>({});
   const [error, setError] = useState("");
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
   const [retry, setRetry] = useState(0);
+  const [team, setTeam] = useState("");
+  const [appliedTeam, setAppliedTeam] = useState("");
+  const pageSize = 10;
+  const listTeam = planId ? "" : appliedTeam;
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setOffset(0);
+      setAppliedTeam(team.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [team]);
   useEffect(() => {
     let active = true;
     setError("");
     setPlan(null);
     setPlans(null);
-    const load = planId
-      ? request<Plan>(`gameplan/plans/${encodeURIComponent(planId)}/results`).then((result) => { if (active) setPlan(result); })
-      : request<{ items: PlanSummary[]; total: number }>(`gameplan/plans?limit=25&offset=${offset}`).then((result) => {
-        if (active) { setPlans(result.items); setTotal(result.total); }
+    setResults({});
+    const load = planId ? request<Plan>(`gameplan/plans/${encodeURIComponent(planId)}/results`)
+      .then((result) => { if (active) setPlan(result); })
+      : request<{ items: PlanSummary[]; total: number }>(
+        `gameplan/plans?limit=${pageSize}&offset=${offset}${listTeam ? `&team=${encodeURIComponent(listTeam)}` : ""}`,
+      ).then(async (result) => {
+        if (!active) return;
+        setPlans(result.items);
+        setTotal(result.total);
+        let index = 0;
+        async function worker() {
+          while (active && index < result.items.length) {
+            const item = result.items[index++];
+            try {
+              const loaded = await request<Plan>(`gameplan/plans/${encodeURIComponent(item.plan_id)}/results`);
+              if (active) setResults((current) => ({ ...current, [item.plan_id]: { plan: loaded } }));
+            } catch (e) {
+              if (active) setResults((current) => ({ ...current, [item.plan_id]: { error: e instanceof Error ? e.message : "Could not load results." } }));
+            }
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(4, result.items.length) }, () => worker()));
       });
     load.catch((e: Error) => { if (active) setError(e.message); });
     return () => { active = false; };
-  }, [request, planId, offset, retry]);
+  }, [request, planId, offset, retry, listTeam]);
+  useEffect(() => { setTeam(""); }, [planId]);
   return <>
     <p className="text-sm text-muted">Your saved paper plans only. Actual scores are read at the current source revision; frozen predictions and quotes are never rewritten. Pending and unresolved results are not counted as profit.</p>
     {error && <ErrorBanner message={error} onRetry={() => setRetry((n) => n + 1)} />}
     {!plans && !plan && !error && <p role="status">Loading your paper history…</p>}
-    {plans?.length === 0 && <EmptyState title="No saved paper plans"><Link className="text-crimson" to="/gameplan">Create your first Gameplan</Link></EmptyState>}
-    {plans?.map((item) => <article className={panel} key={item.plan_id}>
+    {!planId && <TeamSearch value={team} onChange={setTeam} />}
+    {plans?.length === 0 && (appliedTeam ? <p>No saved plans match this team.</p>
+      : <EmptyState title="No saved paper plans"><Link className="text-crimson" to="/gameplan">Create your first Gameplan</Link></EmptyState>)}
+    {plans?.map((item) => {
+      const result = results[item.plan_id];
+      return <article className={panel} key={item.plan_id}>
       <h2 className="text-lg font-bold">{item.name}</h2>
       <p className="text-sm text-muted">Saved {date(item.created_at)}</p>
-      <p className="text-sm">Frozen paper exposure {dollars(item.summary.all.model_stake)}</p>
-      <Link className="font-semibold text-crimson" to={`/gamehut?plan=${item.plan_id}`}>View results</Link>
-    </article>)}
+      <p className="text-sm">Frozen paper exposure {dollars(item.summary.all.wager_stake ?? item.summary.all.model_stake)}</p>
+      {!result && <p role="status">Loading plan results…</p>}
+      {result?.error && <ErrorBanner message={result.error} onRetry={() => setRetry((n) => n + 1)} />}
+      {result?.plan && <GamehutResults plan={result.plan} search={appliedTeam} />}
+    </article>;
+    })}
     {plans && <div className="flex items-center gap-3">
-      <button className={button} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 25))}>Previous plans</button>
-      <span className="text-sm">{total} saved plans</span>
-      <button className={button} disabled={offset + 25 >= total} onClick={() => setOffset(offset + 25)}>Next plans</button>
+      <button className={button} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - pageSize))}>Previous plans</button>
+      <span className="text-sm">{total} {appliedTeam ? "matching" : "saved"} plans</span>
+      <button className={button} disabled={offset + pageSize >= total} onClick={() => setOffset(offset + pageSize)}>Next plans</button>
     </div>}
+    {plans && plans.length > 0 && <button className={button} onClick={() => setRetry((n) => n + 1)}>Refresh results</button>}
     {plan && <>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-bold">{plan.name}</h2>
-        <button className="font-semibold text-crimson" onClick={() => setParams({})}>All my plans</button>
+        <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
+          <button className="font-semibold text-crimson" onClick={() => setParams({})}>All my plans</button>
+          <TeamSearch value={team} onChange={setTeam} />
+        </div>
       </div>
       <p className="text-sm text-muted">Results as of {plan.results_as_of ? date(plan.results_as_of) : "unavailable"}. {plan.results_policy}</p>
       <p role="note" className="rounded-xl bg-warn-tint p-4 text-sm text-warn">{plan.payload.notice}</p>
       {plan.result_summary && <Summary totals={plan.result_summary.all} />}
-      <Rows preview={plan.payload} results />
+      <GamehutResults key={plan.plan_id} plan={plan} search={team} />
       <button className={button} onClick={() => setRetry((n) => n + 1)}>Refresh results</button>
     </>}
     {planId && error && <Link to="/gamehut" className="text-crimson">Back to my plans</Link>}
