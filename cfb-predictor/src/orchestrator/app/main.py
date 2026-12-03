@@ -47,6 +47,8 @@ TAGS = [
     {"name": "Matchup", "description": "One game: prediction, line comparison and an LLM analysis."},
     {"name": "Weekly plan", "description": "Every game in a week, suggested stakes, and a locked plan."},
     {"name": "Tracking", "description": "Grading locked plans against final scores and closing lines."},
+    {"name": "Subscribers", "description": "Market-intelligence tools for signed-in subscribers, passed through to that "
+                                           "service with the subscriber's Google sign-in (not the access code)."},
 ]
 
 GUARDED = {401: {"description": "Missing or wrong `X-Access-Code`"},
