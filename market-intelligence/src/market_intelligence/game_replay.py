@@ -273,12 +273,10 @@ def _ledger_row(run_id: str, game: dict, quote: dict, projection: dict | None) -
         if market == "moneyline":
             model_pick, model_odds = picks["moneyline_pick"], picks["moneyline_odds"]
             baseline_pick, baseline_odds = favorite, favorite_odds
-            home_price, away_price = quote.get("home_h2h_price"), quote.get("away_h2h_price")
         else:
             model_pick, model_odds = picks["spread_pick"], picks["spread_odds"]
             baseline_pick = spread_base_pick
             baseline_odds = quote.get("home_spread_price") if baseline_pick else None
-            home_price, away_price = quote.get("home_spread_price"), quote.get("away_spread_price")
         rows.append({
             "run_id": run_id,
             "game_id": game["game_id"],
