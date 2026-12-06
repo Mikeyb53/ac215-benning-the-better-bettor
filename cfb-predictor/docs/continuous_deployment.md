@@ -44,8 +44,9 @@ bash scripts/setup_github_deploy.sh
 ```
 
 It creates the identity pool, the GitHub provider and `bettor-deployer`, and also sets the two
-optional variables with `gh` where you have admin rights.
-To trust another repository, such as the team repository, list them all:
+optional variables with `gh` where you have admin rights. It trusts the fork and the team
+repository by default. To change that, list every repository that should deploy: a rerun
+rewrites the provider's condition from `GITHUB_REPOS`, so a repository left out is locked out.
 
 ```bash
 GITHUB_REPOS="Mikeyb53/ac215-benning-the-better-bettor leewaylee365/ac215-benning-the-better-bettor" \
