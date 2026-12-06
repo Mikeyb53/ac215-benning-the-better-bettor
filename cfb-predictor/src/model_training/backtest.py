@@ -89,6 +89,12 @@ def games_before(team_games: pd.DataFrame, season: int, week: int) -> pd.DataFra
                       & (team_games["Week"] < week)]
 
 
+def replayable(games: pd.DataFrame, season: int) -> pd.DataFrame:
+    """The season's games with a line and a final score: the ones a backtest can grade."""
+    return games[(games["season"] == season) & games["home_spread"].notna()
+                 & games["home_points"].notna() & games["away_points"].notna()]
+
+
 def predict_games(team_games: pd.DataFrame, games: pd.DataFrame, model, cols: list[str],
                   season: int, min_games: int, n_samples: int, seed: int) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
@@ -265,8 +271,7 @@ def main(argv=None) -> dict:
     check_holdout(args.model_dir, args.season)
     team_games, stats_sha = read_data(args.team_games_uri)
     games, games_sha = read_data(args.games_uri)
-    games = games[(games["season"] == args.season) & games["home_spread"].notna()
-                  & games["home_points"].notna() & games["away_points"].notna()]
+    games = replayable(games, args.season)
     model = joblib.load(io.BytesIO(read_bytes(f"{args.model_dir.rstrip('/')}/model.joblib")))
     cols = json.loads(read_bytes(f"{args.model_dir.rstrip('/')}/feature_columns.json"))
 

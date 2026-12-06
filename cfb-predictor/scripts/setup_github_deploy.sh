@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One-time setup for continuous deployment from GitHub Actions (rerunnable).
-# Lets the deploy workflow (.github/workflows/cfb-predictor-deploy.yml) act as a deployer service
+# Lets the deploy and retrain workflows (.github/workflows/cfb-predictor-deploy.yml and
+# cfb-predictor-retrain.yml) act as a deployer service
 # account through Workload Identity Federation: GitHub's short-lived OIDC token is exchanged for
 # Google credentials, so no service-account key is created or stored in GitHub.
 # Run after setup_cloud_run.sh and setup_gke.sh, as a project owner, from cfb-predictor/:
@@ -14,6 +15,7 @@ PROJECT_ID="${PROJECT_ID:-bettor-project}"
 REGION="${REGION:-us-central1}"
 GITHUB_REPOS="${GITHUB_REPOS:-Mikeyb53/ac215-benning-the-better-bettor}"   # owner/name, space-separated
 STATE_BUCKET="${STATE_BUCKET:-${PROJECT_ID}-pulumi}"
+ML_BUCKET="${ML_BUCKET:-${PROJECT_ID}-ml}"
 POOL=github
 PROVIDER=github
 DEPLOYER=bettor-deployer
@@ -53,8 +55,11 @@ for role in \
   roles/iam.serviceAccountUser \
   roles/secretmanager.secretAccessor \
   roles/secretmanager.viewer \
-  roles/serviceusage.serviceUsageAdmin; do
+  roles/serviceusage.serviceUsageAdmin \
+  roles/aiplatform.user; do
   # run.admin + serviceAccountUser: deploy Cloud Run services that run as the app's accounts
+  #   (run.admin also lets the retrain workflow call the private ETL service)
+  # aiplatform.user + serviceAccountUser: submit the retraining pipeline to run as bettor-trainer
   # artifactregistry.writer: push images; container.admin: create and update the GKE cluster
   # secretmanager.*: Pulumi copies the app's secrets into the cluster; the Cloud Run script checks which exist
   # serviceUsageAdmin: Pulumi keeps the GKE API enabled
@@ -71,6 +76,12 @@ retry gcloud storage buckets add-iam-policy-binding "gs://${STATE_BUCKET}" \
   --member="serviceAccount:${DEPLOYER_SA}" --role=roles/storage.objectAdmin          # Pulumi's state
 retry gcloud kms keys add-iam-policy-binding state --keyring=pulumi --location=global --project="$PROJECT_ID" \
   --member="serviceAccount:${DEPLOYER_SA}" --role=roles/cloudkms.cryptoKeyEncrypterDecrypter   # state secrets
+# Retraining: read the pipeline's decision, and let the Vertex AI SDK check that the pipeline-root
+# bucket belongs to this project (it reads the bucket's metadata before submitting)
+for role in roles/storage.objectViewer roles/storage.legacyBucketReader; do
+  retry gcloud storage buckets add-iam-policy-binding "gs://${ML_BUCKET}" \
+    --member="serviceAccount:${DEPLOYER_SA}" --role="$role"
+done
 
 # --- Let workflows in the listed repositories act as the deployer --------------------------------
 for repo in $GITHUB_REPOS; do

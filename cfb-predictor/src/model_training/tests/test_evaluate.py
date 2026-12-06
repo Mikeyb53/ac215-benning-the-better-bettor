@@ -2,8 +2,12 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
+import backtest
 import evaluate
+import train
+from test_backtest import season_of_games
 
 
 def write_run(folder: Path, test_mae=4.84, margin_mae=13.5, season=2025, model_weight=0.0, margin_sd=17.05,
@@ -83,6 +87,68 @@ class EvaluateTests(unittest.TestCase):
     def test_missing_candidate_files_stop_the_run(self):
         with self.assertRaises(SystemExit):
             self.run_main(self.d / "nothing-here")
+
+
+class HeadToHeadTests(unittest.TestCase):
+    """Real (small) models: production is scored on the candidate's held-out data."""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+        self.prod = self.d / "production"
+        # The small league's margins are far tighter than real football's, so its calibration
+        # would fail the sanity ranges; these tests are about the head-to-head checks.
+        patcher = mock.patch.object(evaluate, "SANE", {k: (-1e9, 1e9) for k in evaluate.SANE})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        stats, games = season_of_games(seasons=(2023, 2024, 2025))
+        stats.to_csv(self.d / "stats.csv", index=False)
+        games.to_csv(self.d / "games.csv", index=False)
+
+    def trained(self, name: str, n_estimators: int, test_season: int = 2025) -> tuple[Path, Path]:
+        model, results = self.d / name / "model", self.d / name / "results"
+        train.main(["--data-uri", str(self.d / "stats.csv"), "--output-dir", str(model), "--test-season",
+                    str(test_season), "--n-estimators", str(n_estimators), "--wandb-mode", "disabled"])
+        backtest.main(["--team-games-uri", str(self.d / "stats.csv"), "--games-uri", str(self.d / "games.csv"),
+                       "--model-dir", str(model), "--season", str(test_season), "--output-dir", str(results),
+                       "--n-samples", "50", "--wandb-mode", "disabled"])
+        return model, results
+
+    def judge(self, run: tuple[Path, Path], *extra) -> dict:
+        model, results = run
+        return evaluate.main(["--model-dir", str(model), "--backtest-dir", str(results),
+                              "--production-dir", str(self.prod), "--team-games-uri", str(self.d / "stats.csv"),
+                              "--games-uri", str(self.d / "games.csv"), "--n-samples", "50",
+                              "--output-dir", str(self.d / "evaluation"), "--wandb-mode", "disabled", *extra])
+
+    def test_a_stronger_challenger_beats_the_champion_on_the_same_games(self):
+        self.judge(self.trained("weak", n_estimators=2))
+        decision = self.judge(self.trained("strong", n_estimators=60),
+                              "--report-dir", str(self.d / "report"))
+        self.assertTrue(decision["promote"])
+        test_mae, margin_mae = decision["checks"][1], decision["checks"][2]
+        self.assertIn("head to head on the same 80 team-games of 2025", test_mae["detail"])   # 2 rows a game
+        self.assertIn("head to head on the same 25 games of 2025", margin_mae["detail"])
+        self.assertLess(test_mae["candidate"], test_mae["production"])
+        self.assertTrue((self.d / "report" / "decision.json").exists())
+
+    def test_a_weaker_challenger_is_rejected(self):
+        self.judge(self.trained("strong", n_estimators=60))
+        decision = self.judge(self.trained("weak", n_estimators=2))
+        self.assertFalse(decision["promote"])
+        self.assertIn("test_mae", [c["name"] for c in decision["checks"] if not c["passed"]])
+
+    def test_the_same_model_ties_and_passes(self):
+        self.judge(self.trained("first", n_estimators=20))
+        decision = self.judge(self.trained("again", n_estimators=20))
+        self.assertTrue(decision["promote"])
+        self.assertEqual(decision["checks"][1]["candidate"], decision["checks"][1]["production"])
+
+    def test_a_champion_that_trained_on_the_held_out_season_is_not_compared_head_to_head(self):
+        self.judge(self.trained("later", n_estimators=20, test_season=2025))
+        decision = self.judge(self.trained("earlier", n_estimators=20, test_season=2024))
+        self.assertIn("not compared", decision["checks"][1]["detail"])
 
 
 if __name__ == "__main__":

@@ -1,5 +1,8 @@
 """First pipeline step: checks the training data and fetches the season to backtest.
 
+  0. With --recent-team-games-uri (the app's own CSV, which the ETL rescrapes each week), adds
+     the current season's team-games to the training data, so a retraining run backtests and
+     calibrates on the latest games. Rows in both files keep the recent copy.
   1. Validates the team-game stats CSV (the training data): required columns, the served
      feature count, duplicate rows, missing scores, and that the backtest season is present.
      Problems that would break training stop the run; the rest go in the report.
@@ -30,6 +33,8 @@ N_FEATURES = 68                            # what the regression service's model
 def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--team-games-uri", required=True, help="team-game stats CSV: a local path or gs://bucket/path")
+    p.add_argument("--recent-team-games-uri", default="",
+                   help="optional CSV of newer team-games in the same format (the ETL's complete_df.csv) to add")
     p.add_argument("--season", type=int, default=2025, help="the season to backtest")
     p.add_argument("--output-dir", default="prepared", help="local folder or gs:// prefix")
     p.add_argument("--cfbd-secret", default=None,
@@ -38,6 +43,21 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 
 # --- Training data checks --------------------------------------------------------------
+
+def merge_recent(base: pd.DataFrame, recent: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """The training data with the newer file's team-games added; a (GameId, Team) row in both
+    keeps the newer copy, since the ETL may have rescraped a game whose stats were corrected."""
+    if list(recent.columns) != list(base.columns):
+        raise SystemExit("The recent team-games file's columns don't match the training data's: "
+                         f"missing {sorted(set(base.columns) - set(recent.columns))}, "
+                         f"extra {sorted(set(recent.columns) - set(base.columns))}")
+    key = ["GameId", "Team"]
+    replaced = base.merge(recent[key], on=key).shape[0]
+    merged = pd.concat([base, recent], ignore_index=True).drop_duplicates(subset=key, keep="last")
+    report = {"rows_added": len(merged) - len(base), "rows_replaced": replaced,
+              "seasons": sorted(int(s) for s in recent["Season"].unique())}
+    return merged.reset_index(drop=True), report
+
 
 def validate(df: pd.DataFrame, season: int) -> tuple[pd.DataFrame, dict]:
     """The cleaned data and a report. Raises SystemExit on problems training can't survive."""
@@ -138,9 +158,15 @@ def main(argv=None) -> dict:
         raise SystemExit("Set CFBD_API_KEY or pass --cfbd-secret")
 
     df, sha = read_data(args.team_games_uri)
+    recent_report = None
+    if args.recent_team_games_uri:
+        recent, recent_sha = read_data(args.recent_team_games_uri)
+        df, recent_report = merge_recent(df, recent)
+        recent_report |= {"uri": args.recent_team_games_uri, "sha256": recent_sha}
     team_games, data_report = validate(df, args.season)
     games = fetch_games(args.season)
     report = {"season": args.season, "team_games_uri": args.team_games_uri, "team_games_sha256": sha,
+              "recent_team_games": recent_report,
               "team_games": data_report, "backtest_games": games_report(games, team_games, args.season)}
 
     save_outputs({
