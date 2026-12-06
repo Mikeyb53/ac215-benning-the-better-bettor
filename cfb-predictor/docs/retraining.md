@@ -84,6 +84,9 @@ bash scripts/setup_github_deploy.sh                       # from cfb-predictor/
 bash src/model_training/scripts/setup_gcp.sh              # from cfb-predictor/
 ```
 
+`setup_github_deploy.sh` trusts the fork and the team repository by default; if you set
+`GITHUB_REPOS`, include both, or the one left out can no longer deploy or retrain.
+
 | Account | New permission | Why |
 |---|---|---|
 | bettor-deployer | Vertex AI User (project) | submit the pipeline, to run as bettor-trainer |

@@ -6,14 +6,16 @@
 # Google credentials, so no service-account key is created or stored in GitHub.
 # Run after setup_cloud_run.sh and setup_gke.sh, as a project owner, from cfb-predictor/:
 #   bash scripts/setup_github_deploy.sh
-#   GITHUB_REPOS="Mikeyb53/ac215-benning-the-better-bettor leewaylee365/ac215-benning-the-better-bettor" \
-#     bash scripts/setup_github_deploy.sh      (trust the team repository too)
+# It trusts the fork and the team repository by default. GITHUB_REPOS replaces that list, and a
+# rerun rewrites the provider's condition from it, so list every repository that should keep
+# deploying (a repository left out is locked out).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PROJECT_ID="${PROJECT_ID:-bettor-project}"
 REGION="${REGION:-us-central1}"
-GITHUB_REPOS="${GITHUB_REPOS:-Mikeyb53/ac215-benning-the-better-bettor}"   # owner/name, space-separated
+# owner/name, space-separated
+GITHUB_REPOS="${GITHUB_REPOS:-Mikeyb53/ac215-benning-the-better-bettor leewaylee365/ac215-benning-the-better-bettor}"
 STATE_BUCKET="${STATE_BUCKET:-${PROJECT_ID}-pulumi}"
 ML_BUCKET="${ML_BUCKET:-${PROJECT_ID}-ml}"
 POOL=github
