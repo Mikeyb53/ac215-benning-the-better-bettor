@@ -21,7 +21,7 @@ class PipelineTests(unittest.TestCase):
         tasks = self.compile()["root"]["dag"]["tasks"]
         self.assertEqual({n: sorted(t.get("dependentTasks", [])) for n, t in tasks.items()},
                          {"prepare": [], "train": ["prepare"], "backtest": ["prepare", "train"],
-                          "evaluate": ["backtest", "train"]})
+                          "evaluate": ["backtest", "prepare", "train"]})
 
     def test_each_step_runs_its_script_in_the_given_image(self):
         executors = self.compile()["deploymentSpec"]["executors"]
@@ -35,6 +35,19 @@ class PipelineTests(unittest.TestCase):
         args = self.compile()["deploymentSpec"]["executors"]["exec-train"]["container"]["args"]
         self.assertEqual(args[args.index("--split") + 1], "season")
         self.assertEqual(args[args.index("--test-season") + 1], "{{$.inputs.parameters['season']}}")
+
+    def test_evaluate_scores_production_on_the_prepared_data(self):
+        args = self.compile()["deploymentSpec"]["executors"]["exec-evaluate"]["container"]["args"]
+        for flag, name in (("--team-games-uri", "team_games.csv"), ("--games-uri", "games.csv")):
+            self.assertIn(f"/{name}", str(args[args.index(flag) + 1]))
+        self.assertIn("--report-dir", args)
+
+    def test_prepare_can_add_the_apps_recent_team_games(self):
+        compiled = self.compile()
+        args = compiled["deploymentSpec"]["executors"]["exec-prepare"]["container"]["args"]
+        self.assertIn("--recent-team-games-uri", args)
+        params = compiled["root"]["inputDefinitions"]["parameters"]
+        self.assertEqual(params["recent_team_games_uri"].get("defaultValue"), "")
 
     def test_fresh_data_and_production_are_never_cached(self):
         tasks = self.compile()["root"]["dag"]["tasks"]

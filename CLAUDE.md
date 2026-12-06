@@ -90,6 +90,11 @@ Key details:
   `backtest.sample_inputs` with `src/regression_service/predictor.py`; `backtest.CURRENT` and the betting
   constants with `orchestrator/app/config.py` and `betting.py`; the line choice with `etl_worker/odds.py`.
   The 2025 backtest found no edge over the closing line (calibrated model weight 0).
+  Automated retraining (`.github/workflows/cfb-predictor-retrain.yml`, `docs/retraining.md`): weekly Sep–Jan
+  and on demand; ETL `/refresh`, then the pipeline with `--recent-team-games-uri` (the app's complete_df.csv)
+  and the current season held out; `evaluate.py` scores production on the same held-out data (champion vs
+  challenger); on promotion the workflow sets `MODEL_RELEASE` on bettor-regression and bettor-orchestrator
+  to start new revisions, since both read the production files once at start-up.
 - Team names must match CFBD spelling exactly.
 
 ## Commands

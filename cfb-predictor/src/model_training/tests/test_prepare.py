@@ -71,6 +71,24 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual(report["features"], 68)
 
 
+class MergeRecentTests(unittest.TestCase):
+    def test_adds_new_rows_and_keeps_the_recent_copy_of_a_rescraped_game(self):
+        base = team_games(seasons=(2024, 2025))
+        recent = team_games(seasons=(2026,), seed=1)
+        recent["GameId"] += 1000
+        rescraped = base.iloc[[0]].assign(points_scored=99.0)
+        merged, report = prepare.merge_recent(base, pd.concat([recent, rescraped]))
+        self.assertEqual(len(merged), len(base) + len(recent))
+        self.assertEqual(report, {"rows_added": len(recent), "rows_replaced": 1, "seasons": [2024, 2026]})
+        first = merged[(merged["GameId"] == base.loc[0, "GameId"]) & (merged["Team"] == base.loc[0, "Team"])]
+        self.assertEqual(first["points_scored"].tolist(), [99.0])
+
+    def test_refuses_a_file_with_different_columns(self):
+        base = team_games()
+        with self.assertRaises(SystemExit):
+            prepare.merge_recent(base, base.drop(columns="Offense Plays"))
+
+
 class FetchGamesTests(unittest.TestCase):
     def test_keeps_completed_fbs_games_with_the_apps_line_choice(self):
         with mock.patch.object(prepare, "_get", fake_get):
