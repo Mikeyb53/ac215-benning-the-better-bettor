@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the four images, push them to Artifact Registry and deploy everything to GKE with Pulumi.
-# The first run creates the Autopilot cluster (about 10 minutes); later runs update it in place.
+# The first run creates the Autopilot cluster (about 15 minutes); later runs update it in place.
 # Usage (from cfb-predictor/, as yourself, after scripts/setup_gke.sh):
 #   bash scripts/deploy_gke.sh              build, push and deploy the current commit
 #   SKIP_BUILD=1 bash scripts/deploy_gke.sh deploy images already pushed for this commit

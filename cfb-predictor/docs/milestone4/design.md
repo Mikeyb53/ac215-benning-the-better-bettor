@@ -396,12 +396,26 @@ in the frontend: screens in `pages/`, display logic in `cards.ts`, and network c
 
 ## 8. Known limitations and Milestone 5
 
+This section was written for Milestone 4 and updated for Milestone 5. Each item notes where it stands.
+
 - **The model has no proven edge.** The 2025 backtest found it trails the closing line, so picks
   stay paper picks. The pipeline is the yardstick for trying to improve it.
+  *Milestone 5:* the weekly retraining ([retraining.md](../retraining.md)) now applies that
+  yardstick every week. Its first run, on the 2026 season, again calibrated the model's weight to
+  0, so picks remain paper picks.
 - **The new frontend isn't on Cloud Run yet.** The live app still serves the orchestrator's original
   page; Milestone 5 deploys the frontend container alongside the API.
+  *Done:* the frontend runs on Cloud Run as `bettor-web`, and in Kubernetes as `web`.
 - **One orchestrator instance on Cloud Run**, because the vector store runs inside it. Milestone 5
   moves to Kubernetes with Qdrant as its own service, which lets the API scale out (the stateless
   design above is ready for it).
+  *Done on Kubernetes* ([gke_deployment.md](../gke_deployment.md)): Qdrant is its own StatefulSet
+  and the orchestrator scales from 1 to 5 pods. A load test scaled it from 1 to 3 pods with no
+  failed requests, once the health checks were given 5 seconds to answer a busy pod. Cloud Run
+  still runs a single orchestrator with the vector store inside it.
 - **Injury availability.** The "What the model doesn't know" card has a slot for distilled injury
   signals from the team's market-intelligence service, planned for Milestone 5.
+  *Still open:* the card is a placeholder. The market-intelligence service's subscriber tools
+  (Gametime, Gameplan, Gamehut) were added to the frontend instead, reached through the
+  orchestrator's `/subscriber/*` routes; they need that service to be configured
+  (`SUBSCRIBER_API_URL`).

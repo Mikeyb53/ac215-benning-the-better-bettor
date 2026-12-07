@@ -42,7 +42,7 @@ gcloud. The scripts mount the repository and a copy of your gcloud login into it
 | Script (run from `cfb-predictor/`) | What it does |
 |---|---|
 | `scripts/setup_gke.sh` | Once: enables the GKE and Cloud KMS APIs, creates the `bettor-project-pulumi` bucket for Pulumi's state and a KMS key for its secrets, and creates the Pulumi stack `dev` |
-| `scripts/deploy_gke.sh` | Builds and pushes the four images tagged with the commit, then `pulumi up`. The first run creates the cluster (about 10 minutes) |
+| `scripts/deploy_gke.sh` | Builds and pushes the four images tagged with the commit, then `pulumi up`. The first run creates the cluster (about 15 minutes) |
 | `scripts/deploy_gke.sh destroy` | Deletes the cluster and everything in it, which stops the billing. The buckets, secrets and images stay |
 | `scripts/gke_shell.sh` | A shell in the deployment container with kubectl pointed at the cluster |
 
@@ -59,7 +59,7 @@ bash scripts/deploy_gke.sh
 ```
 
 The script ends by printing the app's address, `http://<ip>/`. The new Qdrant starts empty, so open
-the app, enter the access code and click **Refresh data** on This Week once.
+the app, enter the access code and click **Refresh data** on the home page once.
 
 ## Scaling demo
 
@@ -75,12 +75,30 @@ the app, enter the access code and click **Refresh data** on This Week once.
    docker run --rm -p 8089:8089 -v "$(pwd -W 2>/dev/null || pwd)/loadtest:/mnt/locust" \
      locustio/locust:2.47.0 -f /mnt/locust/locustfile.py -H http://<ip>
    ```
-   Open http://localhost:8089 and start 100 users at 5 per second.
+   Open http://localhost:8089 and start 250 users at 10 per second. At 100 users two orchestrator
+   pods are enough, so the autoscaler stops at 2.
 3. Within a minute or two the orchestrator's CPU passes 60% and the HPA adds pods (Autopilot adds
-   capacity for them as needed). Stop the test and the extra pods go away about a minute later.
+   capacity for them as needed; new pods show *Pending* for a moment). Stop the test and the extra
+   pods go away a few minutes later.
+
+### Results (December 7, 2026)
+
+| | First run | Second run |
+|---|---|---|
+| Users | 100, 5 per second | 250, 10 per second |
+| Probe timeout | 1 s (Kubernetes' default) | 5 s |
+| Requests / failed | about 23,400 / 13% (502) | 32,504 / 0 |
+| Orchestrator pods | 1 → 2, one restart | 1 → 3 → 1, no restarts |
+| Peak throughput | about 77 requests/s | about 159 requests/s |
+
+In the first run a busy orchestrator, in the middle of simulations, took longer than a second to
+answer `/health`. After three missed liveness checks Kubernetes restarted it, and nginx returned
+502s until it was back. The readiness and liveness probes now allow 5 seconds (`PROBE_TIMEOUT` in
+`bettor_stack.py`, checked by the stack's tests), and the second run had no failures. Requests to
+`/api/allocate` had a median of 110 ms and a 95th percentile of 1.3 s at 250 users.
 
 ## Costs
 
 Autopilot bills for the pods' CPU and memory requests (about 4 vCPU and 7 GiB at rest, counting the
 storage sidecars: roughly $5–6 a day) plus the load balancer. The cluster management fee is covered by GKE's free tier for one
-cluster. Run `bash scripts/deploy_gke.sh destroy` between demos; a redeploy takes about 10 minutes.
+cluster. Run `bash scripts/deploy_gke.sh destroy` between demos; a redeploy takes about 15 minutes.
