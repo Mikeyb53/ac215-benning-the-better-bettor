@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 "The Better Bettor" — AC215/E115 (Fall 2026) course project. Predicts college football scores, compares
 them with sportsbook lines, retrieves supporting stats and betting guidance from a vector DB, and has an
 LLM write an analysis with a "betting coach" section. The root `README.md` is the milestone write-up
-(currently Milestone 2); milestone evidence lives under `cfb-predictor/docs/milestone<N>/`.
+(currently Milestone 5); milestone evidence lives under `cfb-predictor/docs/milestone<N>/`.
 
 ## Repository layout
 
@@ -71,6 +71,13 @@ adds `jsonPayload.event` plus fields that the log-based metrics and alerts count
 metric filters in `setup_monitoring.sh`. All CFBD calls in the ETL go through `cfbd.py` (60 s timeout, retries).
 An empty `QDRANT_URL` embeds Qdrant in the orchestrator, restored from `vector-store/snapshot.json` in the plans
 store, which is why the orchestrator runs with `--max-instances=1`.
+GKE (`docs/gke_deployment.md`, Pulumi program `deployment/gke/bettor_stack.py`, `scripts/setup_gke.sh`,
+`scripts/deploy_gke.sh [destroy]`, `scripts/gke_shell.sh`; all run in the `deployment/Dockerfile` container): Autopilot
+cluster `bettor-cluster`, namespace `bettor`, Qdrant as a StatefulSet, HPAs on orchestrator/regression/web, `web` the
+only LoadBalancer. Not left running (about $5–6 a day); destroy it after demos. Probes allow `PROBE_TIMEOUT` (5 s)
+because a busy orchestrator answers `/health` slowly. Load test: `loadtest/locustfile.py`. Merges to `main` deploy to
+Cloud Run (`cfb-predictor-deploy.yml`, Workload Identity Federation as `bettor-deployer`) and to GKE only while the
+repo variable `GKE_ENABLED` is `true`.
 
 Key details:
 - etl-worker and regression-service share the `cfb_data` volume: ETL writes `complete_df.csv`, regression reads it (`DATA_PATH`).
