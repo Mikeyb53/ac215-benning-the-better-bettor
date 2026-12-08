@@ -10,6 +10,7 @@ import { matchGameintel } from "../gamedayMatch";
 import { comparisons } from "../gametimeComparison";
 import { comparisonProbabilities } from "../comparisonProbabilities";
 import { localDay, localTime } from "../localKickoff";
+import { weekLabel } from "../cards";
 import {
   SubscriberAccessError, subscriberRequest, type GamedayDetail, type Quote, type UpcomingGame,
 } from "../subscriberApi";
@@ -237,7 +238,7 @@ export function GamedayBoard() {
     {intel.status === "error" && <ErrorBanner message={`Gameintel scores: ${intel.message}`} onRetry={() => setIntelRetry((n) => n + 1)} />}
     {intel.status === "ready" && <details className="text-sm text-muted">
       <summary className="cursor-pointer">About Gameintel matches</summary>
-      <p>Gameintel scores use the current Week {intel.week} slate. Unverified name matches require each Gameintel team name to appear in the corresponding market team name, within one UTC day; ambiguous matches are excluded. Market Intelligence and Gameintel are distinct models.</p>
+      <p>Gameintel scores use the current {weekLabel(intel.week)} slate. Unverified name matches require each Gameintel team name to appear in the corresponding market team name, within one UTC day; ambiguous matches are excluded. Market Intelligence and Gameintel are distinct models.</p>
     </details>}
     {error && <ErrorBanner message={error} onRetry={() => setListRetry((n) => n + 1)} />}
     {!games && !error && <p role="status">Loading games…</p>}

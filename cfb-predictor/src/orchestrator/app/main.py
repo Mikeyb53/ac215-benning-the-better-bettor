@@ -323,7 +323,7 @@ async def ask(req: AskRequest):
 
 class WeekRequest(BaseModel):
     season: int = Field(2026, description="Season")
-    week: int | None = Field(None, description="Week number; leave it out for the upcoming week", examples=[10])
+    week: int | None = Field(None, description="Week number; leave it out for the upcoming week. Bowls and the playoff are weeks 21 and up, one per seven days of the postseason", examples=[10])
     refresh: bool = Field(False, description="Re-scrape CFBD stats and reload every team's stats into the "
                                              "vector store before predicting (a few minutes)")
 

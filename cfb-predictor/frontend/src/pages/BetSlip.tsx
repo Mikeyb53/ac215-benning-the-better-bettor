@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { AccessCodeError, api, getAccessCode, setAccessCode, type Allocation, type LockResult, type SizingSettings } from "../api";
-import { betLabel, percent } from "../cards";
+import { betLabel, percent, weekLabel } from "../cards";
 import { AccessCodeForm, EmptyState, ErrorBanner } from "../components/Notices";
 import { useSlip } from "../useSlip";
 
@@ -94,7 +94,7 @@ export function BetSlip() {
   const cap = settings.bankroll * settings.max_total_pct;
   return (
     <>
-      <h1 className="m-0 text-[32px] font-bold tracking-tight">Bet slip · Week {slip.week.week}</h1>
+      <h1 className="m-0 text-[32px] font-bold tracking-tight">Bet slip · {weekLabel(slip.week.week)}</h1>
       <div className="flex flex-wrap items-start gap-5">
         <section aria-label="Your bets" className="flex min-w-0 flex-[999_1_480px] flex-col gap-3">
           {picks.map((o) => {
@@ -186,7 +186,7 @@ export function BetSlip() {
 
           <button type="button" onClick={() => void lock()} disabled={!allocation || allocation.bets.length === 0 || busy !== null}
             className="rounded-xl bg-crimson px-4 py-3.5 text-base font-bold text-on-crimson hover:bg-crimson-dark disabled:opacity-40">
-            {busy === "lock" ? "Locking…" : `Lock plan for Week ${slip.week.week}`}
+            {busy === "lock" ? "Locking…" : `Lock plan for ${weekLabel(slip.week.week)}`}
           </button>
           <p className="m-0 text-center text-xs text-muted">
             {allocation ? "A locked plan can’t be changed, so the track record stays honest." : "Suggest stakes first, then lock."}

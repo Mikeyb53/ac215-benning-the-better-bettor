@@ -45,7 +45,7 @@ Deterministic workflow driven by the orchestrator (not yet agentic):
 5. Prompt assembled in `app/prompt.py`; Anthropic Messages API call (model from `ANTHROPIC_MODEL`, default set in `docker-compose.yml`).
 
 Weekly workflow (no LLM call), driven from the UI's top cards:
-1. `POST /week` — etl-worker `/slate` (FBS-vs-FBS games + best line per game for the upcoming or given week),
+1. `POST /week` — etl-worker `/slate` (FBS-vs-FBS games + best line per game for the upcoming or given week; bowls and playoff are weeks 21+, one per seven days of CFBD's single postseason week, `POSTSEASON_BASE` in `odds.py` and `frontend/src/cards.ts`),
    regression-service `/predict_batch` (no plots), `analyze()` per game, then `rank_opportunities()` (one best bet
    per game, EV ≥ `MIN_EV`, moneylines beyond ±`ML_PRICE_LIMIT` skipped, "caution" games sorted last).
 2. `POST /allocate` — `app/portfolio.py`: fractional Kelly stakes with per-bet and weekly caps, plus a seeded
