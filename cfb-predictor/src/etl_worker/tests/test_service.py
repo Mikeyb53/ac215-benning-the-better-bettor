@@ -175,10 +175,33 @@ class EtlServiceTests(unittest.TestCase):
         played = [{"game_id": 1, "completed": True, "start_date": "2026-11-28T17:00:00.000Z"}]
         with (
             patch.object(main, "current_week", return_value=14),
-            patch.object(main, "fetch_slate", side_effect=[played, []]),
+            patch.object(main, "fetch_slate", side_effect=[played, [], []]) as fetch,
         ):
             result = main.slate(season=2026)
         self.assertEqual(result["week"], 14)
+        # no week 15, so it tried the first postseason week too
+        self.assertEqual([c.args for c in fetch.call_args_list], [(2026, 14), (2026, 15), (2026, 21)])
+
+    def test_slate_moves_from_the_last_regular_week_to_the_bowls(self):
+        played = [{"game_id": 1, "completed": True, "start_date": "2026-12-12T20:00:00.000Z"}]
+        bowls = [{"game_id": 2, "completed": False, "start_date": "2099-12-15T22:30:00.000Z"}]
+        with (
+            patch.object(main, "current_week", return_value=15),
+            patch.object(main, "fetch_slate", side_effect=[played, [], bowls]),
+        ):
+            result = main.slate(season=2026)
+        self.assertEqual(result, {"season": 2026, "week": 21, "games": bowls})
+
+    def test_slate_moves_between_postseason_weeks(self):
+        played = [{"game_id": 1, "completed": True, "start_date": "2026-12-18T19:30:00.000Z"}]
+        upcoming = [{"game_id": 2, "completed": False, "start_date": "2099-12-19T17:00:00.000Z"}]
+        with (
+            patch.object(main, "current_week", return_value=21),
+            patch.object(main, "fetch_slate", side_effect=[played, upcoming]) as fetch,
+        ):
+            result = main.slate(season=2026)
+        self.assertEqual([c.args for c in fetch.call_args_list], [(2026, 21), (2026, 22)])
+        self.assertEqual(result["week"], 22)
 
     def test_slate_never_moves_an_explicit_week(self):
         played = [{"game_id": 1, "completed": True, "start_date": "2026-11-14T17:00:00.000Z"}]
@@ -229,6 +252,59 @@ class SlateTests(unittest.TestCase):
         now = dt.datetime(2026, 10, 27, tzinfo=dt.timezone.utc)
         with patch.object(odds, "_get", return_value=calendar):
             self.assertEqual(odds.current_week(2026, now), 9)
+
+    def test_current_week_moves_into_postseason_windows_after_the_regular_season(self):
+        calendar = [
+            {"week": 15, "seasonType": "regular", "endDate": "2026-12-12T07:59:00.000Z"},
+            {"week": 1, "seasonType": "postseason", "startDate": "2026-12-12T08:00:00.000Z",
+             "endDate": "2027-01-28T07:59:00.000Z"},
+        ]
+        cases = [
+            (dt.datetime(2026, 12, 12, 9, tzinfo=dt.timezone.utc), 21),     # first day of the bowls
+            (dt.datetime(2026, 12, 19, 7, tzinfo=dt.timezone.utc), 21),     # last hour of the first window
+            (dt.datetime(2026, 12, 19, 9, tzinfo=dt.timezone.utc), 22),
+            (dt.datetime(2027, 1, 10, tzinfo=dt.timezone.utc), 25),
+            (dt.datetime(2027, 2, 1, tzinfo=dt.timezone.utc), None),        # season over
+        ]
+        for now, expected in cases:
+            with patch.object(odds, "_get", return_value=calendar):
+                self.assertEqual(odds.current_week(2026, now), expected, now)
+
+    def test_fetch_slate_serves_postseason_games_by_window(self):
+        calendar = [{"week": 1, "seasonType": "postseason", "startDate": "2026-12-12T08:00:00.000Z",
+                     "endDate": "2027-01-28T07:59:00.000Z"}]
+        fbs = {"homeClassification": "fbs", "awayClassification": "fbs"}
+        games = [
+            {"id": 1, "homeTeam": "Tulsa", "awayTeam": "Kennesaw State", "startDate": "2026-12-15T22:30:00.000Z",
+             "neutralSite": True, **fbs},
+            {"id": 2, "homeTeam": "Texas", "awayTeam": "Boise State", "startDate": "2026-12-19T20:30:00.000Z", **fbs},
+            {"id": 3, "homeTeam": "TBD", "awayTeam": "TBD", "startDate": None, **fbs},
+        ]
+        lines = [{"id": 2, "lines": [{"provider": "DraftKings", "spread": -14.5}]}]
+        with patch.object(odds, "_get", side_effect=[calendar, games, lines, []]) as get:
+            slate = odds.fetch_slate(2026, 22)
+        self.assertEqual([g["game_id"] for g in slate], [2])
+        self.assertEqual(slate[0]["odds"]["home_spread"], -14.5)
+        self.assertEqual(get.call_args_list[1].kwargs, {"year": 2026, "seasonType": "postseason", "classification": "fbs"})
+        with patch.object(odds, "_get", side_effect=[calendar, games, [], []]):
+            first = odds.fetch_slate(2026, 21)
+        self.assertEqual([(g["game_id"], g["neutral_site"]) for g in first], [(1, True)])
+
+    def test_fetch_slate_has_no_postseason_before_cfbd_lists_it(self):
+        with patch.object(odds, "_get", return_value=[{"week": 1, "seasonType": "regular"}]):
+            self.assertEqual(odds.fetch_slate(2026, 21), [])
+
+    def test_fetch_odds_takes_the_latest_meeting_across_the_season(self):
+        lines = [
+            {"id": 9, "homeTeam": "Texas", "awayTeam": "Georgia", "startDate": "2027-01-01T21:00:00.000Z",
+             "lines": [{"provider": "DraftKings", "spread": 1.5}]},
+            {"id": 5, "homeTeam": "Texas", "awayTeam": "Georgia", "startDate": "2026-10-17T19:30:00.000Z",
+             "lines": [{"provider": "DraftKings", "spread": -3.0}]},
+        ]
+        with patch.object(odds, "_get", side_effect=[lines, [{"id": 9, "neutralSite": True}]]) as get:
+            result = odds.fetch_odds("Texas", "Georgia", 2026)
+        self.assertEqual(get.call_args_list[0].kwargs, {"year": 2026, "team": "Texas", "seasonType": "both"})
+        self.assertEqual((result["game_id"], result["home_spread"]), (9, 1.5))
 
     def test_all_kicked_off_counts_final_and_started_games(self):
         now = dt.datetime(2026, 11, 15, 19, tzinfo=dt.timezone.utc)

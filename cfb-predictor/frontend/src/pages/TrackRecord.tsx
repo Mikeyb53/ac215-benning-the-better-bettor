@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { AccessCodeError, api, getAccessCode, setAccessCode, type Performance, type WeekRecord } from "../api";
-import { percent } from "../cards";
+import { percent, weekLabel } from "../cards";
 import { AccessCodeForm, EmptyState, ErrorBanner } from "../components/Notices";
 import { SEASON } from "./ThisWeek";
 
@@ -125,19 +125,24 @@ function ProfitChart({ weeks }: { weeks: WeekRecord[] }) {
     <section className="flex flex-col gap-3 rounded-2xl border border-line bg-card p-6">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="m-0 text-base font-semibold text-muted">Profit over the season</h2>
-        <span className="text-[13px] text-muted">After week {last.week}: <b className={last.total >= 0 ? "text-gain" : "text-loss"}>{money(last.total)}</b></span>
+        <span className="text-[13px] text-muted">After {weekLabel(last.week).toLowerCase()}: <b className={last.total >= 0 ? "text-gain" : "text-loss"}>{money(last.total)}</b></span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img"
-        aria-label={`Cumulative profit by week: ${points.map((p) => `week ${p.week} ${money(p.total)}`).join(", ")}`}>
+        aria-label={`Cumulative profit by week: ${points.map((p) => `${weekLabel(p.week).toLowerCase()} ${money(p.total)}`).join(", ")}`}>
         <line x1={pad} x2={W - pad} y1={y(0)} y2={y(0)} stroke="var(--color-market)" strokeDasharray="4 4" />
         <polyline points={points.map((p, i) => `${x(i)},${y(p.total)}`).join(" ")} fill="none" stroke="var(--color-crimson)" strokeWidth={3} strokeLinejoin="round" />
         {points.map((p, i) => <circle key={p.week} cx={x(i)} cy={y(p.total)} r={4} fill="var(--color-crimson)" />)}
       </svg>
       <div className="flex justify-between text-[13px] text-muted">
-        <span>Week {points[0].week}</span><span>Dashed line: break-even</span><span>Week {last.week}</span>
+        <span>{weekLabel(points[0].week)}</span><span>Dashed line: break-even</span><span>{weekLabel(last.week)}</span>
       </div>
     </section>
   );
+}
+
+/** The Week column: "9", or "Bowl 1" for a postseason week. */
+function shortWeek(week: number): string {
+  return weekLabel(week).replace(/^Week /, "").replace(" week", "");
 }
 
 function WeekTable({ weeks }: { weeks: WeekRecord[] }) {
@@ -157,7 +162,7 @@ function WeekTable({ weeks }: { weeks: WeekRecord[] }) {
           <tbody>
             {rows.map((w) => w.graded ? (
               <tr key={w.week} className="border-t border-line">
-                <td className="py-3.5 font-semibold">{w.week}{!w.complete && <span className="ml-2 text-xs font-normal text-muted">partly graded</span>}</td>
+                <td className="py-3.5 font-semibold">{shortWeek(w.week)}{!w.complete && <span className="ml-2 text-xs font-normal text-muted">partly graded</span>}</td>
                 <td>{w.record.win}–{w.record.loss}–{w.record.push}</td>
                 <td>{plainMoney(w.staked)}</td>
                 <td className={`font-bold ${w.profit >= 0 ? "text-gain" : "text-loss"}`}>{money(w.profit)}</td>
@@ -167,7 +172,7 @@ function WeekTable({ weeks }: { weeks: WeekRecord[] }) {
               </tr>
             ) : (
               <tr key={w.week} className="border-t border-line text-muted">
-                <td className="py-3.5 font-semibold text-ink">{w.week}</td>
+                <td className="py-3.5 font-semibold text-ink">{shortWeek(w.week)}</td>
                 <td colSpan={6}>Locked: {w.bets} {w.bets === 1 ? "bet" : "bets"}, {plainMoney(w.total_staked)} staked · waiting for final scores. Press Update results after the games.</td>
               </tr>
             ))}

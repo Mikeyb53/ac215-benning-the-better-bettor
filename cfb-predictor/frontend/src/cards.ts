@@ -40,6 +40,16 @@ export function percent(x: number, withSign = false): string {
   return x > 0 ? `+${v}%` : x < 0 ? `${MINUS}${v.replace("-", "")}%` : "0.0%";
 }
 
+/** Weeks above this are bowls and the playoff, one per seven days of the postseason (21 is the first).
+ * Keep in sync with POSTSEASON_BASE in src/etl_worker/odds.py. */
+export const POSTSEASON_BASE = 20;
+export const POSTSEASON_WEEKS = 7;
+
+/** "Week 9", or "Bowl week 1" for the first postseason week. */
+export function weekLabel(week: number): string {
+  return week > POSTSEASON_BASE ? `Bowl week ${week - POSTSEASON_BASE}` : `Week ${week}`;
+}
+
 export function kickoff(iso: string | null): string {
   if (!iso) return "Time TBA";
   const d = new Date(iso);

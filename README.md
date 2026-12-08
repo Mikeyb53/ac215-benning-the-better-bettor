@@ -36,7 +36,7 @@ Previous milestone documentation: [Milestone 4](cfb-predictor/docs/milestone4/RE
 | Scaling | HorizontalPodAutoscalers on the orchestrator, regression service and web front end. A Locust load test took the orchestrator from 1 to 3 pods and back, with no failed requests | [Section 4](#4-scaling-demonstration) |
 | Continuous deployment | Every merge to `main` runs the full test suite, then builds and deploys to Cloud Run (and to GKE when the cluster is up). GitHub signs in to Google Cloud with Workload Identity Federation, so no keys are stored | [Section 5](#5-continuous-deployment), [continuous_deployment.md](cfb-predictor/docs/continuous_deployment.md) |
 | Automated retraining | A weekly workflow refreshes the season's stats, runs the Vertex AI Pipeline, and promotes the new model only if it does at least as well as production on the same held-out games, then rolls it out | [Section 6](#6-automated-retraining), [retraining.md](cfb-predictor/docs/retraining.md) |
-| CI and testing | 271 tests in 8 parallel CI jobs, each with a 70% coverage floor; every suite is between 78% and 99% | [Section 7](#7-continuous-integration-and-testing), [testing.md](cfb-predictor/docs/testing.md) |
+| CI and testing | 279 tests in 8 parallel CI jobs, each with a 70% coverage floor; every suite is between 78% and 99% | [Section 7](#7-continuous-integration-and-testing), [testing.md](cfb-predictor/docs/testing.md) |
 
 ## 2. The App
 
@@ -153,14 +153,14 @@ The new model and calibration were promoted, and the app picked them up within a
 |---|---|---|---|
 | `lint (ruff)` | Python linting for all services, with the rules in [ruff.toml](cfb-predictor/ruff.toml) | | |
 | `orchestrator` | Every endpoint, the betting math, Kelly stakes, grading, storage, the access code, the subscriber proxy and the API documentation contract | 64 | 80% |
-| `etl_worker` | CFBD retries, the stats file, retrieval documents, the weekly slate and odds | 29 | 83% |
+| `etl_worker` | CFBD retries, the stats file, retrieval documents, the weekly slate (bowls and playoff included) and odds | 35 | 83% |
 | `regression_service` | Model loading, predictions and reproducible simulations | 8 | 78% |
 | `model_training` | Data validation, training, the backtest, calibration, champion vs. challenger, promotion and the pipeline definition | 44 | 89% |
 | `gke_deployment` | The Pulumi program against Pulumi's mocks: service names, secrets, autoscalers, the single public address, health-check timeouts | 3 | 99% |
-| `frontend` | ESLint, the type check, every screen and component (including the subscriber tabs), and the production build | 122 | 98% |
+| `frontend` | ESLint, the type check, every screen and component (including the subscriber tabs), and the production build | 124 | 98% |
 | `end-to-end (Playwright)` | A real browser runs the weekly flow against the real frontend and orchestrator | 1 | |
 
-**271 tests in all**, and every suite must keep at least **70%** line coverage or the job fails. External services (College Football Data, Anthropic, Google Cloud, W&B) are replaced with fakes, so CI needs no secrets. [testing.md](cfb-predictor/docs/testing.md) describes what each suite covers and how to run every check by hand.
+**279 tests in all**, and every suite must keep at least **70%** line coverage or the job fails. External services (College Football Data, Anthropic, Google Cloud, W&B) are replaced with fakes, so CI needs no secrets. [testing.md](cfb-predictor/docs/testing.md) describes what each suite covers and how to run every check by hand.
 
 ## 8. Market Intelligence
 

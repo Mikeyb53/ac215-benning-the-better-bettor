@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import cloud_logging
 import etl                              # your existing scraping code
 from documents import build_documents
-from odds import all_kicked_off, current_week, fetch_odds, fetch_slate
+from odds import POSTSEASON_BASE, all_kicked_off, current_week, fetch_odds, fetch_slate
 
 
 MANIFEST_PATH = os.getenv("DATA_MANIFEST_PATH", "/app/data/data_manifest.jsonl")
@@ -141,17 +141,23 @@ def odds(home: str, away: str, season: int = 2026):
 def slate(season: int = 2026, week: int | None = None):
     """FBS-vs-FBS games and lines for one week; defaults to the upcoming week. Once every game of
     the current week has kicked off (the weekend before CFBD's week window closes), the default
-    moves on to the next week, if it has games."""
+    moves on to the next week, if it has games; after the last regular week, that's the first
+    postseason week. Bowl and playoff games are weeks above 20: 21 is the postseason's first
+    seven days, 22 the next seven, and so on."""
     try:
         if week is None:
             week = current_week(season)
             if week is None:
-                raise HTTPException(404, f"No remaining regular-season weeks in {season}")
+                raise HTTPException(404, f"No remaining weeks in {season}")
             games = fetch_slate(season, week)
             if all_kicked_off(games):
-                upcoming = fetch_slate(season, week + 1)
+                following = week + 1
+                upcoming = fetch_slate(season, following)
+                if not upcoming and week < POSTSEASON_BASE:
+                    following = POSTSEASON_BASE + 1
+                    upcoming = fetch_slate(season, following)
                 if upcoming:
-                    week, games = week + 1, upcoming
+                    week, games = following, upcoming
         else:
             games = fetch_slate(season, week)
     except HTTPException:
