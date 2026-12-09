@@ -129,6 +129,10 @@ describe("Bet slip", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-21T16:30:00Z"));     // half an hour before Ohio State's kickoff
     renderSlip();
-    expect(screen.getByRole("note")).toHaveTextContent("Michigan at Ohio State starts within the hour");
+    const notes = screen.getAllByRole("note");
+    expect(notes[0]).toHaveTextContent("Michigan at Ohio State starts within the hour");
+    expect(notes[1]).toHaveTextContent("Paper picks: this tracks the model, it isn’t advice.");
+    expect(screen.getByRole("button", { name: "Lock plan for Week 12" }).compareDocumentPosition(notes[1])
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

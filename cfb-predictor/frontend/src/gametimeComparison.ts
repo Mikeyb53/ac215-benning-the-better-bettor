@@ -9,6 +9,12 @@ function side(value: number | null | undefined): Side | null {
   return value > 0 ? "home" : "away";
 }
 
+export function spreadCoverSide(homeMargin: number | null | undefined, homeSpread: number | null | undefined): Side | null {
+  return typeof homeMargin === "number" && Number.isFinite(homeMargin)
+    && typeof homeSpread === "number" && Number.isFinite(homeSpread)
+    ? side(homeMargin + homeSpread) : null;
+}
+
 function margin(home: number | undefined, away: number | undefined): number | null {
   return typeof home === "number" && Number.isFinite(home) && typeof away === "number" && Number.isFinite(away)
     ? home - away : null;
@@ -34,8 +40,8 @@ export function comparisons(intel: Game | undefined, detail: GamedayDetail | und
   return {
     moneyline: { GI: side(gi), MI: side(mi), BM: bmMoneyline },
     spread: {
-      GI: validLine && gi !== null ? side(gi + line) : null,
-      MI: validLine && mi !== null ? side(mi + line) : null,
+      GI: spreadCoverSide(gi, line),
+      MI: spreadCoverSide(mi, line),
       BM: validLine ? side(-line) : null,
     },
   };

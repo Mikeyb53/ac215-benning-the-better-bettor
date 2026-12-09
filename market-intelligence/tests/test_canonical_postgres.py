@@ -789,6 +789,43 @@ def test_gameplan_save_freeze_ownership_versions_idempotency_concurrency_and_imm
     assert all(r["model_actual"] == "pending" for r in results["payload"]["rows"])
 
 
+def test_gameplan_comparison_snapshot_is_frozen_and_cannot_change_settlement(paper):
+    from fastapi import HTTPException
+    from market_intelligence.gameplan import PreviewRequest
+
+    _, store = paper
+    owner = "snapshot-test@example.com"
+    preview = store.preview(PreviewRequest(team="Plan Away", limit=1), owner)
+    contest_id = next(iter(preview["contests"]))
+    rows = preview["rows"]
+    snapshot = {
+        "contest_id": contest_id,
+        "gi": {"prediction": {"home_points": 28, "away_points": 20},
+               "moneyline": {"kind": "outcomes", "values": {"home": 0.6, "away": 0.4, "push": 0}},
+               "spread": {row["key"]: None for row in rows}},
+        "mi": {"prediction": {"home_points": 17, "away_points": 30},
+               "moneyline": {"kind": "outcomes", "values": {"home": 0.3, "away": 0.7, "push": 0}},
+               "spread": {row["key"]: {"kind": "outcomes", "values": {"home": 0.2, "away": 0.8, "push": 0}} for row in rows}},
+        "mi_as_of": "2026-11-29T18:15:00Z",
+    }
+    request = paper_request(preview, comparison_snapshot=snapshot)
+    plan = store.save(request, owner)
+    saved = plan["payload"]["contests"][contest_id]
+    assert saved["projection"] == preview["contests"][contest_id]["projection"]
+    assert saved["comparison_snapshot"]["mi"]["prediction"] == snapshot["mi"]["prediction"]
+    assert set(saved["comparison_snapshot"]["mi"]["spread"]) == {row["key"] for row in rows}
+    assert plan["payload"]["rows"] == preview["rows"]
+    assert store.save(request, owner)["plan_id"] == plan["plan_id"]
+    assert store.detail(plan["plan_id"], owner, results=True)["payload"]["contests"][contest_id] == saved
+    with pytest.raises(HTTPException) as error:
+        store.save(paper_request(preview, comparison_snapshot={**snapshot, "contest_id": "wrong"}), owner)
+    assert error.value.status_code == 409
+    invalid = {**snapshot, "mi": {**snapshot["mi"], "spread": {"unselected": None}}}
+    with pytest.raises(HTTPException) as error:
+        store.save(paper_request(preview, comparison_snapshot=invalid), owner)
+    assert error.value.status_code == 409
+
+
 def test_gameplan_pg8000_and_authenticated_api_use_real_store(paper):
     import pg8000.dbapi
     from market_intelligence.gameplan import GameplanRepository

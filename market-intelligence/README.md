@@ -749,8 +749,13 @@ API:
   `row_key` and `side` (`home` or `away`). Each selected side is a separate $1
   paper wager, validated against the server-owned snapshot and frozen with its
   own price. Wager picks, outcomes, net and summary fields are separate from
-  the model and baseline fields; older plans remain unchanged. Client
-  forecasts/configuration/odds are forbidden.
+  the model and baseline fields; older plans remain unchanged. An optional
+  `comparison_snapshot` stores bounded, client-supplied GI and MI research
+  scores and probabilities as unverified display metadata for one selected
+  contest and its selected row keys. It is included in the idempotency hash,
+  is separate from the server-owned forecast, and never affects wagers or
+  settlement. Client-provided settlement forecasts, configuration and odds
+  remain forbidden.
 * `GET /api/v1/gameplan/plans?limit=25&offset=0` — creator-scoped pagination;
   optional `name`, timezone-aware `created_from` and `created_to`, and `team`
   (case-insensitive literal substring of a frozen home or away team name).

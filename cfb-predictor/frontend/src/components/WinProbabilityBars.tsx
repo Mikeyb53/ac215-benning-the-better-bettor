@@ -1,10 +1,11 @@
 import type { NodeProbabilities, NodeProbability } from "../comparisonProbabilities";
+import { comparisonLabels } from "../comparisonLabels";
 
 function description(value: NodeProbability, away: string, home: string) {
   if (value.kind === "loading" || value.kind === "unavailable") return value.kind;
   if (value.kind === "partial") {
     const cover = Math.round(value.probability * 100);
-    return `${value.side === "away" ? away : home} covers ${cover}%, not cover ${100 - cover}% (includes possible push)`;
+    return `${value.side === "away" ? away : home} covers ${cover}%, not cover ${100 - cover}% (${value.continuousApproximation ? "continuous approximation; pushes not modeled" : "includes possible push"})`;
   }
   const { values } = value;
   return `${away} ${Math.round(values.away * 100)}%, ${home} ${Math.round(values.home * 100)}%, push ${Math.round(values.push * 100)}%${value.conditionalOnNoPush ? ", conditional on no push" : ""}`;
@@ -18,12 +19,12 @@ function Bar({ label, value, away, home, awayColor, homeColor }: {
       { amount: value.values.push, color: "var(--color-field)" }]
     : value.kind === "partial"
       ? value.side === "away"
-        ? [{ amount: value.probability, color: awayColor }, { amount: 1 - value.probability, color: "var(--color-field)", complement: true }]
-        : [{ amount: 1 - value.probability, color: "var(--color-field)", complement: true }, { amount: value.probability, color: homeColor }]
+        ? [{ amount: value.probability, color: awayColor }, { amount: 1 - value.probability, color: value.continuousApproximation ? homeColor : "var(--color-field)", complement: true }]
+        : [{ amount: 1 - value.probability, color: value.continuousApproximation ? awayColor : "var(--color-field)", complement: true }, { amount: value.probability, color: homeColor }]
       : [];
   let offset = 0;
   return <div className="flex items-center gap-2" role="group" aria-label={`${label}: ${description(value, away, home)}`}>
-    <span className="w-6 shrink-0 text-xs font-bold">{label}</span>
+    <span className="w-12 shrink-0 text-xs font-bold">{label}</span>
     {segments.length ? <svg viewBox="0 0 400 24" preserveAspectRatio="none" className="h-6 min-w-0 flex-1" aria-hidden="true">
       {segments.map((segment, index) => {
         const width = segment.amount * 400;
@@ -51,7 +52,7 @@ export function WinProbabilityBars({ title, away, home, probabilities, awayColor
     value && /^#[\da-f]{6}$/i.test(value) ? value : fallback;
   return <div className="space-y-1" role="group" aria-label={`${title} probabilities`}>
     {(["GI", "MI", "BM"] as const).filter((key) => probabilities[key].kind !== "unavailable")
-      .map((key) => <Bar key={key} label={key} value={probabilities[key]}
+      .map((key) => <Bar key={key} label={comparisonLabels[key]} value={probabilities[key]}
         away={away} home={home} awayColor={color(awayColor, "#a51c30")} homeColor={color(homeColor, "#1d4ed8")} />)}
   </div>;
 }

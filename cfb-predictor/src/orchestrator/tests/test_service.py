@@ -20,6 +20,20 @@ class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
     def test_health(self):
         self.assertEqual(main.health(), {"status": "ok"})
 
+    async def test_team_colors_proxies_the_catalog_and_reports_failure(self):
+        data = {"season": 2026, "teams": {"Ohio State": ["#ba0c2f", "#ffffff"]}}
+        with patch.object(main.clients, "etl_team_colors", new_callable=AsyncMock, return_value=data) as fetch:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
+                response = await client.get("/team-colors", params={"season": 2026})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), data)
+                self.assertEqual((await client.get("/team-colors", params={"season": 1900})).status_code, 422)
+            fetch.assert_awaited_once_with(2026)
+        with patch.object(main.clients, "etl_team_colors", new_callable=AsyncMock, side_effect=httpx.ConnectError("offline")):
+            with self.assertRaises(HTTPException) as error:
+                await main.team_colors(2026)
+            self.assertEqual(error.exception.status_code, 502)
+
     async def test_predict_runs_vector_store_calls_off_the_event_loop(self):
         on_loop_thread = []     # the test's event loop runs on the main thread
 

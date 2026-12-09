@@ -83,6 +83,72 @@ class WagerSelection(BaseModel):
     side: Literal["home", "away"]
 
 
+class SnapshotOutcomes(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    home: float = Field(ge=0, le=1, allow_inf_nan=False)
+    away: float = Field(ge=0, le=1, allow_inf_nan=False)
+    push: float = Field(ge=0, le=1, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def total(self):
+        if abs(self.home + self.away + self.push - 1) >= 0.001:
+            raise ValueError("outcome probabilities must sum to one")
+        return self
+
+
+class SnapshotProbability(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["outcomes", "partial"]
+    values: SnapshotOutcomes | None = None
+    conditionalOnNoPush: bool | None = None
+    side: Literal["home", "away"] | None = None
+    probability: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    continuousApproximation: bool | None = None
+
+    @model_validator(mode="after")
+    def shape(self):
+        if self.kind == "outcomes":
+            valid = self.values is not None and self.side is None and self.probability is None and self.continuousApproximation is None
+        else:
+            valid = self.values is None and self.side is not None and self.probability is not None and self.conditionalOnNoPush is None
+        if not valid:
+            raise ValueError("invalid probability shape")
+        return self
+
+
+class SnapshotPrediction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    home_points: float = Field(ge=0, le=1000, allow_inf_nan=False)
+    away_points: float = Field(ge=0, le=1000, allow_inf_nan=False)
+
+
+class SnapshotSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    prediction: SnapshotPrediction | None
+    moneyline: SnapshotProbability | None
+    spread: dict[str, SnapshotProbability | None] = Field(max_length=2000)
+
+    @model_validator(mode="after")
+    def projection_required(self):
+        if self.prediction is None and (self.moneyline is not None or any(self.spread.values())):
+            raise ValueError("probabilities require a matching projection")
+        return self
+
+
+class ComparisonSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    contest_id: str = Field(min_length=1, max_length=128)
+    gi: SnapshotSource
+    mi: SnapshotSource
+    mi_as_of: datetime | None
+
+    @model_validator(mode="after")
+    def timezone_required(self):
+        if self.mi_as_of is not None and self.mi_as_of.utcoffset() is None:
+            raise ValueError("MI timestamp requires a timezone")
+        return self
+
+
 class SaveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     preview_id: UUID
@@ -92,6 +158,7 @@ class SaveRequest(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=128)
     confirm_all_snapshots: bool = False
     parent_plan_id: UUID | None = None
+    comparison_snapshot: ComparisonSnapshot | None = None
 
     @model_validator(mode="after")
     def unique(self):
@@ -368,6 +435,8 @@ class GameplanRepository:
 
     def save(self, request: SaveRequest, creator: str):
         body = request.model_dump(mode="json")
+        if body["comparison_snapshot"] is None:
+            body.pop("comparison_snapshot")
         body["row_keys"] = sorted(body["row_keys"])
         if body["selections"]:
             body["selections"] = sorted(body["selections"], key=lambda item: (item["row_key"], item["side"]))
@@ -397,6 +466,13 @@ class GameplanRepository:
                 rows = [r for r in payload["rows"] if r["key"] in selected]
                 if len(rows) != len(selected) or any(r["model_pick"] is None for r in rows):
                     conflict("Unknown or unavailable selections; no-wager rows cannot be saved.")
+            if request.comparison_snapshot:
+                snapshot = request.comparison_snapshot
+                if {row["canonical_contest_id"] for row in rows} != {snapshot.contest_id}:
+                    conflict("Comparison snapshot must belong to the selected contest.")
+                row_keys = {row["key"] for row in rows}
+                if not set(snapshot.gi.spread).issubset(row_keys) or not set(snapshot.mi.spread).issubset(row_keys):
+                    conflict("Comparison snapshot contains unselected quotes.")
             if payload["filters"]["snapshot_mode"] == "all" and not request.confirm_all_snapshots:
                 conflict("Explicit confirmation required: every snapshot repeats the $1 exposure.")
             if request.parent_plan_id:
@@ -407,6 +483,11 @@ class GameplanRepository:
             # Prevent ingestion/mapping/quote changes between revalidation and insert.
             c.execute("SELECT market_intel.gameplan_lock_sources()")
             contests = {k: v for k, v in payload["contests"].items() if any(r["canonical_contest_id"] == k for r in rows)}
+            if request.comparison_snapshot:
+                contests[request.comparison_snapshot.contest_id] = {
+                    **contests[request.comparison_snapshot.contest_id],
+                    "comparison_snapshot": request.comparison_snapshot.model_dump(mode="json", exclude_none=True),
+                }
             c.execute("SELECT * FROM market_intel.canonical_contests WHERE canonical_contest_id=ANY(%s)", (list(contests),))
             current_contests = {r["canonical_contest_id"]: r for r in self.rows(c)}
             for key, contest in contests.items():

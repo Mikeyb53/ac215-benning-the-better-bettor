@@ -52,8 +52,6 @@ export function ThisWeek() {
 
   return (
     <>
-      {status?.paper_mode && <PaperBanner uncalibrated={status.uncalibrated} />}
-
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1.5">
           <span className="text-sm font-semibold text-crimson">Gameintel · College football</span>
@@ -131,6 +129,7 @@ export function ThisWeek() {
               ))}
             </div>
           )}
+          {status?.paper_mode && <PaperBanner uncalibrated={status.uncalibrated} />}
         </>
       )}
     </>

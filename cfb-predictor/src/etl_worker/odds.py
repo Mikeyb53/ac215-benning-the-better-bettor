@@ -100,7 +100,7 @@ HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _team_colors: dict[int, dict[str, list[str]]] = {}     # season -> {school: [primary, alternate]}
 
 
-def team_colors(season: int) -> dict[str, list[str]]:
+def team_colors(season: int, *, strict: bool = False) -> dict[str, list[str]]:
     """Each FBS team's [primary, alternate] colors (#rrggbb) from CFBD, for the helmets on the web
     page. Fetched once per season. Purely cosmetic, so a failed lookup returns {} (and is retried
     next time) rather than failing the slate."""
@@ -109,6 +109,8 @@ def team_colors(season: int) -> dict[str, list[str]]:
             teams = _get("/teams/fbs", year=season)
         except Exception as e:      # CFBD down, a bad key, an unexpected reply
             log.warning("team colors unavailable for %s: %s", season, e)
+            if strict:
+                raise
             return {}
         colors = {}
         for t in teams:
@@ -116,7 +118,12 @@ def team_colors(season: int) -> dict[str, list[str]]:
             if t.get("school") and isinstance(primary, str) and HEX_COLOR.match(primary):
                 ok_alt = isinstance(alternate, str) and HEX_COLOR.match(alternate)
                 colors[t["school"]] = [primary.lower(), (alternate if ok_alt else primary).lower()]
+        if strict and not colors:
+            raise ValueError("CFBD returned no usable team colors")
         _team_colors[season] = colors
+    if strict and not _team_colors[season]:
+        del _team_colors[season]
+        raise ValueError("CFBD returned no usable team colors")
     return _team_colors[season]
 
 

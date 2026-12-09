@@ -49,6 +49,10 @@ describe("This Week", () => {
       .toHaveTextContent("Probabilities and EV are experimental, not validated estimates");
     expect(screen.getByText(/Legacy model with uncalibrated default settings/))
       .toHaveTextContent("Paper tracking only, not advice");
+    const note = screen.getByRole("note");
+    expect(screen.getByRole("heading", { name: "Week 12 best bets" }).compareDocumentPosition(note)
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(note).toHaveClass("text-xs");
   });
 
   it("shows loading cards, then the week's games with bets first", async () => {

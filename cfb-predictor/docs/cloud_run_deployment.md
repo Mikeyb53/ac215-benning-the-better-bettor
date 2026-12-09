@@ -3,6 +3,189 @@
 The app runs serverless on Cloud Run: four services that scale to zero, so the VM can stay off.
 `docker compose` remains the way to run it locally.
 
+## Gamehut unavailable quote notice: 2026-12-01
+
+Frontend revision `bettor-web-00070-qof` receives 100% of traffic; rollback is
+`bettor-web-00068-tud`. No backend services were redeployed. Cloud Build
+`ab5f4f11-9d25-4cd0-8772-60cb1c8db9aa` produced image digest
+`sha256:a98b19eee5e3420d4d66efce64c7637abcc251ccc9e9e7e7fa72a44c141b7e93`.
+Gamehut uses saved quotes without a notice on 404, 503 or an empty quote list;
+other errors remain visible. All 151 frontend tests, lint and build passed.
+Staged and production routes and status returned 200; their JavaScript matched
+the local build. Signed-in production views were not verified end-to-end.
+Cloud Build reported 16 npm vulnerabilities (11 moderate, 2 high, 3 critical),
+with production impact unassessed.
+
+## Gamehut spread-cover agreement: 2026-12-01
+
+Frontend revision `bettor-web-00068-tud` receives 100% of traffic; rollback is
+`bettor-web-00066-keq`. No backend services were redeployed. Cloud Build
+`a3a5f4b2-c860-46ea-a2bc-78ba68cb2f79` produced image digest
+`sha256:0c1c394eb04df1dfeb7eb579f2c6f7dcc35d5b02ea3e7536a431c817d2d232d5`.
+Reima's spread node uses the final covering side for the selected line, with no
+result agreement on pushes or missing lines. All 148 frontend tests, lint and
+build passed. Staged and live routes and status returned 200, and JavaScript
+matched the local build. Signed-in production views were not verified end-to-end.
+Cloud Build reported 16 npm vulnerabilities (11 moderate, 2 high, 3 critical),
+with production impact unassessed.
+
+## Pavlos participant rename: 2026-12-01
+
+Frontend revision `bettor-web-00066-keq` receives 100% of traffic; rollback is
+`bettor-web-00064-yow`. No backend services were redeployed. Cloud Build
+`d5613ccc-9c63-4df7-ab66-65fc12e28d19` produced image digest
+`sha256:ebba9685b7efb6119a4dc2892f3124606d3cea6d60343674a578938c115189c4`.
+All 144 frontend tests, lint and build passed. Staged and live routes and status
+returned 200, and JavaScript matched the local build. Signed-in production views
+were not verified end-to-end. Cloud Build reported 16 npm vulnerabilities (11
+moderate, 2 high, 3 critical), production impact unassessed.
+
+## Comparison participant names and card notes: 2026-12-01
+
+Frontend revision `bettor-web-00064-yow` receives 100% of traffic; rollback is
+`bettor-web-00062-cim`. No backend services were redeployed. Cloud Build
+`bb56733e-2c63-4e3a-bb51-bc5141339923` produced image digest
+`sha256:36d0cb34421a8ccd17ea057cb797e4222f257312c7394e87dca76b1231c9596a`.
+
+Comparison views use Mike, Liwei, Delzy and Reima, with their meanings in page
+notes. Requested warnings were moved outside game cards. All 144 frontend tests,
+lint and build passed; staged and production JavaScript matched the local build,
+and frontend routes and status returned 200. Signed-in production views were not
+verified end-to-end. Cloud Build reported 16 npm vulnerabilities (11 moderate,
+2 high, 3 critical), with production impact unassessed, and a bundle-size warning.
+
+## Gameplan comparison snapshots and Gamehut MI: 2026-12-01
+
+Backend `market-intel-00031-cut` and frontend `bettor-web-00062-cim` each
+receive 100% of traffic. Roll back the frontend to `bettor-web-00060-dac`
+before the backend to `market-intel-00029-ruw`; the new frontend requires the
+new save contract. The orchestrator was not redeployed.
+
+Cloud Builds `edcb4b89-d123-45dc-b22d-511cffaa1054` and
+`2c927f20-38e1-47bb-be73-135c974e1b51` produced image digests
+`sha256:b97c61b57d1cf32db74598819b09d0e136ab07090a4c3e335e459a3758b69fb7`
+and `sha256:1c76e3135354bb623e96f439521dd2cce5c50283c68d17c85d5d322b585a9b7f`,
+respectively. Runtime specifications matched the preceding revisions apart from
+the images.
+
+Gameplan saves available GI and MI comparison values separately from the
+server-owned settlement forecast; Gamehut shows saved MI values and omits GI.
+All 143 frontend tests, lint, build, 28 backend tests and two disposable
+PostgreSQL integration tests passed. Staged and live JavaScript matched,
+frontend routes and APIs returned 200, backend health and save schema passed,
+and unauthenticated plan access returned 401/no-store. Signed-in production
+save and results were not verified end-to-end. Frontend Cloud Build reported
+16 npm vulnerabilities (11 moderate, 2 high, 3 critical), production impact
+unassessed, and a bundle-size warning.
+
+## Gamehut shortest-name fallback: 2026-12-01
+
+Frontend revision `bettor-web-00060-dac` receives 100% of traffic; rollback is
+`bettor-web-00058-nah`. No backend services were redeployed. Cloud Build
+`c74a8427-5e48-4bbf-9006-b189b4eb4e71` produced image digest
+`sha256:55db64ef2167e7ea2b19ca108f8a93129026d769ef3dcd09384e5cd365e5eb75`.
+The runtime specification matched the previous revision apart from the image.
+
+If a later name word eliminates all catalog matches, Gamehut uses the shortest
+name from the preceding candidate list, breaking ties in catalog order. The 50
+targeted frontend tests, lint and build passed. Staged and live JavaScript
+matched, and frontend routes, status and the team-color catalog returned 200.
+Signed-in production cards were not verified end-to-end. Cloud Build reported
+16 npm vulnerabilities (11 moderate, 2 high, 3 critical), production impact
+unassessed, and a bundle-size warning.
+
+## Gamehut progressive team matching: 2026-12-01
+
+Frontend revision `bettor-web-00058-nah` receives 100% of traffic; rollback is
+`bettor-web-00056-zin`. No backend services were redeployed. Cloud Build
+`921fdb5d-1985-44f2-8260-560ce4237ce3` produced image digest
+`sha256:03044f5de171028f8d270396af785cbba73f4615ac4de4b00ac59163537e8b6c`.
+The runtime specification matched the previous revision apart from the image.
+
+Gamehut now narrows catalog matches one word at a time until one candidate
+remains; missing and ambiguous matches stay neutral. The 48 targeted frontend
+tests, lint and build passed. Staged and live JavaScript matched, and frontend
+routes, status and the team-color catalog returned 200. Signed-in production
+cards were not verified end-to-end. Cloud Build reported 16 npm vulnerabilities
+(11 moderate, 2 high, 3 critical), production impact unassessed, and a
+bundle-size warning.
+
+## Gamehut team helmet colors: 2026-11-30
+
+The ETL, orchestrator and frontend revisions `bettor-etl-00002-laf`,
+`bettor-orchestrator-00009-zuj` and `bettor-web-00056-zin` each receive 100%
+of traffic. Roll back in reverse dependency order: frontend to
+`bettor-web-00054-vib`, orchestrator to `bettor-orchestrator-00007-til`, then
+ETL to `bettor-etl-00001-ppg`. Market Intelligence was not redeployed.
+
+Cloud Builds `60cb4544-93ee-4bf4-801b-c7f442291a51`,
+`f7351e7a-6499-4d8a-a3d6-382c89806959` and
+`952ed7de-c2b3-4975-88a2-fcdb0c842ea4` produced image digests
+`sha256:f09d2891504b2cfafba02f17d60ee3b65904512a7c2340b5c01baed2ac6ee825`,
+`sha256:3eac0c68a34d62334f160a63250dbcf2ad37e7f2f903fbfbc4bb3ccda49b9fa4` and
+`sha256:1d338f7c95b24e14fb570abfe9c0a4456201dc0684c9abde735ce7d43487d889`,
+respectively. Runtime specifications matched the prior revisions except for images.
+
+Saved Gamehut teams use uniquely matched FBS primary and alternate colors.
+All 136 frontend tests, lint, build and targeted service tests passed. The live
+catalog returned 138 teams, staged and live JavaScript matched, routes and status
+returned 200, and unauthenticated plan access returned 401/no-store. Signed-in
+production cards were not verified end-to-end. Cloud Build reported 15 npm
+vulnerabilities (11 moderate, 2 high, 2 critical), production impact unassessed,
+and a bundle-size warning.
+
+## Gameplan GI spread estimate: 2026-11-30
+
+Frontend `bettor-web-00054-vib` receives 100% of traffic; rollback is
+`bettor-web-00052-gos`. The backend remains `market-intel-00029-ruw`; the
+orchestrator was not redeployed. Cloud Build
+`d4539113-88e6-463a-b6e1-f0403283df7a` produced image digest
+`sha256:442ad037a54544c479d1d608518e03f212c0d9cb0c71ad8c31edda40109d9599`.
+Runtime configuration matched the previous revision apart from the image.
+
+Gameplan now uses the Gametime GI spread calculation for the selected bookmaker
+and displays its complement in the opponent's color. All 131 frontend tests,
+lint, and build passed. Staged and live JavaScript matched, routes and status
+returned 200, and unauthenticated plan access returned 401/no-store. Signed-in
+production behavior was not verified end-to-end. Cloud Build reported 15 npm
+vulnerabilities (11 moderate, 2 high, 2 critical), with production impact
+unassessed, and a bundle-size warning.
+
+## Gametime GI spread colors: 2026-11-30
+
+Frontend `bettor-web-00052-gos` receives 100% of traffic; rollback is
+`bettor-web-00050-nem`. The backend remains `market-intel-00029-ruw`; the
+orchestrator was not redeployed. Cloud Build
+`359a0fa8-b302-4ea9-92a9-0f33313c6d06` produced image digest
+`sha256:08b0c63c21799f19d4089b4c54230331a0bfe153f714ce52649fd410aea95a49`.
+Runtime configuration matched the previous revision apart from the image.
+
+The approximate GI spread complement now uses the opponent's color in compact
+and expanded Gametime cards; the footnote retains the push caveat. The 46
+targeted frontend tests, lint, and build passed. Staged and live JavaScript
+matched, routes and status returned 200, and unauthenticated plan access returned
+401/no-store. Signed-in production behavior was not verified end-to-end.
+Cloud Build reported 15 npm vulnerabilities (11 moderate, 2 high, 2 critical),
+with production impact unassessed, and a bundle-size warning.
+
+## Gametime selected-book GI spread: 2026-11-30
+
+Frontend `bettor-web-00050-nem` receives 100% of traffic; rollback is
+`bettor-web-00048-quh`. The backend remains `market-intel-00029-ruw`; the
+orchestrator was not redeployed. Cloud Build
+`fd3bd139-a969-46c4-846c-ecfeb70bb55c` produced image digest
+`sha256:1102cf2b7329a60052b7aa422d47e1cc447515bc34f68b85db1ce8497f0d2eb7`.
+The runtime specification matched the previous revision apart from the image.
+
+Gametime recalculates GI's approximate spread probability for the selected
+bookmaker's line, blending GI with the bookmaker's no-vig prices. Previously
+pending footnote changes were also deployed. All 124 frontend tests, lint, and
+build passed. Staged and live JavaScript matched, routes and status returned 200,
+and unauthenticated plan access returned 401/no-store. Signed-in production
+behavior was not verified end-to-end. Cloud Build reported 15 npm vulnerabilities
+(11 moderate, 2 high, 2 critical), with production impact unassessed, and a
+bundle-size warning.
+
 ## Gamehut inline plans and team search: 2026-11-30
 
 Frontend `bettor-web-00048-quh` and backend `market-intel-00029-ruw` each receive

@@ -1,15 +1,16 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { comparisonProbabilities } from "../comparisonProbabilities";
-import { comparisons, type Side } from "../gametimeComparison";
+import { comparisonProbabilities, outcomes } from "../comparisonProbabilities";
+import { comparisons, spreadCoverSide, type Side } from "../gametimeComparison";
 import { localDay, localTime } from "../localKickoff";
 import {
-  SubscriberAccessError, subscriberRequest, type GamedayDetail, type Plan, type Quote, type ScenarioRow,
+  SubscriberAccessError, SubscriberRequestError, subscriberRequest, type GamedayDetail, type Plan, type Quote, type ScenarioRow,
 } from "../subscriberApi";
 import { useSubscriberSession } from "../useSubscriberSession";
 import { Agreement, CompactAgreement } from "./Agreement";
 import { ContestHeading } from "./ContestHeading";
+import { matchTeamColors, type TeamColors } from "../teamColors";
 
-type QuoteState = { status: "loading" } | { status: "error"; message: string } |
+type QuoteState = { status: "loading" } | { status: "unavailable" } | { status: "error"; message: string } |
   { status: "ready"; quotes: Quote[] };
 type Choice = { id: string; quote: Quote; source: "Current" | "Saved" };
 
@@ -33,6 +34,11 @@ function quoteTime(quote: Quote) {
 
 function quoteDate(quote: Quote) {
   const timestamp = quoteTime(quote);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString() : "time unavailable";
+}
+
+function snapshotDate(value: string) {
+  const timestamp = Date.parse(value);
   return Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString() : "time unavailable";
 }
 
@@ -68,7 +74,7 @@ function selections(rows: ScenarioRow[], current: Quote[]): Choice[] {
   return [...live.sort(latest), ...[...frozen.values()].sort(latest)];
 }
 
-export function GamehutResults({ plan, search = "" }: { plan: Plan; search?: string }) {
+export function GamehutResults({ plan, search = "", teamColors }: { plan: Plan; search?: string; teamColors?: TeamColors }) {
   const { session, signOut } = useSubscriberSession();
   const instanceId = useId();
   const contests = useMemo(() => Object.entries(plan.payload.contests), [plan]);
@@ -107,6 +113,11 @@ export function GamehutResults({ plan, search = "" }: { plan: Plan; search?: str
           if (active) setStates((all) => ({ ...all, [id]: { status: "ready", quotes: detail.quotes } }));
         } catch (error) {
           if (!active || (error instanceof DOMException && error.name === "AbortError")) continue;
+          if (error instanceof SubscriberRequestError && (error.status === 404 || error.status === 503)) {
+            if (error.status === 503) console.warn("Gamehut current quote lookup unavailable:", error.message);
+            setStates((all) => ({ ...all, [id]: { status: "unavailable" } }));
+            continue;
+          }
           if (error instanceof SubscriberAccessError) signOut();
           setStates((all) => ({ ...all, [id]: { status: "error", message: error instanceof Error ? error.message : "Current quotes unavailable." } }));
         }
@@ -137,14 +148,17 @@ export function GamehutResults({ plan, search = "" }: { plan: Plan; search?: str
     {[...groups].map(([day, games]) => <section key={day} className="grid gap-4">
     <h3 className="m-0 text-xl font-bold">{day}</h3>
     {games.map(([id, contest]) => {
-      const { game, projection } = contest;
+      const { game, projection, comparison_snapshot: snapshot } = contest;
+      const awayColors = teamColors && matchTeamColors(game.away_team, teamColors);
+      const homeColors = teamColors && matchTeamColors(game.home_team, teamColors);
       const rows = plan.payload.rows.filter((row) => row.canonical_contest_id === id);
       const state = states[id];
       const options = selections(rows, state?.status === "ready" ? state.quotes : []);
       const choice = options.find((item) => item.id === chosen[id]) ?? options[0];
-      const forecast = projection?.forecast;
+      const researchPrediction = snapshot?.mi?.prediction;
+      const forecast = researchPrediction ?? projection?.forecast;
       const prediction = forecast && finite(forecast.home_points) && finite(forecast.away_points)
-        ? forecast : null;
+        ? { ...forecast, home_margin: forecast.home_points - forecast.away_points } : null;
       const detail: GamedayDetail | undefined = prediction ? {
         game, as_of: "", forecast: { status: "available", prediction }, quotes: [], warnings: [],
       } : undefined;
@@ -155,17 +169,23 @@ export function GamehutResults({ plan, search = "" }: { plan: Plan; search?: str
       const winner: Side | null = final && final.home !== final.away ? (final.home > final.away ? "home" : "away") : null;
       const resultLabel = final ? (winner ? undefined : "Tie") : "Unavailable";
       const mlResult = { pick: winner, values: [final ? pair(final.away, final.home) : "Final unavailable"], label: resultLabel };
-      const spreadResult = { pick: winner, values: final ? spread(final.away, final.home) : ["Final unavailable"], label: resultLabel };
       const quote = choice?.quote;
+      const cover = final ? spreadCoverSide(final.home - final.away, quote?.home_spread) : null;
+      const spreadLabel = !final ? "Unavailable" : !finite(quote?.home_spread) ? "Line unavailable" : cover ? undefined : "Push";
+      const spreadResult = { pick: cover, values: final ? spread(final.away, final.home) : ["Final unavailable"], label: spreadLabel };
       const probabilities = comparisonProbabilities(undefined, undefined, quote, false, false);
-      // Current research estimates are not part of the frozen forecast.
-      probabilities.moneyline.MI = { kind: "unavailable" };
-      probabilities.spread.MI = { kind: "unavailable" };
+      const savedRow = quote && rows.find((row) => row.quote.bookmaker_key === quote.bookmaker_key
+        && row.quote.snapshot_timestamp === quote.snapshot_timestamp
+        && row.quote.snapshot_id === quote.snapshot_id);
+      const savedMoneyline = researchPrediction && snapshot?.mi?.moneyline;
+      const savedSpread = researchPrediction && savedRow && snapshot?.mi?.spread?.[savedRow.key];
+      probabilities.moneyline.MI = savedMoneyline?.kind === "outcomes" ? outcomes(savedMoneyline.values) : { kind: "unavailable" };
+      probabilities.spread.MI = savedSpread?.kind === "outcomes" ? outcomes(savedSpread.values) : { kind: "unavailable" };
       const isOpen = open[id] ?? false;
       const cardId = `gamehut-card-details-${instanceId}-${encodeURIComponent(id)}`;
       return <article key={id} className="rounded-2xl border border-line bg-card p-5 shadow-sm" aria-label={`${game.away_team} at ${game.home_team}`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <h4 className="m-0 flex min-w-0 flex-1 flex-wrap items-center gap-2 text-lg font-bold"><ContestHeading game={game} /></h4>
+          <h4 className="m-0 flex min-w-0 flex-1 flex-wrap items-center gap-2 text-lg font-bold"><ContestHeading game={game} awayColors={awayColors} homeColors={homeColors} /></h4>
           <button type="button" className="flex h-10 w-10 items-center justify-center rounded-lg border border-field text-ink hover:bg-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-crimson"
             aria-label={`${isOpen ? "Collapse" : "Expand"} ${game.away_team} at ${game.home_team}`}
             title={isOpen ? "Collapse game" : "Expand game"} aria-expanded={isOpen} aria-controls={cardId}
@@ -176,16 +196,17 @@ export function GamehutResults({ plan, search = "" }: { plan: Plan; search?: str
           </button>
         </div>
         <p className="mt-1 text-sm text-muted">Kickoff: <time dateTime={game.commence_time}>{localTime(game.commence_time)}</time></p>
+        <p className="text-xs text-muted">{researchPrediction
+          ? `Liwei comparison: saved research projection${snapshot?.mi_as_of ? ` as of ${snapshotDate(snapshot.mi_as_of)}` : ""}.`
+          : "Liwei comparison: saved paper-plan projection."}</p>
         {!isOpen && <div className="mt-3 grid gap-2 sm:grid-cols-2" role="group" aria-label="Compact odds comparisons">
           <CompactAgreement title="Moneyline" picks={picks.moneyline} home={game.home_team} away={game.away_team}
-            statuses={{ GI: "Not saved" }} probabilities={probabilities.moneyline} result={mlResult} animate={animate} />
+            statuses={{}} probabilities={probabilities.moneyline} result={mlResult} animate={animate} awayColors={awayColors} homeColors={homeColors} hideGi hideUnavailable />
           <CompactAgreement title="Spread" picks={picks.spread} home={game.home_team} away={game.away_team}
-            statuses={{ GI: "Not saved" }} probabilities={probabilities.spread} result={spreadResult} animate={animate} />
+            statuses={{}} probabilities={probabilities.spread} result={spreadResult} animate={animate} awayColors={awayColors} homeColors={homeColors} hideGi hideUnavailable />
         </div>}
-        {conflictingFinals && <p className="text-sm text-warn">Conflicting verified final scores; GR is unavailable.</p>}
+        {conflictingFinals && <p className="text-sm text-warn">Conflicting verified final scores; Reima is unavailable.</p>}
         {state?.status === "loading" && <p role="status" className="text-sm text-muted">Loading current bookmaker quotes…</p>}
-        {state?.status === "error" && <p className="text-sm text-warn">Current quotes unavailable: {state.message} Saved quotes remain available.</p>}
-        {state?.status === "ready" && !state.quotes.length && <p className="text-sm text-muted">No current bookmaker quotes; saved quotes remain available.</p>}
         <div id={cardId} hidden={!isOpen}>
         {isOpen && <>
         {options.length > 0 && <label className="block text-sm">Comparison bookmakers
@@ -197,12 +218,12 @@ export function GamehutResults({ plan, search = "" }: { plan: Plan; search?: str
           </select>
         </label>}
         <div className="mt-2 grid gap-2 md:grid-cols-2">
-          <Agreement title="Moneyline" picks={picks.moneyline} home={game.home_team} away={game.away_team} giUnavailable result={mlResult}
-            probabilities={probabilities.moneyline} animate={animate}
+          <Agreement title="Moneyline" picks={picks.moneyline} home={game.home_team} away={game.away_team} hideGi hideUnavailable result={mlResult}
+            probabilities={probabilities.moneyline} animate={animate} awayColors={awayColors} homeColors={homeColors}
             values={{ GI: ["Not saved"], MI: [prediction ? pair(prediction.away_points, prediction.home_points) : "Not saved"],
               BM: [quote ? `${number(quote.away_h2h_price, true)} / ${number(quote.home_h2h_price, true)}` : "Unavailable"] }} />
-          <Agreement title="Spread" picks={picks.spread} home={game.home_team} away={game.away_team} giUnavailable result={spreadResult}
-            probabilities={probabilities.spread} animate={animate}
+          <Agreement title="Spread" picks={picks.spread} home={game.home_team} away={game.away_team} hideGi hideUnavailable result={spreadResult}
+            probabilities={probabilities.spread} animate={animate} awayColors={awayColors} homeColors={homeColors}
             values={{ GI: ["Not saved"], MI: prediction ? spread(prediction.away_points, prediction.home_points) : ["Not saved"],
               BM: quote ? [`${number(quote.away_spread, true)} (${number(quote.away_spread_price, true)}) /`,
                 `${number(quote.home_spread, true)} (${number(quote.home_spread_price, true)})`] : ["Unavailable"] }} />
@@ -248,6 +269,11 @@ export function GamehutResults({ plan, search = "" }: { plan: Plan; search?: str
     })}
     </section>)}
     </div>
-    {visible.length > 0 && <p className="text-xs text-muted">GR shows the outright winner, not the spread-covering side. Bookmaker spread probabilities are conditional on no push.</p>}
+    {visible.some(([id]) => states[id]?.status === "error") && <section aria-label={`Current quote issues for ${plan.name}`} className="text-xs text-warn">
+      {visible.map(([id, { game }]) => {
+        const state = states[id];
+        return state?.status === "error" && <p key={id}>{game.away_team} at {game.home_team}: Current quotes unavailable: {state.message} Saved quotes remain available.</p>;
+      })}
+    </section>}
   </>;
 }

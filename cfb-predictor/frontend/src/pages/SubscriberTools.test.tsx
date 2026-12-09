@@ -71,19 +71,23 @@ it.each([
 });
 
 it("loads subscriber Gameday and links a contest into Gameplan", async () => {
+  const currentAnalysis = { ...analysis, quotes: [
+    { ...analysis.quotes[0], home_spread_price: -110, away_spread_price: 100 },
+    analysis.quotes[1],
+  ] };
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
-    if (url === "/api/status") return new Response(JSON.stringify({ access_code_required: false, paper_mode: true }));
+    if (url === "/api/status") return new Response(JSON.stringify({ access_code_required: false, paper_mode: true, uncalibrated: true, settings: { model_weight: 0.5 } }));
     if (url === "/api/week") return new Response(JSON.stringify({ week: 13, games: [{
       home_team: "Home U", away_team: "Away U", start_date: game.commence_time,
       predicted_score: { "Home U": 27, "Away U": 19 },
       home_colors: ["#ba0c2f", "#ffffff"], away_colors: ["#00274c", "#ffffff"],
-      betting_analysis: { model_home_win_prob: 0.64, spread: { home_spread: -3, pick: "Home U", cover_prob: 0.58 } },
+      betting_analysis: { model_home_win_prob: 0.64, margin_sd: 15, spread: { home_spread: -2.5, pick: "Home U", cover_prob: 0.58 } },
     }] }));
     if (url.includes("odds-history")) return new Response(JSON.stringify({
-      items: analysis.quotes, as_of: "2026-11-26T12:10:00Z", next_offset: null, truncated: false,
+      items: currentAnalysis.quotes, as_of: "2026-11-26T12:10:00Z", next_offset: null, truncated: false,
     }));
     expect(options?.cache).toBe("no-store");
-    return new Response(JSON.stringify(url.includes("?") ? { items: [game] } : analysis));
+    return new Response(JSON.stringify(url.includes("?") ? { items: [game] } : currentAnalysis));
   });
   vi.stubGlobal("fetch", fetcher);
   renderTools("/gameday");
@@ -97,12 +101,18 @@ it("loads subscriber Gameday and links a contest into Gameplan", async () => {
   const compact = within(card).getByRole("group", { name: "Compact odds comparisons" });
   expect(within(compact).getByRole("region", { name: "Moneyline compact comparison" })).toBeVisible();
   expect(within(compact).getByRole("region", { name: "Spread compact comparison" })).toBeVisible();
+  await waitFor(() => expect(within(compact).getByRole("img", { name: /Spread/ }))
+    .toHaveAccessibleDescription(/Mike: Home U, Home U covers 58%, not cover 42% \(continuous approximation; pushes not modeled\)/));
   await userEvent.click(within(actions).getByRole("button", { name: "Expand Away U at Home U" }));
   expect(within(card).queryByRole("group", { name: "Compact odds comparisons" })).not.toBeInTheDocument();
-  expect(within(card).queryByText(/GI = Gameintel · MI = Market Intelligence/)).not.toBeInTheDocument();
+  expect(within(card).queryByText(/Mike - Game Intelligence/)).not.toBeInTheDocument();
   const notes = screen.getByRole("region", { name: "Gametime notes" });
-  expect(within(notes).getByText(/GI = Gameintel · MI = Market Intelligence/)).toBeInTheDocument();
-  expect(within(notes).getByText(/inferred not-cover probability/)).toBeInTheDocument();
+  expect(notes).toHaveTextContent("Odds are observed pregame snapshots, not executable prices.");
+  expect(notes).toHaveTextContent("Gameintel is uncalibrated and experimental.");
+  expect(card.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByText("About Gameintel matches")).not.toBeInTheDocument();
+  expect(notes).toHaveTextContent("Mike - Game Intelligence · Liwei - Market Intelligence · Pavlos - Bookmaker · Reima - Game Result");
+  expect(within(notes).getByText(/continuous outcomes and does not model pushes/)).toBeInTheDocument();
   expect(within(notes).getByText(/Edges connect agreeing sides/)).toBeInTheDocument();
   const comparisons = within(card).getByRole("group", { name: "Odds comparisons" });
   const moneyline = within(comparisons).getByRole("region", { name: "Moneyline comparison" });
@@ -126,35 +136,39 @@ it("loads subscriber Gameday and links a contest into Gameplan", async () => {
   expect(within(card).getByRole("img", { name: "Moneyline: 3 agreement edges" })).toBeInTheDocument();
   expect(within(card).getByRole("img", { name: "Spread: 3 agreement edges" })).toBeInTheDocument();
   const mlDiagram = within(moneyline).getByRole("img");
-  expect(mlDiagram).toHaveAccessibleDescription(/MI: Away U 38%, Home U 60%, push 2%/);
-  expect(mlDiagram).toHaveAccessibleDescription(/GI: Away U 36%, Home U 64%, push 0%/);
-  expect(mlDiagram).toHaveAccessibleDescription(/BM: Away U 45%, Home U 55%, push 0%/);
+  expect(mlDiagram).toHaveAccessibleDescription(/Liwei: Away U 38%, Home U 60%, push 2%/);
+  expect(mlDiagram).toHaveAccessibleDescription(/Mike: Away U 36%, Home U 64%, push 0%/);
+  expect(mlDiagram).toHaveAccessibleDescription(/Pavlos: Away U 45%, Home U 55%, push 0%/);
   const spreadImg = within(spreadDiagram).getByRole("img");
-  expect(spreadImg).toHaveAccessibleDescription(/GI: Home U covers 58%, not cover 42% \(includes possible push\)/);
+  expect(spreadImg).toHaveAccessibleDescription(/Mike: Home U covers 58%, not cover 42% \(continuous approximation; pushes not modeled\)/);
   expect(within(spreadImg).getByText("42%")).toBeInTheDocument();
-  expect(spreadImg).toHaveAccessibleDescription(/MI: Away U 30%, Home U 60%, push 10%/);
-  expect(spreadImg).toHaveAccessibleDescription(/BM: Away U 48%, Home U 52%, conditional on no push/);
+  expect(spreadImg).toHaveAccessibleDescription(/Liwei: Away U 30%, Home U 60%, push 10%/);
+  expect(spreadImg).toHaveAccessibleDescription(/Pavlos: Away U 48%, Home U 52%, conditional on no push/);
   expect(within(mlDiagram).getAllByText("38%")[0]).toHaveAttribute("fill", "#ffffff");
   expect(mlDiagram.querySelector('rect[fill="#00274c"]')).toBeInTheDocument();
   expect(mlDiagram.querySelector('rect[fill="#ba0c2f"]')).toBeInTheDocument();
   expect(within(card).queryByText(/New Book · fresh/)).not.toBeInTheDocument();
   await userEvent.selectOptions(within(card).getByLabelText("Bookmakers"), "old");
   expect(within(moneyline).getByText("+130 / -150")).toBeInTheDocument();
-  expect(within(spreadDiagram).getByText("+4 (—) /")).toBeInTheDocument();
-  expect(mlDiagram).toHaveAccessibleDescription(/BM: Away U 42%, Home U 58%/);
-  expect(spreadImg).toHaveAccessibleDescription(/GI: probability unavailable/);
-  expect(spreadImg).toHaveAccessibleDescription(/BM: probability unavailable/);
+  expect(within(spreadDiagram).getByText("+4 (+100) /")).toBeInTheDocument();
+  expect(mlDiagram).toHaveAccessibleDescription(/Pavlos: Away U 42%, Home U 58%/);
+  expect(spreadImg).toHaveAccessibleDescription(/Mike: Home U covers 56%, not cover 44%/);
+  expect(spreadImg).toHaveAccessibleDescription(/Pavlos: Away U 49%, Home U 51%, conditional on no push/);
   expect(within(card).queryByText(/old · stale/)).not.toBeInTheDocument();
   expect(within(card).queryByRole("region", { name: "Game analysis" })).not.toBeInTheDocument();
   const toggle = within(card).getByRole("button", { name: "View analysis" });
   await userEvent.click(toggle);
   expect(within(card).getByRole("img", { name: "Moneyline: 3 agreement edges" })).toBeInTheDocument();
   expect(within(card).getByRole("img", { name: "Spread: 3 agreement edges" })).toBeInTheDocument();
-  expect(within(card).queryByText(/GI: Home U · MI:/)).not.toBeInTheDocument();
+  expect(within(card).queryByText(/Mike: Home U · MI:/)).not.toBeInTheDocument();
   expect(within(card).getByRole("region", { name: "Game analysis" })).toHaveTextContent("Educational analysis only.");
   expect(within(card).getByRole("region", { name: "Game analysis" })).toHaveTextContent("old");
   expect(within(card).getByRole("region", { name: "Game analysis" })).toHaveTextContent("stale");
   expect(await within(card).findByRole("img", { name: "Moneyline implied probability over time" })).toBeInTheDocument();
+  expect(within(card).getByText("Current Mike home (blended): 55.8% (long dashed)")).toBeInTheDocument();
+  await userEvent.selectOptions(within(card).getByLabelText("Bookmakers"), "new");
+  expect(spreadImg).toHaveAccessibleDescription(/Mike: Home U covers 58%, not cover 42%/);
+  expect(within(card).getByText("Current Mike home (blended): 57.7% (long dashed)")).toBeInTheDocument();
   expect(within(card).getByRole("button", { name: "Close analysis" })).toHaveAttribute("aria-expanded", "true");
   await userEvent.click(within(card).getByRole("button", { name: "Close analysis" }));
   expect(within(card).queryByRole("region", { name: "Game analysis" })).not.toBeInTheDocument();
@@ -236,15 +250,15 @@ it("shows the matched Gameintel names when market names include mascots", async 
   expect(Array.from(diagram.querySelectorAll("g > svg[aria-hidden=true] > svg g > path:first-child"), (path) => path.getAttribute("fill")))
     .toEqual(["#ba0c2f", "#ba0c2f", "#ba0c2f"]);
   expect(within(diagram).getAllByText("Home U")).toHaveLength(3);
-  expect(diagram).toHaveAccessibleDescription(/MI pick: Home U/);
+  expect(diagram).toHaveAccessibleDescription(/Liwei pick: Home U/);
   expect(within(diagram).queryByText("Home U Wildcats")).not.toBeInTheDocument();
   const spreadDiagram = within(card).getByRole("img", { name: "Spread: 3 agreement edges" });
-  expect(spreadDiagram).toHaveAccessibleDescription(/BM pick: Home U/);
+  expect(spreadDiagram).toHaveAccessibleDescription(/Pavlos pick: Home U/);
   expect(Array.from(spreadDiagram.querySelectorAll("g > svg[aria-hidden=true] > svg g > path:first-child"), (path) => path.getAttribute("fill")))
     .toEqual(["#ba0c2f", "#ba0c2f", "#ba0c2f"]);
   expect(within(card).queryByText(/Unverified Gameintel name match/)).not.toBeInTheDocument();
   await userEvent.click(within(card).getByRole("button", { name: "View analysis" }));
-  expect(within(card).getByText("MI contest: Away U Eagles at Home U Wildcats")).toBeInTheDocument();
+  expect(within(card).getByText("Liwei contest: Away U Eagles at Home U Wildcats")).toBeInTheDocument();
   expect(within(card).getByText("Unverified Gameintel name match: Away U at Home U")).toBeInTheDocument();
 });
 
@@ -266,7 +280,7 @@ it("keeps MI contest names and neutral helmets without a unique Gameintel match"
     .toEqual(["#D9CDB9", "#D9CDB9"]);
   expect(within(card).getByRole("link", { name: "Create paper plan" })).toHaveAttribute("href", "/gameplan?team=Home%20U%20Wildcats");
   await userEvent.click(within(card).getByRole("button", { name: "View analysis" }));
-  expect(within(card).getByText("MI contest: Away U Eagles at Home U Wildcats")).toBeInTheDocument();
+  expect(within(card).getByText("Liwei contest: Away U Eagles at Home U Wildcats")).toBeInTheDocument();
 });
 
 it("updates picks and edges in both panels when the bookmaker changes", async () => {
@@ -287,11 +301,11 @@ it("updates picks and edges in both panels when the bookmaker changes", async ()
   await within(card).findByRole("img", { name: "Moneyline: 3 agreement edges" });
   await userEvent.click(within(card).getByRole("button", { name: "Expand Away U at Home U" }));
   await userEvent.selectOptions(within(card).getByLabelText("Bookmakers"), "old");
-  expect(within(card).getByRole("img", { name: "Moneyline: 1 agreement edges" })).toHaveAccessibleDescription(/BM pick: Away U/);
-  expect(within(card).getByRole("img", { name: "Spread: 1 agreement edges" })).toHaveAccessibleDescription(/BM pick: Away U/);
+  expect(within(card).getByRole("img", { name: "Moneyline: 1 agreement edges" })).toHaveAccessibleDescription(/Pavlos pick: Away U/);
+  expect(within(card).getByRole("img", { name: "Spread: 1 agreement edges" })).toHaveAccessibleDescription(/Pavlos pick: Away U/);
   await userEvent.click(within(card).getByRole("button", { name: "Collapse Away U at Home U" }));
-  expect(within(card).getByRole("img", { name: "Moneyline: 1 agreement edges" })).toHaveAccessibleDescription(/BM: Away U/);
-  expect(within(card).getByRole("img", { name: "Spread: 1 agreement edges" })).toHaveAccessibleDescription(/BM: Away U/);
+  expect(within(card).getByRole("img", { name: "Moneyline: 1 agreement edges" })).toHaveAccessibleDescription(/Pavlos: Away U/);
+  expect(within(card).getByRole("img", { name: "Spread: 1 agreement edges" })).toHaveAccessibleDescription(/Pavlos: Away U/);
 });
 
 it("previews and saves selected paper rows then shows Gamehut results", async () => {
@@ -335,6 +349,41 @@ it("previews and saves selected paper rows then shows Gamehut results", async ()
   expect(within(screen.getByRole("table", { name: "Saved paper results · frozen quotes" })).getByText("$-1.00")).toBeInTheDocument();
 });
 
+it("waits for MI research before saving and retries the same comparison snapshot", async () => {
+  let resolveDetail: (response: Response) => void = () => { throw new Error("Detail request was not initialized."); };
+  const pendingDetail = new Promise<Response>((resolve) => { resolveDetail = resolve; });
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === "/api/status") return new Response(JSON.stringify({ access_code_required: false, settings: { model_weight: 0.5 } }));
+    if (url === "/api/week") return new Response(JSON.stringify({ games: [giGame(game)] }));
+    if (url.endsWith("/preview")) return new Response(JSON.stringify({ ...preview,
+      contests: { canonical: { game: { ...game, mapping_status: "exact" } } },
+      rows: [{ ...preview.rows[0], quote: gameplanQuote }] }));
+    if (url.includes("gameday/games/")) return pendingDetail;
+    if (url.endsWith("/plans") && options?.method === "POST") {
+      bodies.push(JSON.parse(String(options.body)));
+      return bodies.length === 1
+        ? new Response(JSON.stringify({ detail: "Try again." }), { status: 503 })
+        : new Response(JSON.stringify(plan), { status: 201 });
+    }
+    return new Response(JSON.stringify({}));
+  }));
+  renderTools("/gameplan");
+  await screen.findByRole("article", { name: "Away U at Home U" });
+  await userEvent.click(screen.getByRole("checkbox", { name: "Moneyline: Away U · $1 paper" }));
+  expect(screen.getByRole("button", { name: "Save paper plan for Away U at Home U" })).toBeDisabled();
+  resolveDetail(new Response(JSON.stringify({ ...analysis, game: { ...game, canonical_contest_id: "canonical" } })));
+  await screen.findByRole("group", { name: "Liwei: Away U 38%, Home U 60%, push 2%" });
+  await userEvent.click(screen.getByRole("button", { name: "Save paper plan for Away U at Home U" }));
+  await screen.findByText("Try again.");
+  await userEvent.click(screen.getByRole("button", { name: "Save paper plan for Away U at Home U" }));
+  await screen.findByText("Paper plan saved");
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toEqual(bodies[0]);
+  expect(bodies[0]).toMatchObject({ comparison_snapshot: { mi: { prediction: { home_points: 28.5, away_points: 17.2 },
+    moneyline: { kind: "outcomes", values: { home: 0.6, away: 0.38, push: 0.02 } } } } });
+});
+
 it("filters the loaded GI-matched Gameplan games by team", async () => {
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
     if (url === "/api/status") return new Response(JSON.stringify({ access_code_required: false }));
@@ -354,6 +403,36 @@ it("filters the loaded GI-matched Gameplan games by team", async () => {
   const request = fetcher.mock.calls.find(([url]) => url.includes("/preview"));
   expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({ team: null, offset: 0 });
   expect(screen.getByRole("article", { name: "Away U at Home U" })).toBeInTheDocument();
+});
+
+it.each([
+  ["valid settings", { model_weight: 0.5 }, gameplanQuote, true],
+  ["missing model weight", {}, gameplanQuote, false],
+  ["missing spread price", { model_weight: 0.5 }, { ...gameplanQuote, away_spread_price: null }, false],
+] as const)("uses the selected-book GI estimate in Gameplan with %s", async (_label, settings, quote, available) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/status") return new Response(JSON.stringify({ access_code_required: false, settings }));
+    if (url === "/api/week") return new Response(JSON.stringify({ week: 13, games: [{
+      ...giGame(game), home_colors: ["#ba0c2f", "#ffffff"], away_colors: ["#00274c", "#ffffff"],
+      betting_analysis: { model_home_win_prob: 0.6, margin_sd: 15,
+        spread: { home_spread: -2.5, pick: "Home U", cover_prob: 0.9 } },
+    }] }));
+    if (url.endsWith("/preview")) return new Response(JSON.stringify({ ...preview, rows: [{ ...preview.rows[0], quote }] }));
+    return new Response(JSON.stringify(analysis));
+  }));
+  renderTools("/gameplan");
+  const card = await screen.findByRole("article", { name: "Away U at Home U" });
+  const spread = within(card).getByRole("group", { name: "Spread probabilities" });
+  const gi = within(spread).queryByRole("group", { name: /Mike: Home U covers/ });
+  if (available) {
+    expect(gi).toHaveAccessibleName("Mike: Home U covers 57%, not cover 43% (continuous approximation; pushes not modeled)");
+    expect(gi?.querySelectorAll("rect")[0]).toHaveAttribute("fill", "#00274c");
+    expect(gi?.querySelectorAll("rect")[1]).toHaveAttribute("fill", "#ba0c2f");
+  } else {
+    expect(gi).not.toBeInTheDocument();
+  }
+  expect(screen.getByRole("region", { name: "Gameplan comparison notes" })).toHaveTextContent("does not model pushes");
+  expect(screen.getByRole("region", { name: "Gameplan comparison notes" })).toHaveTextContent("Mike - Game Intelligence · Liwei - Market Intelligence · Pavlos - Bookmaker · Reima - Game Result");
 });
 
 it("saves only the clicked contest and retains selections across bookmakers", async () => {
@@ -475,7 +554,7 @@ it("keeps ambiguous cross-page GI matches hidden", async () => {
     return new Response(JSON.stringify(analysis));
   }));
   renderTools("/gameplan");
-  expect(await screen.findByText("No GI-eligible upcoming games match this team.")).toBeInTheDocument();
+  expect(await screen.findByText("No Mike-eligible upcoming games match this team.")).toBeInTheDocument();
   expect(screen.queryByRole("article")).not.toBeInTheDocument();
 });
 
@@ -483,6 +562,14 @@ it("handles an empty personal history without showing another owner's plans", as
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [], total: 0 }))));
   renderTools("/gamehut");
   expect(await screen.findByText("No saved paper plans")).toBeInTheDocument();
+  const notes = screen.getByRole("region", { name: "Gamehut notes" });
+  expect(notes).toHaveTextContent("Mike - Game Intelligence · Liwei - Market Intelligence · Pavlos - Bookmaker · Reima - Game Result");
+  expect(notes).toHaveTextContent("Your saved paper plans only.");
+  expect(notes).toHaveTextContent("Pending and unresolved results are not counted as profit.");
+  expect(notes).toHaveTextContent("Reima shows the outright winner for moneyline and the actual covering side for the selected spread");
+  expect(notes).toHaveTextContent("Pavlos indicates the bookmaker's favorite, not a predicted cover.");
+  expect(screen.getByRole("searchbox", { name: "Find a team" }).compareDocumentPosition(notes)
+    & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("shows compact results inside saved plans and searches all plan pages by team", async () => {
@@ -517,6 +604,29 @@ it("shows compact results inside saved plans and searches all plan pages by team
   await userEvent.clear(search);
   await userEvent.type(search, "other");
   expect(await screen.findByText("No saved plans match this team.")).toBeInTheDocument();
+});
+
+it.each(["/gamehut", "/gamehut?plan=plan-one"])("loads team colors once for Gamehut cards at %s and retries errors", async (path) => {
+  let colorRequests = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/api/team-colors")) {
+      colorRequests++;
+      return colorRequests === 1 ? new Response(JSON.stringify({ detail: "Color service offline" }), { status: 503 })
+        : new Response(JSON.stringify({ teams: { "Away U": ["#00274c", "#ffcb05"], "Home U": ["#ba0c2f", "#ffffff"] } }));
+    }
+    if (url.includes("/plan-one/results")) return new Response(JSON.stringify(plan));
+    if (url.includes("/gameplan/plans?")) return new Response(JSON.stringify({ items: [plan], total: 1 }));
+    return new Response(JSON.stringify(analysis));
+  }));
+  renderTools(path);
+  const card = await screen.findByRole("article", { name: "Away U at Home U" });
+  const heading = within(card).getByRole("heading", { name: "Away U at Home U" });
+  expect(heading.querySelector("svg g > path:first-child")).toHaveAttribute("fill", "#D9CDB9");
+  await userEvent.click(await screen.findByRole("button", { name: "Retry team colors" }));
+  await waitFor(() => expect(heading.querySelector("svg g > path:first-child")).toHaveAttribute("fill", "#00274c"));
+  expect(heading.querySelector("svg g > path:nth-child(2)")).toHaveAttribute("stroke", "#ffcb05");
+  expect(colorRequests).toBe(2);
+  expect(screen.queryByText(/Team colors unavailable/)).not.toBeInTheDocument();
 });
 
 it("shows individual plan loading failures without hiding other plans", async () => {
@@ -554,13 +664,13 @@ it("keeps Gameintel access-code protected while showing independent Gameday data
   const moneyline = within(card).getByRole("region", { name: "Moneyline comparison" });
   expect(await within(moneyline).findByText("17.2 / 28.5")).toBeInTheDocument();
   expect(within(moneyline).getByText("Access code required")).toBeInTheDocument();
-  expect(within(moneyline).getByRole("img")).toHaveAccessibleDescription(/MI pick: Home U/);
+  expect(within(moneyline).getByRole("img")).toHaveAccessibleDescription(/Liwei pick: Home U/);
   expect(fetcher.mock.calls.some(([url]) => url === "/api/week")).toBe(false);
   await userEvent.type(screen.getByLabelText("Access code"), "example-code");
   await userEvent.click(screen.getByRole("button", { name: "Continue" }));
   await userEvent.click(screen.getByRole("button", { name: "TRUEUP" }));
   const trueupCard = await screen.findByRole("article", { name: "Away U at Home U" });
-  expect(within(trueupCard).getByRole("img", { name: /Moneyline: / })).toHaveAccessibleDescription(/GI pick: Undecided, projected scores: No unique match/);
+  expect(within(trueupCard).getByRole("img", { name: /Moneyline: / })).toHaveAccessibleDescription(/Mike pick: Undecided, projected scores: No unique match/);
 });
 
 it("shows per-card analysis failures and retries without hiding other cards", async () => {
@@ -578,7 +688,7 @@ it("shows per-card analysis failures and retries without hiding other cards", as
   expect(await within(card).findByRole("alert")).toHaveTextContent("Analysis temporarily unavailable.");
   expect(within(card).getByRole("button", { name: "Expand Away U at Home U" })).toHaveAttribute("aria-expanded", "false");
   expect(within(card).queryByText("Two or more picks undecided in a comparison.")).not.toBeInTheDocument();
-  expect(within(card).getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/MI: Analysis failed/);
+  expect(within(card).getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/Liwei: Analysis failed/);
   await userEvent.click(within(card).getByRole("button", { name: "Expand Away U at Home U" }));
   const moneyline = within(card).getByRole("region", { name: "Moneyline comparison" });
   expect(within(moneyline).getAllByText("Analysis failed")).toHaveLength(2);
@@ -698,7 +808,7 @@ it("classifies both statuses after GI loading and toggles animation across compa
   const animation = screen.getByRole("checkbox", { name: "Animate agreement" });
   expect(animation).toBeChecked();
   expect(within(card).getByRole("img", { name: "Moneyline: 3 agreement edges" }).querySelectorAll(".agreement-edge-animated")).toHaveLength(3);
-  expect(within(card).getByRole("img", { name: "Moneyline: 3 agreement edges" })).toHaveAccessibleDescription(/GI: Home U, Ready 40%, Home U 60%/);
+  expect(within(card).getByRole("img", { name: "Moneyline: 3 agreement edges" })).toHaveAccessibleDescription(/Mike: Home U, Ready 40%, Home U 60%/);
   await userEvent.click(animation);
   expect(within(card).getByRole("img", { name: "Moneyline: 3 agreement edges" }).querySelectorAll(".agreement-edge-animated")).toHaveLength(0);
   await userEvent.click(within(card).getByRole("button", { name: "Expand Ready at Home U" }));
@@ -751,7 +861,7 @@ it("searches all fetched teams, resets pagination, and displays the reported kic
   expect(within(card).queryByText(/Schedule source last observed/)).not.toBeInTheDocument();
   await userEvent.click(within(card).getByRole("button", { name: "Expand Away 10 at Home U" }));
   expect(await within(within(card).getByRole("region", { name: "Moneyline comparison" })).findByText("17.2 / 28.5")).toBeInTheDocument();
-  expect(within(card).queryByText(/MI: current analysis/)).not.toBeInTheDocument();
+  expect(within(card).queryByText(/Liwei: current analysis/)).not.toBeInTheDocument();
   expect(within(card).queryByText(/Current analysis after the conservative pregame cutoff/)).not.toBeInTheDocument();
   await userEvent.click(within(card).getByRole("button", { name: "View analysis" }));
   expect(within(card).getByText(/This analysis was computed after the conservative pregame cutoff/)).toBeInTheDocument();
@@ -816,7 +926,7 @@ it("cancels outstanding card requests when switching status tabs", async () => {
   renderTools("/gameday");
   await screen.findByRole("article", { name: "Away U at Home U" });
   await waitFor(() => expect(within(screen.getByRole("region", { name: "Moneyline compact comparison" }))
-    .getByRole("img")).toHaveAccessibleDescription(/MI: Loading/));
+    .getByRole("img")).toHaveAccessibleDescription(/Liwei: Loading/));
   await userEvent.click(screen.getByRole("button", { name: "Started" }));
   await waitFor(() => expect(aborted).toBe(1));
   expect(screen.queryByRole("article", { name: "Away U at Home U" })).not.toBeInTheDocument();

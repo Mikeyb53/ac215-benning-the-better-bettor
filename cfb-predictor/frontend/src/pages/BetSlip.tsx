@@ -190,10 +190,10 @@ export function BetSlip() {
           </button>
           <p className="m-0 text-center text-xs text-muted">
             {allocation ? "A locked plan can’t be changed, so the track record stays honest." : "Suggest stakes first, then lock."}
-            {" "}Paper picks: this tracks the model, it isn’t advice.
           </p>
         </div>
       </div>
+      <p role="note" className="border-t border-line pt-4 text-xs text-muted">Paper picks: this tracks the model, it isn’t advice.</p>
     </>
   );
 }

@@ -8,7 +8,7 @@ it("renders compact circles with only agreeing picks connected", () => {
   const diagram = screen.getByRole("img", { name: "Moneyline: 1 agreement edges" });
   expect(diagram.querySelectorAll("circle")).toHaveLength(3);
   expect(diagram.querySelectorAll("line")).toHaveLength(1);
-  expect(diagram).toHaveAccessibleDescription("GI: Home. MI: Home. BM: Away.");
+  expect(diagram).toHaveAccessibleDescription("Mike: Home. Liwei: Home. Pavlos: Away.");
   rerender(<CompactAgreement title="Moneyline" home="Home" away="Away"
     picks={{ GI: "home", MI: null, BM: "home" }} statuses={{}} />);
   const across = screen.getByRole("img", { name: "Moneyline: 1 agreement edges" });
@@ -19,7 +19,7 @@ it("renders compact circles with only agreeing picks connected", () => {
   rerender(<CompactAgreement title="Moneyline" home="Home" away="Away"
     picks={{ GI: null, MI: null, BM: null }} statuses={{ GI: "Loading", MI: "Analysis failed" }} />);
   expect(screen.getByRole("img", { name: "Moneyline: 0 agreement edges" }))
-    .toHaveAccessibleDescription("GI: Loading. MI: Analysis failed. BM: Undecided.");
+    .toHaveAccessibleDescription("Mike: Loading. Liwei: Analysis failed. Pavlos: Undecided.");
 });
 
 it("keeps compact bars in separate columns and animates only agreement edges in either mode", () => {
@@ -32,8 +32,8 @@ it("keeps compact bars in separate columns and animates only agreement edges in 
     } };
   const { rerender } = render(<CompactAgreement {...props} statuses={{}} animate />);
   const diagram = screen.getByRole("img", { name: "Moneyline: 1 agreement edges" });
-  expect(diagram).toHaveAccessibleDescription(/GI: Home, Away 40%, Home 60%/);
-  expect(diagram).toHaveAccessibleDescription(/MI: Away, probability loading/);
+  expect(diagram).toHaveAccessibleDescription(/Mike: Home, Away 40%, Home 60%/);
+  expect(diagram).toHaveAccessibleDescription(/Liwei: Away, probability loading/);
   expect(diagram.querySelector("path.agreement-edge-animated")).toBeInTheDocument();
   const rects = Array.from(diagram.querySelectorAll("rect[height='15']"));
   expect(rects.some((rect) => rect.getAttribute("x") === "14")).toBe(true);
@@ -54,9 +54,9 @@ it("shows ordered node values and matching edges accessibly", () => {
     values={{ GI: ["+7.0 / -7.0", "Total: 41.0"], MI: ["— / —", "Total: —"], BM: ["+3 (+105) /", "-3 (-115)"] }} />);
   const diagram = screen.getByRole("img", { name: "Spread: 1 agreement edges" });
   expect(diagram).toHaveAccessibleDescription(/Values are away then home/);
-  expect(diagram).toHaveAccessibleDescription(/GI pick: Home/);
-  expect(diagram).toHaveAccessibleDescription(/GI pick: Home, projected spreads and total: \+7.0 \/ -7.0 Total: 41.0/);
-  expect(diagram).toHaveAccessibleDescription(/BM pick: Away/);
+  expect(diagram).toHaveAccessibleDescription(/Mike pick: Home/);
+  expect(diagram).toHaveAccessibleDescription(/Mike pick: Home, projected spreads and total: \+7.0 \/ -7.0 Total: 41.0/);
+  expect(diagram).toHaveAccessibleDescription(/Pavlos pick: Away/);
   expect(within(diagram).getAllByText("Home")).toHaveLength(2);
   expect(within(diagram).getByText("Away")).toBeInTheDocument();
   expect(diagram).toHaveAccessibleDescription(/bookmaker spread: \+3 \(\+105\) \/ -3 \(-115\)/);
@@ -73,7 +73,7 @@ it("shows ordered node values and matching edges accessibly", () => {
       expect(node).toHaveAttribute("fill", "var(--color-ink)");
     }
   }
-  for (const key of ["GI", "MI", "BM"]) {
+  for (const key of ["Mike", "Liwei", "Pavlos"]) {
     const badge = within(diagram).getByText(key);
     expect(badge).toHaveAttribute("fill", "var(--color-on-crimson)");
     expect(badge.previousElementSibling).toHaveAttribute("fill", "var(--color-crimson)");
@@ -93,7 +93,7 @@ it("shows undecided picks and fits long names within the node", () => {
   const diagram = screen.getByRole("img", { name: "Moneyline: 0 agreement edges" });
   expect(within(diagram).getAllByText("Undecided")).toHaveLength(2);
   expect(within(diagram).getByText("A very long home university name")).toHaveAttribute("textLength", "104");
-  expect(diagram).toHaveAccessibleDescription(/GI pick: Undecided/);
+  expect(diagram).toHaveAccessibleDescription(/Mike pick: Undecided/);
   const helmets = diagram.querySelectorAll("g > svg[aria-hidden=true] > svg");
   expect(helmets).toHaveLength(1);
   expect(helmets[0].querySelector("g > path:first-child")).toHaveAttribute("fill", "#D9CDB9");
@@ -105,11 +105,11 @@ it("draws all six agreements with a result node and none for an unavailable resu
   const { rerender } = render(<Agreement {...props} result={{ pick: "home", values: ["1 / 2"] }} />);
   const diagram = screen.getByRole("img", { name: "Moneyline: 6 agreement edges" });
   expect(diagram.querySelectorAll("line")).toHaveLength(6);
-  expect(diagram).toHaveAccessibleDescription(/GR result: Home, 1 \/ 2/);
-  expect(within(diagram).getByText("GR")).toBeInTheDocument();
+  expect(diagram).toHaveAccessibleDescription(/Reima result: Home, 1 \/ 2/);
+  expect(within(diagram).getByText("Reima")).toBeInTheDocument();
   rerender(<Agreement {...props} giUnavailable picks={{ GI: null, MI: null, BM: null }}
     result={{ pick: null, label: "Unavailable", values: ["Final unavailable"] }} />);
-  expect(screen.getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/GR result: Unavailable/);
+  expect(screen.getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/Reima result: Unavailable/);
 });
 
 it("renders four compact result nodes with separate probability columns and all matching edges", () => {
@@ -120,11 +120,11 @@ it("renders four compact result nodes with separate probability columns and all 
   const diagram = screen.getByRole("img", { name: "Moneyline: 6 agreement edges" });
   expect(diagram.querySelectorAll("circle")).toHaveLength(4);
   expect(diagram.querySelectorAll(".agreement-edge-animated")).toHaveLength(6);
-  expect(diagram).toHaveAccessibleDescription(/GR: Home, 21 \/ 24/);
+  expect(diagram).toHaveAccessibleDescription(/Reima: Home, 21 \/ 24/);
   expect(diagram.querySelector("rect[x='294'][height='15']")).toBeInTheDocument();
   rerender(<CompactAgreement title="Moneyline" home="Home" away="Away" statuses={{}}
     picks={{ GI: null, MI: null, BM: null }} result={{ pick: null, label: "Tie", values: ["21 / 21"] }} />);
-  expect(screen.getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/GR: Tie, 21 \/ 21/);
+  expect(screen.getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/Reima: Tie, 21 \/ 21/);
 });
 
 it.each([
@@ -141,4 +141,29 @@ it.each([
   if ((1 - probability) * 112 >= 10) {
     expect(within(diagram).getByText(`${100 - Math.round(probability * 100)}%`)).toBeInTheDocument();
   }
+});
+
+it.each(["home", "away"] as const)("colors the approximate %s complement as the opponent in both layouts", (side) => {
+ const props = {
+   title: "Spread", home: "Home", away: "Away",
+   homeColors: ["#ffffff", "#000000"] as [string, string], awayColors: ["#00274c", "#ffffff"] as [string, string],
+   picks: { GI: side, MI: null, BM: null },
+   probabilities: { GI: { kind: "partial", side, probability: 0.6, continuousApproximation: true },
+     MI: { kind: "unavailable" }, BM: { kind: "unavailable" } },
+ } as const;
+ const { rerender } = render(<CompactAgreement {...props} statuses={{}} />);
+ const check = () => {
+   const diagram = screen.getByRole("img", { name: "Spread: 0 agreement edges" });
+   const complement = within(diagram).getByText("40%");
+   expect(complement.parentElement?.querySelector("rect")).toHaveAttribute("fill", side === "home" ? "#00274c" : "#ffffff");
+   expect(complement).toHaveAttribute("fill", side === "home" ? "#ffffff" : "#000000");
+   expect(diagram).toHaveAccessibleDescription(/continuous approximation; pushes not modeled/);
+ };
+ check();
+ rerender(<Agreement {...props} values={{ GI: [], MI: [], BM: [] }} />);
+ check();
+ rerender(<Agreement {...props} values={{ GI: [], MI: [], BM: [] }}
+   probabilities={{ ...props.probabilities, GI: { kind: "partial", side, probability: 0.6 } }} />);
+ expect(within(screen.getByRole("img")).getByText("40%").parentElement?.querySelector("rect"))
+   .toHaveAttribute("fill", "var(--color-field)");
 });

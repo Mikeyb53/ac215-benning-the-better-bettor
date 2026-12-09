@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Game } from "../api";
+import { gametimeGiSpreadProbability } from "../comparisonProbabilities";
 import type { GamedayDetail, Quote } from "../subscriberApi";
 
 type Page = { items: Quote[]; as_of: string; next_offset: number | null; truncated: boolean };
@@ -12,26 +13,24 @@ function validProbability(value: number | null | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 }
 
-function references(intel: Game | undefined, detail: GamedayDetail, quote: Quote | undefined) {
+function references(intel: Game | undefined, detail: GamedayDetail, quote: Quote | undefined, giModelWeight: number | undefined) {
   const moneyline: Reference[] = [];
   const spread: Reference[] = [];
   const add = (target: Reference[], label: string, value: number | null | undefined, color: string, dashed: string) => {
     if (validProbability(value)) target.push({ label, value: value * 100, color, dashed });
   };
   const giHome = intel?.betting_analysis?.model_home_win_prob;
-  add(moneyline, "GI home", giHome, "var(--color-ink)", "5 2");
-  if (validProbability(giHome)) add(moneyline, "GI away", 1 - giHome, "var(--color-ink)", "2 2");
+  add(moneyline, "Mike home", giHome, "var(--color-ink)", "5 2");
+  if (validProbability(giHome)) add(moneyline, "Mike away", 1 - giHome, "var(--color-ink)", "2 2");
   const mi = detail.forecast.research_probability?.moneyline;
-  add(moneyline, "MI home", mi?.home, "var(--chart-series-1)", "5 2");
-  add(moneyline, "MI away", mi?.away, "var(--chart-series-1)", "2 2");
-  const giSpread = intel?.betting_analysis?.spread;
-  if (giSpread && quote && quote.home_spread !== null && giSpread.home_spread === quote.home_spread
-      && (giSpread.pick === intel?.home_team || giSpread.pick === intel?.away_team)) {
-    add(spread, `GI ${giSpread.pick === intel.home_team ? "home" : "away"} (blended)`,
-      giSpread.cover_prob, "var(--color-ink)", "5 2");
+  add(moneyline, "Liwei home", mi?.home, "var(--chart-series-1)", "5 2");
+  add(moneyline, "Liwei away", mi?.away, "var(--chart-series-1)", "2 2");
+  const giSpread = gametimeGiSpreadProbability(intel, quote, giModelWeight);
+  if (giSpread.kind === "partial") {
+    add(spread, `Mike ${giSpread.side} (blended)`, giSpread.probability, "var(--color-ink)", "5 2");
   }
-  add(spread, "MI home", quote?.research_cover_probability?.home, "var(--chart-series-1)", "5 2");
-  add(spread, "MI away", quote?.research_cover_probability?.away, "var(--chart-series-1)", "2 2");
+  add(spread, "Liwei home", quote?.research_cover_probability?.home, "var(--chart-series-1)", "5 2");
+  add(spread, "Liwei away", quote?.research_cover_probability?.away, "var(--chart-series-1)", "2 2");
   return { moneyline, spread };
 }
 
@@ -96,9 +95,10 @@ function Chart({ title, quotes, fields, percent = false, referenceLines = [] }: 
 
 const numeric = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? value : null;
 
-export function OddsHistory({ gameId, intel, detail, quote, request }: {
+export function OddsHistory({ gameId, intel, detail, quote, request, giModelWeight }: {
   gameId: string; intel: Game | undefined; detail: GamedayDetail; quote: Quote | undefined;
   request: (path: string, signal?: AbortSignal) => Promise<Page>;
+  giModelWeight?: number;
 }) {
   const [state, setState] = useState<State>({ status: "loading" });
   const [loadingMore, setLoadingMore] = useState(false);
@@ -128,17 +128,17 @@ export function OddsHistory({ gameId, intel, detail, quote, request }: {
       setLoadingMore(false);
     }
   }
-  const estimates = references(intel, detail, quote);
+  const estimates = references(intel, detail, quote, giModelWeight);
   return <section className="mt-4 border-t border-line pt-4" aria-label="Odds history">
     <h3 className="font-bold">Historical odds and implied probabilities</h3>
     <p className="text-sm">Dashed lines are current reference estimates, not historical model forecasts.
-      GI is uncalibrated; its spread estimate is blended with a 50% market assumption and only shown when its original line matches the selected book.
-      MI is research-only and unvalidated{detail.forecast.research_probability ? `, based on ${detail.forecast.research_probability.calibration_games} calibration-period games` : ""}.
-      Probability of a tie or push is not shown as a line. MI spread estimates use {quote?.bookmaker_title || quote?.bookmaker_key || "the selected bookmaker"}’s current line.</p>
-    <p className="text-sm">Current moneyline: {estimates.moneyline.length ? estimates.moneyline.map((r) => `${r.label} ${r.value.toFixed(1)}%`).join(" · ") : "GI and MI unavailable"}.
-      Current spread: {estimates.spread.length ? estimates.spread.map((r) => `${r.label} ${r.value.toFixed(1)}%`).join(" · ") : "GI and MI unavailable"}.</p>
+      Mike is uncalibrated; its spread estimate uses the selected line and no-vig prices blended with its displayed score margin and configured model weight. It approximates continuous outcomes and does not model pushes.
+      Liwei is research-only and unvalidated{detail.forecast.research_probability ? `, based on ${detail.forecast.research_probability.calibration_games} calibration-period games` : ""}.
+      Probability of a tie or push is not shown as a line. Liwei spread estimates use {quote?.bookmaker_title || quote?.bookmaker_key || "the selected bookmaker"}’s current line.</p>
+    <p className="text-sm">Current moneyline: {estimates.moneyline.length ? estimates.moneyline.map((r) => `${r.label} ${r.value.toFixed(1)}%`).join(" · ") : "Mike and Liwei unavailable"}.
+      Current spread: {estimates.spread.length ? estimates.spread.map((r) => `${r.label} ${r.value.toFixed(1)}%`).join(" · ") : "Mike and Liwei unavailable"}.</p>
     {(!detail.forecast.research_probability || !intel?.betting_analysis) &&
-      <p className="text-sm text-warn">Some model estimates are unavailable: MI needs a forecast and at least 100 calibration games; GI needs a matched Gameintel analysis.</p>}
+      <p className="text-sm text-warn">Some model estimates are unavailable: Liwei needs a forecast and at least 100 calibration games; Mike needs a matched Gameintel analysis.</p>}
     {state.status === "loading" && <p role="status">Loading odds history…</p>}
     {state.status === "error" && <p role="alert">{state.message} <button onClick={() => setRetry((n) => n + 1)}>Retry</button></p>}
     {state.status === "ready" && <>

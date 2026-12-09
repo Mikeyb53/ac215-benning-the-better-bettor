@@ -5,13 +5,15 @@ import { api, AccessCodeError, getAccessCode, setAccessCode, type Game } from ".
 import { SEASON } from "./ThisWeek";
 import {
   SubscriberAccessError, subscriberRequest,
-  type Plan, type PlanSummary, type Preview, type Totals,
+  type ComparisonSnapshot, type Plan, type PlanSummary, type Preview, type Totals,
 } from "../subscriberApi";
 import { GamedayBoard } from "./GamedayBoard";
 import { GameplanPreview } from "../components/GameplanPreview";
 import { GamehutResults } from "../components/GamehutResults";
 import { TeamSearch } from "../components/TeamSearch";
 import { useSubscriberSession } from "../useSubscriberSession";
+import { parseTeamColors, type TeamColors } from "../teamColors";
+import { comparisonLegend } from "../comparisonLabels";
 
 const button = "rounded-lg bg-crimson px-4 py-2 font-semibold text-on-crimson hover:bg-crimson-dark disabled:opacity-50";
 const panel = "rounded-2xl border border-line bg-card p-5";
@@ -67,6 +69,7 @@ function GameplanContent() {
   const [team, setTeam] = useState(params.get("team") || "");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [giGames, setGiGames] = useState<Game[] | null>(null);
+  const [giModelWeight, setGiModelWeight] = useState<number | undefined>();
   const [needsCode, setNeedsCode] = useState<boolean | null>(null);
   const [appliedTeam, setAppliedTeam] = useState(params.get("team") || "");
   const [refresh, setRefresh] = useState(0);
@@ -75,7 +78,7 @@ function GameplanContent() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<Plan | null>(null);
-  const saveKey = useRef<{ fingerprint: string; name: string; key: string } | null>(null);
+  const saveKey = useRef<{ fingerprint: string; name: string; key: string; snapshot: ComparisonSnapshot } | null>(null);
   useEffect(() => { const name = params.get("team") || ""; setTeam(name); setAppliedTeam(name); }, [params]);
   useEffect(() => {
     let active = true;
@@ -84,11 +87,13 @@ function GameplanContent() {
     setNeedsCode(null);
     setPreview(null);
     setGiGames(null);
+    setGiModelWeight(undefined);
     setSaved(null);
     setSelected([]);
     async function load() {
       try {
         const status = await api.status();
+        if (active) setGiModelWeight(status.settings?.model_weight);
         if (status.access_code_required && !getAccessCode()) {
           if (active) setNeedsCode(false);
           return;
@@ -142,7 +147,7 @@ function GameplanContent() {
     void load();
     return () => { active = false; };
   }, [request, refresh]);
-  async function save(contestId: string) {
+  async function save(contestId: string, snapshot: ComparisonSnapshot) {
     if (!preview) return;
     const contest = preview.contests[contestId];
     const rows = new Set(preview.rows.filter((row) => row.canonical_contest_id === contestId).map((row) => row.key));
@@ -157,11 +162,11 @@ function GameplanContent() {
     if (saveKey.current?.fingerprint !== fingerprint) {
       const timestamp = new Date().toISOString();
       const contestName = `${contest.game.away_team} at ${contest.game.home_team}`.slice(0, 120 - timestamp.length - 1);
-      saveKey.current = { fingerprint, name: `${contestName} ${timestamp}`, key: crypto.randomUUID() };
+      saveKey.current = { fingerprint, name: `${contestName} ${timestamp}`, key: crypto.randomUUID(), snapshot };
     }
     try {
       setSaved(await request<Plan>("gameplan/plans", { preview_id: previewId, selections,
-        name: saveKey.current.name, idempotency_key: saveKey.current.key }));
+        name: saveKey.current.name, idempotency_key: saveKey.current.key, comparison_snapshot: saveKey.current.snapshot }));
       setSelected((items) => items.filter((item) => !rows.has(item.row_key)));
       saveKey.current = null;
     } catch (e) {
@@ -176,14 +181,14 @@ function GameplanContent() {
     {needsCode !== null && <AccessCodeForm wrong={needsCode} onSubmit={(code) => { setAccessCode(code); setRefresh((n) => n + 1); }} />}
     {error && <ErrorBanner message={error} onRetry={preview ? undefined : () => setRefresh((n) => n + 1)} />}
     {busy && <p role="status">Processing paper scenarios…</p>}
-    {giGames && !giGames.length && <EmptyState title="No upcoming GI games">Gameintel has no games in its current week.</EmptyState>}
+    {giGames && !giGames.length && <EmptyState title="No upcoming Mike games">Gameintel has no games in its current week.</EmptyState>}
     {saved && <section className={panel} role="status">
       <h2 className="text-xl font-bold">Paper plan saved</h2>
       <p>{saved.name}. Predictions and selected quotes are frozen; each selection is a separate $1 paper stake.</p>
       <Link className="font-semibold text-crimson" to={`/gamehut?plan=${saved.plan_id}`}>View in Gamehut</Link>
     </section>}
     {preview && <>
-      {giGames && <GameplanPreview preview={preview} giGames={giGames} teamFilter={appliedTeam} selected={selected} busy={busy} save={(id) => void save(id)} toggle={(row_key, side) => {
+      {giGames && <GameplanPreview preview={preview} giGames={giGames} giModelWeight={giModelWeight} teamFilter={appliedTeam} selected={selected} busy={busy} save={(id, snapshot) => void save(id, snapshot)} toggle={(row_key, side) => {
         if (!busy) setSelected((items) => items.some((item) => item.row_key === row_key && item.side === side)
           ? items.filter((item) => item.row_key !== row_key || item.side !== side) : [...items, { row_key, side }]);
       }} />}
@@ -212,8 +217,22 @@ function GamehutContent() {
   const [retry, setRetry] = useState(0);
   const [team, setTeam] = useState("");
   const [appliedTeam, setAppliedTeam] = useState("");
+  const [teamColors, setTeamColors] = useState<TeamColors>();
+  const [colorError, setColorError] = useState("");
+  const [colorRetry, setColorRetry] = useState(0);
   const pageSize = 10;
   const listTeam = planId ? "" : appliedTeam;
+  useEffect(() => {
+    let active = true;
+    setColorError("");
+    api.teamColors(SEASON).then((data) => {
+      const colors = parseTeamColors(data);
+      if (active) setTeamColors(colors);
+    }).catch((e: unknown) => {
+      if (active) setColorError(e instanceof Error ? e.message : "Team colors could not be loaded.");
+    });
+    return () => { active = false; };
+  }, [colorRetry]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setOffset(0);
@@ -254,7 +273,6 @@ function GamehutContent() {
   }, [request, planId, offset, retry, listTeam]);
   useEffect(() => { setTeam(""); }, [planId]);
   return <>
-    <p className="text-sm text-muted">Your saved paper plans only. Actual scores are read at the current source revision; frozen predictions and quotes are never rewritten. Pending and unresolved results are not counted as profit.</p>
     {error && <ErrorBanner message={error} onRetry={() => setRetry((n) => n + 1)} />}
     {!plans && !plan && !error && <p role="status">Loading your paper history…</p>}
     {!planId && <TeamSearch value={team} onChange={setTeam} />}
@@ -268,7 +286,7 @@ function GamehutContent() {
       <p className="text-sm">Frozen paper exposure {dollars(item.summary.all.wager_stake ?? item.summary.all.model_stake)}</p>
       {!result && <p role="status">Loading plan results…</p>}
       {result?.error && <ErrorBanner message={result.error} onRetry={() => setRetry((n) => n + 1)} />}
-      {result?.plan && <GamehutResults plan={result.plan} search={appliedTeam} />}
+      {result?.plan && <GamehutResults plan={result.plan} search={appliedTeam} teamColors={teamColors} />}
     </article>;
     })}
     {plans && <div className="flex items-center gap-3">
@@ -288,9 +306,17 @@ function GamehutContent() {
       <p className="text-sm text-muted">Results as of {plan.results_as_of ? date(plan.results_as_of) : "unavailable"}. {plan.results_policy}</p>
       <p role="note" className="rounded-xl bg-warn-tint p-4 text-sm text-warn">{plan.payload.notice}</p>
       {plan.result_summary && <Summary totals={plan.result_summary.all} />}
-      <GamehutResults key={plan.plan_id} plan={plan} search={team} />
+      <GamehutResults key={plan.plan_id} plan={plan} search={team} teamColors={teamColors} />
       <button className={button} onClick={() => setRetry((n) => n + 1)}>Refresh results</button>
     </>}
     {planId && error && <Link to="/gamehut" className="text-crimson">Back to my plans</Link>}
+    <section aria-label="Gamehut notes" className="border-t border-line pt-4 text-xs text-muted">
+      <p>{comparisonLegend}</p>
+      <p>Your saved paper plans only. Actual scores are read at the current source revision; frozen predictions and quotes are never rewritten. Pending and unresolved results are not counted as profit.</p>
+      <p>Helmet colors use unverified word-by-word name matches from the current FBS team catalog, with a shortest-name fallback when a later word has no match. Unmatched or unresolved names use neutral colors.</p>
+      <p>Liwei (Market Intelligence) research projections and probabilities are unvalidated, client-supplied snapshots saved separately from the paper-plan forecast; they do not affect settlement. Missing saved probabilities are blank.</p>
+      <p>Reima shows the outright winner for moneyline and the actual covering side for the selected spread; a push or unavailable line has no result agreement. Pavlos indicates the bookmaker's favorite, not a predicted cover. Its spread probabilities are conditional on no push.</p>
+      {colorError && <p className="text-warn">Team colors unavailable: {colorError} <button type="button" className="underline" onClick={() => setColorRetry((n) => n + 1)}>Retry team colors</button></p>}
+    </section>
   </>;
 }

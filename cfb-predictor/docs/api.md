@@ -20,6 +20,7 @@ Base URL: `https://bettor-orchestrator-541963950064.us-central1.run.app`
 |---|---|---|---|
 | `GET /health` | Service | No | Liveness check, used by the uptime check |
 | `GET /status` | Service | No | Whether a code is needed, paper mode, and the calibration in use |
+| `GET /team-colors?season=2026` | Service | No | FBS primary and alternate colors for generic helmet icons; returns 502 if the catalog is unavailable |
 | `POST /predict` | Matchup | Yes | One game: prediction, line comparison, retrieved stats and an LLM analysis |
 | `POST /week` | Weekly plan | Yes | Every FBS-vs-FBS game in a week, with the betting math and ranked opportunities |
 | `POST /allocate` | Weekly plan | No | Fractional Kelly stakes for the week's opportunities (stateless) |

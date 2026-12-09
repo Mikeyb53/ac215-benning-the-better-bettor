@@ -136,6 +136,13 @@ def status():
                      "model_weight": config.MODEL_WEIGHT},
     }
 
+@app.get("/team-colors", tags=["Service"], summary="FBS team helmet colors")
+async def team_colors(season: int = Query(2026, ge=2000, le=2100)):
+    try:
+        return await clients.etl_team_colors(season)
+    except httpx.HTTPError as e:
+        raise _upstream_error(e)
+
 
 STATIC_DIR = Path(__file__).parent / "static"
 

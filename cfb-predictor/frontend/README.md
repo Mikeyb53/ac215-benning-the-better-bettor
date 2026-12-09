@@ -95,13 +95,15 @@ data-specific limitations remain alongside the relevant results.
   not fit a label; the complete percentages remain in the diagram description.
   Moneyline uses MI's current research estimate, GI's experimental probability,
   and the selected book's no-vig odds. Spread uses MI's selected-quote cover
-  probabilities, GI's selected-side blended cover probability only when the line
-  matches, with its inferred not-cover complement shown in neutral (including any
-  push, not necessarily an opposing cover), and no-vig bookmaker probabilities
+  probabilities, GI's selected-side estimate recalculated at the selected line
+  and blended using its configured model weight with the bookmaker's two no-vig
+  spread prices, with its inferred not-cover complement shown in the opponent's color, and no-vig bookmaker probabilities
   conditional on no push. GI matches are unverified, and MI estimates are unvalidated.
   Missing or invalid probabilities remain unavailable.
-  GI is uncalibrated; its spread estimate includes market blending and is shown only when
-  its original line equals the selected book's line. MI is a research-only empirical
+  GI is uncalibrated; its spread estimate uses the displayed GI score margin and a
+  continuous normal approximation that does not explicitly model pushes. It requires
+  a valid model weight, margin standard deviation, two opposing lines and prices.
+  MI is a research-only empirical
   margin-residual estimate, not a validated or calibrated probability. It requires a current
   forecast and at least 100 chronological calibration games; spread estimates use the
   selected book's current spread. Push probability is excluded from plotted side lines.
@@ -119,7 +121,9 @@ data-specific limitations remain alongside the relevant results.
   retain MI names with neutral helmets; bookmaker and scenario details use MI names.
   A per-contest selector switches between bookmakers' latest eligible pregame snapshots;
   it displays both teams' moneyline, spreads, prices, no-vig market win chances and
-  conditional $1 net win/loss values. Select either or both sides beside the corresponding
+  conditional $1 net win/loss values. Comparison notes identify Mike (Game Intelligence),
+  Liwei (Market Intelligence), Pavlos (Bookmaker), and Reima (Game Result, in Gamehut).
+  Quote freshness is summarized in the page notes rather than on each card. Select either or both sides beside the corresponding
   price. Selections from other bookmakers remain selected when switching, and their count
   remains visible. The save icon next to kickoff saves only that contest's selected $1
   paper wagers as an immutable plan named for the contest and save timestamp. The chosen
@@ -127,13 +131,19 @@ data-specific limitations remain alongside the relevant results.
   payouts are not statistical EV.
   GI moneyline win probabilities use the current-week, access-code-protected Gameintel data
   and the same unique but unverified team-name matching as Gametime. MI probabilities come
-  from a separate current Gametime research estimate, when available. They are unvalidated,
-  not part of the frozen Gameplan forecast, and are not saved with the plan. Each book
+  from a separate current Gametime research estimate, when available. They are unvalidated
+  and not part of the frozen Gameplan forecast. Saving also captures available GI values and
+  the current MI research projection with its probabilities for every selected book, as
+  client-supplied, unverified comparison snapshots that never affect settlement. Retrying
+  the same save retains its original snapshot. Saving waits for comparison loading to
+  finish; failed or unavailable estimates are omitted. Each book
   groups Moneyline and Spread numbers beneath their respective probability charts. Each
   chart stacks GI, MI and BM bars, with percentages ordered away, home, then push.
   Narrow segments may not fit a label; complete values are available to screen readers.
-  Spread probabilities use the selected line: GI's inferred not-cover includes possible
-  pushes, and no-vig BM probabilities are conditional on no push. MI spread estimates
+  GI spread probabilities use the selected line, displayed score margin, configured model
+  weight and no-vig bookmaker prices, as in Gametime. The continuous approximation does
+  not model pushes; the inferred not-cover complement uses the opponent's color.
+  Missing inputs leave GI unavailable. No-vig BM probabilities are conditional on no push. MI spread estimates
   require a current detail quote for the same bookmaker and spread line. The away and home
   segments use matched Gameintel helmet shell colors when available, or fallback colors.
   Once loading completes, unavailable GI, MI and BM bars are hidden. Within each date,
@@ -144,13 +154,26 @@ data-specific limitations remain alongside the relevant results.
   frozen quotes/predictions. Games are grouped by local kickoff date and initially show
   compact Moneyline and Spread comparisons; expand a game to see detailed diagrams,
   bookmaker selection and a saved paper results table ordered by Moneyline then Spread.
+  Helmets use primary and alternate colors from the current FBS team catalog. Saved
+  team names are matched word by word from the start until one catalog entry remains.
+  If a later word eliminates all candidates, the shortest normalized name from the
+  previous filter is selected, with catalog order breaking ties. A missing first-word
+  match or ambiguity after the name is exhausted remains neutral. Matches are not
+  identity-verified.
+  Catalog failures are reported and can be retried without changing saved plans.
   The table shows each frozen selection, line, odds, result and net. Agreement animation can be toggled.
-  Bookmaker bars use the selected quote's implied probabilities; saved GI and MI
-  probabilities are unavailable and no current MI estimate is substituted.
+  An unavailable current quote lookup uses saved quotes without a notice; other lookup
+  failures are reported outside the game cards with the affected game.
+  Bookmaker bars use the selected quote's implied probabilities. MI uses the saved research
+  projection and its saved moneyline probability when present; its saved spread probability
+  is shown only for its saved selected quote. No current MI estimate is substituted.
+  Missing probabilities remain blank, and older plans fall back to their paper-plan forecast.
   Each contest has Moneyline and Spread comparison diagrams:
-  MI uses the frozen forecast, GI is unavailable because it was not saved, and GR uses
-  identity-verified final scores. GR is the outright winner in both diagrams, not the
-  spread-covering side; agreement lines indicate the same team, not bet settlement.
+  GI is not displayed, and Reima uses identity-verified final scores: the outright
+  winner for moneyline and the actual covering side at the selected line for spread.
+  A spread push or unavailable line has no Reima agreement. Pavlos represents the
+  bookmaker's favorite, not a predicted cover. Agreement lines indicate the same
+  team, not settlement of the saved wagers.
   Current bookmaker snapshots are selectable when the subscriber Gametime endpoint still
   has the contest; the most recent current quote is selected by default. Saved quotes are
   also selectable and are used as fallback when current quotes are unavailable. Diagram

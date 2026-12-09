@@ -9,6 +9,7 @@ import { TeamSearch } from "../components/TeamSearch";
 import { matchGameintel } from "../gamedayMatch";
 import { comparisons } from "../gametimeComparison";
 import { comparisonProbabilities } from "../comparisonProbabilities";
+import { comparisonLegend } from "../comparisonLabels";
 import { localDay, localTime } from "../localKickoff";
 import {
   SubscriberAccessError, subscriberRequest, type GamedayDetail, type Quote, type UpcomingGame,
@@ -48,7 +49,7 @@ function projectedSpread(away: number | null | undefined, home: number | null | 
 
 type DetailState = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; detail: GamedayDetail };
 type IntelState = { status: "loading" } | { status: "needs-code"; wrong: boolean } |
-  { status: "error"; message: string } | { status: "ready"; games: Game[]; week: number; uncalibrated: boolean };
+  { status: "error"; message: string } | { status: "ready"; games: Game[]; week: number; uncalibrated: boolean; modelWeight: number | undefined };
 
 function latestQuote(quotes: Quote[]): Quote | undefined {
   return quotes.reduce<Quote | undefined>((latest, quote) => {
@@ -61,7 +62,7 @@ function latestQuote(quotes: Quote[]): Quote | undefined {
 function Analysis({ game, detail, gameintel, afterCutoff }: { game: UpcomingGame; detail: GamedayDetail; gameintel?: Game; afterCutoff: boolean }) {
   return <section className="mt-4 border-t border-line pt-4" aria-label="Game analysis">
     <h3 className="font-bold">Market Intelligence analysis</h3>
-    <p className="text-sm text-muted">MI contest: {matchup(game)}</p>
+    <p className="text-sm text-muted">Liwei contest: {matchup(game)}</p>
     <p className="text-sm text-muted">As of {date(detail.as_of)} · Ridge score forecast, separate from Gameintel’s legacy regression model.</p>
     {afterCutoff && <p className="text-sm text-warn">This analysis was computed after the conservative pregame cutoff; it is not a frozen pregame forecast.</p>}
     {gameintel && <p className="text-sm text-muted">Unverified Gameintel name match: {gameintel.away_team} at {gameintel.home_team}</p>}
@@ -133,7 +134,8 @@ export function GamedayBoard() {
         }
         const week = await api.week(SEASON);
         if (!Array.isArray(week.games)) throw new Error("Gameintel returned an invalid game list.");
-        if (active) setIntel({ status: "ready", games: week.games, week: week.week, uncalibrated: status.uncalibrated === true });
+        if (active) setIntel({ status: "ready", games: week.games, week: week.week,
+          uncalibrated: status.uncalibrated === true, modelWeight: status.settings?.model_weight });
       } catch (error) {
         if (!active) return;
         if (error instanceof AccessCodeError) setIntel({ status: "needs-code", wrong: true });
@@ -230,15 +232,10 @@ export function GamedayBoard() {
     visibleGroups.set(day, [...(visibleGroups.get(day) ?? []), game]);
   }
   return <>
-    <p className="text-sm text-muted">Odds are observed pregame snapshots, not executable prices. {intel.status === "ready" && intel.uncalibrated ? "Gameintel is uncalibrated and experimental." : ""}</p>
     {intel.status === "needs-code" && <AccessCodeForm wrong={intel.wrong} onSubmit={(code) => {
       setAccessCode(code); setIntelRetry((value) => value + 1);
     }} />}
     {intel.status === "error" && <ErrorBanner message={`Gameintel scores: ${intel.message}`} onRetry={() => setIntelRetry((n) => n + 1)} />}
-    {intel.status === "ready" && <details className="text-sm text-muted">
-      <summary className="cursor-pointer">About Gameintel matches</summary>
-      <p>Gameintel scores use the current Week {intel.week} slate. Unverified name matches require each Gameintel team name to appear in the corresponding market team name, within one UTC day; ambiguous matches are excluded. Market Intelligence and Gameintel are distinct models.</p>
-    </details>}
     {error && <ErrorBanner message={error} onRetry={() => setListRetry((n) => n + 1)} />}
     {!games && !error && <p role="status">Loading games…</p>}
     {games && <div className="flex flex-wrap items-center justify-between gap-3">
@@ -263,7 +260,7 @@ export function GamedayBoard() {
       {gameTab === "trueup" && intel.status === "loading" ? "Loading Gameintel to identify TRUEUP games."
         : gameTab === "trueup" && intel.status !== "ready" ? "TRUEUP requires Gameintel data to identify unavailable games."
         : gameTab === "trueup" && researchQueue.some((game) => !details[game.game_id] || details[game.game_id].status === "loading")
-          ? "Checking games for missing GI picks."
+          ? "Checking games for missing Mike picks."
         : search.trim() ? "No teams match your search in this tab." : `No ${gameTab === "trueup" ? "TRUEUP" : gameTab} games.`}
     </p>}
     {filteredGames.length > 0 && (intel.status === "loading" || filteredGames.some((game) =>
@@ -279,7 +276,8 @@ export function GamedayBoard() {
           ?? latestQuote(detail.quotes) : undefined;
         const gameintel = matches.get(game.game_id);
         const picks = comparisons(gameintel, detail, quote);
-        const probabilities = comparisonProbabilities(gameintel, detail, quote, intel.status === "loading", !state || state.status === "loading");
+        const probabilities = comparisonProbabilities(gameintel, detail, quote, intel.status === "loading", !state || state.status === "loading",
+          { modelWeight: intel.status === "ready" ? intel.modelWeight : undefined });
         const afterCutoff = !!detail && Date.parse(detail.as_of) >= Date.parse(game.commence_time);
         const miPrediction = detail?.forecast.prediction;
         const mi = miPrediction
@@ -381,7 +379,8 @@ export function GamedayBoard() {
           </div>
           <div id={id} hidden={!isOpen}>{isOpen && (detail ? <>
             <Analysis game={game} detail={detail} gameintel={gameintel} afterCutoff={afterCutoff} />
-            <OddsHistory gameId={game.game_id} intel={gameintel} detail={detail} quote={quote} request={request} />
+            <OddsHistory gameId={game.game_id} intel={gameintel} detail={detail} quote={quote} request={request}
+              giModelWeight={intel.status === "ready" ? intel.modelWeight : undefined} />
           </> : <p role="status" className="text-sm">{state?.status === "error" ? "Analysis unavailable. Retry above." : "Loading game analysis…"}</p>)}</div>
           </div>
         </article>;
@@ -392,11 +391,14 @@ export function GamedayBoard() {
       <span className="text-sm">Games {currentPage * PAGE_SIZE + 1}–{Math.min((currentPage + 1) * PAGE_SIZE, filteredGames.length)} of {filteredGames.length}</span>
       <button className={button} disabled={(currentPage + 1) * PAGE_SIZE >= filteredGames.length} onClick={() => { setExpanded(null); setPage(currentPage + 1); }}>Next games</button>
     </div>}
-    {games && games.length > 0 && <section aria-label="Gametime notes" className="border-t border-line pt-4 text-xs text-muted">
-      <p>GI = Gameintel · MI = Market Intelligence · BM = bookmaker</p>
-      <p>TRUEUP includes games from both statuses without a unique GI match or a usable GI Moneyline or Spread pick. A spread pick requires the selected bookmaker’s line; changing books can change the tab. Games waiting on analysis or a failed analysis are not moved based on missing spread data. If GI cannot be loaded, availability is unknown.</p>
-      <p>Edges connect agreeing sides; spread models use the selected bookmaker’s line and BM indicates its favorite. Pushes and ties are undecided.</p>
-      <p>Bars: away, home, then push. Tiny segments may not fit a label. In GI spread, the neutral segment is the selected side’s inferred not-cover probability, including any push; its cover probability is blended. BM spread probabilities are no-vig conditional on no push. MI is a current unvalidated research estimate; GI is experimental and its name match is unverified.</p>
-    </section>}
+    <section aria-label="Gametime notes" className="border-t border-line pt-4 text-xs text-muted">
+      <p>Odds are observed pregame snapshots, not executable prices. {intel.status === "ready" && intel.uncalibrated ? "Gameintel is uncalibrated and experimental." : ""}</p>
+      <p>{comparisonLegend}</p>
+      {games && games.length > 0 && <>
+      <p>TRUEUP includes games from both statuses without a unique Mike match or a usable Mike Moneyline or Spread pick. A spread pick requires the selected bookmaker’s line; changing books can change the tab. Games waiting on analysis or a failed analysis are not moved based on missing spread data. If Mike cannot be loaded, availability is unknown.</p>
+      <p>Edges connect agreeing sides; spread models use the selected bookmaker’s line and Pavlos indicates its favorite. Pushes and ties are undecided.</p>
+      <p>Bars: away, home, then push. Tiny segments may not fit a label. Mike's spread uses the displayed score margin, model uncertainty and configured weight, blended with the selected book’s no-vig prices at its line. It approximates continuous outcomes and does not model pushes; the opponent-colored segment is the selected side’s not-cover complement. Pavlos's spread probabilities are conditional on no push. Liwei is a current unvalidated research estimate; Mike is experimental and its name match is unverified.</p>
+      </>}
+    </section>
   </>;
 }

@@ -63,7 +63,8 @@ export type Week = {
   skipped: unknown[];
 };
 
-export type Status = { access_code_required: boolean; paper_mode: boolean; uncalibrated?: boolean };
+export type Status = { access_code_required: boolean; paper_mode: boolean; uncalibrated?: boolean;
+  settings?: { model_weight?: number } };
 
 /** The server asked for the access code (HTTP 401): the page should ask the user for it. */
 export class AccessCodeError extends Error {}
@@ -195,6 +196,7 @@ export type Performance = { season: number; weeks: WeekRecord[]; totals: BetStat
 
 export const api = {
   status: () => request<Status>("/status"),
+  teamColors: (season: number) => request<unknown>(`/team-colors?season=${encodeURIComponent(season)}`),
   /** Suggested stakes for the chosen bets; free and saves nothing. Caution bets the user picked count. */
   allocate: (opportunities: Opportunity[], settings: SizingSettings) =>
     request<Allocation>("/allocate", { method: "POST", body: JSON.stringify({ ...settings, opportunities, include_caution: true }) }),

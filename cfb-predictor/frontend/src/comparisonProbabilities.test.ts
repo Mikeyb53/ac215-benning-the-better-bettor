@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { comparisonProbabilities, outcomes } from "./comparisonProbabilities";
+import { comparisonProbabilities, gametimeGiSpreadProbability, outcomes } from "./comparisonProbabilities";
 import type { Game } from "./api";
 import type { GamedayDetail, Quote } from "./subscriberApi";
 
@@ -28,4 +28,44 @@ it("rejects invalid probabilities and reports loading independently", () => {
   expect(result.moneyline.MI.kind).toBe("loading");
   expect(result.moneyline.BM.kind).toBe("loading");
   expect(result.spread.GI.kind).toBe("loading");
+});
+
+it("recomputes GI at the selected line and blends the selected side with no-vig prices", () => {
+  const game = { ...intel, predicted_score: { Home: 30.1, Away: 24 },
+    betting_analysis: { ...intel.betting_analysis!, margin_sd: 15,
+      spread: { ...intel.betting_analysis!.spread, home_spread: -2.5 } } };
+  const result = gametimeGiSpreadProbability(game, quote, 0.5);
+  expect(result.kind).toBe("partial");
+  if (result.kind !== "partial") throw new Error("expected GI probability");
+  expect(result.side).toBe("home");
+  expect(result.probability).toBeCloseTo(0.551802, 5);
+  const shifted = gametimeGiSpreadProbability(game, { ...quote, home_spread: -7, away_spread: 7 }, 0.5);
+  expect(shifted.kind).toBe("partial");
+  if (shifted.kind !== "partial") throw new Error("expected GI probability");
+  expect(shifted.side).toBe("away");
+  expect(shifted.probability).toBeCloseTo(0.501092, 5);
+  expect(gametimeGiSpreadProbability({ ...game, predicted_score: { Home: 30, Away: 24 } },
+    { ...quote, home_spread: -6, away_spread: 6 }, 0.5))
+    .toEqual({ kind: "unavailable" });
+  expect(gametimeGiSpreadProbability(game, quote, 0)).toEqual({ kind: "partial", side: "home", probability: 12 / 23, continuousApproximation: true });
+  const modelOnly = gametimeGiSpreadProbability(game, quote, 1);
+  expect(modelOnly.kind).toBe("partial");
+  if (modelOnly.kind !== "partial") throw new Error("expected GI probability");
+  expect(modelOnly.probability).toBeCloseTo(0.581864, 5);
+});
+
+it("does not fabricate GI probabilities when inputs are missing or invalid", () => {
+  const game = { ...intel, predicted_score: { Home: 30, Away: 24 },
+    betting_analysis: { ...intel.betting_analysis!, margin_sd: 15 } };
+  for (const [q, weight] of [
+    [undefined, 0.5], [{ ...quote, home_spread_price: null }, 0.5],
+    [{ ...quote, home_spread_price: -110.5 }, 0.5],
+    [{ ...quote, away_spread: 4 }, 0.5], [quote, undefined], [quote, 1.1],
+  ] as const) {
+    expect(gametimeGiSpreadProbability(game, q, weight)).toEqual({ kind: "unavailable" });
+  }
+  expect(gametimeGiSpreadProbability({ ...game, betting_analysis: { ...game.betting_analysis, margin_sd: 0 } }, quote, 0.5))
+    .toEqual({ kind: "unavailable" });
+  expect(gametimeGiSpreadProbability({ ...game, predicted_score: { Home: NaN, Away: 24 } }, quote, 0.5))
+    .toEqual({ kind: "unavailable" });
 });

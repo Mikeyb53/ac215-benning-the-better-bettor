@@ -76,6 +76,12 @@ async def etl_slate(season: int, week: int | None) -> dict:
         r.raise_for_status()
         return r.json()
 
+async def etl_team_colors(season: int) -> dict:
+    async with await _client(config.ETL_URL, SLATE_TIMEOUT) as c:
+        r = await c.get(f"{config.ETL_URL}/team-colors", params={"season": season})
+        r.raise_for_status()
+        return r.json()
+
 
 async def regression_predict_batch(games: list[dict], season: int) -> dict:
     async with await _client(config.REGRESSION_URL, SLATE_TIMEOUT) as c:

@@ -1,20 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, AccessCodeError, getAccessCode, setAccessCode, type Game } from "../api";
 import { matchGameintel } from "../gamedayMatch";
-import { SubscriberAccessError, subscriberRequest, type GamedayDetail, type Preview, type ScenarioRow } from "../subscriberApi";
+import { SubscriberAccessError, subscriberRequest, type ComparisonSnapshot, type GamedayDetail, type Preview, type SavedProbability, type SavedProjection, type ScenarioRow } from "../subscriberApi";
 import { useSubscriberSession } from "../useSubscriberSession";
 import { SEASON } from "../pages/ThisWeek";
 import { AccessCodeForm, ErrorBanner } from "./Notices";
 import { WinProbabilityBars } from "./WinProbabilityBars";
 import { ContestHeading } from "./ContestHeading";
 import { impliedProbability as implied } from "../moneylineProbability";
-import { comparisonProbabilities } from "../comparisonProbabilities";
+import { comparisonProbabilities, type NodeProbability } from "../comparisonProbabilities";
 import type { Quote } from "../subscriberApi";
 import { localDay, localTime } from "../localKickoff";
 import { comparisons } from "../gametimeComparison";
+import { comparisonLegend } from "../comparisonLabels";
 
 type Intel = { status: "loading" } | { status: "needs-code"; wrong: boolean } |
-  { status: "error"; message: string } | { status: "ready"; games: Game[] };
+  { status: "error"; message: string } | { status: "ready"; games: Game[]; modelWeight: number | undefined };
 type Research = { status: "loading" } | { status: "error"; message: string } |
   { status: "ready"; detail: GamedayDetail };
 
@@ -32,11 +33,21 @@ function line(value: number | null | undefined) {
   return typeof value === "number" && Number.isFinite(value) ? `${value > 0 ? "+" : ""}${value}` : "—";
 }
 
-export function GameplanPreview({ preview, selected, toggle, save, busy, giGames, teamFilter }: {
+function savedProbability(value: NodeProbability): SavedProbability | null {
+  return value.kind === "outcomes" || value.kind === "partial" ? value : null;
+}
+
+function savedPrediction(home: number | undefined, away: number | undefined): SavedProjection | null {
+  return typeof home === "number" && Number.isFinite(home) && home >= 0 && home <= 1000
+    && typeof away === "number" && Number.isFinite(away) && away >= 0 && away <= 1000
+    ? { home_points: home, away_points: away } : null;
+}
+
+export function GameplanPreview({ preview, selected, toggle, save, busy, giGames, giModelWeight, teamFilter }: {
   preview: Preview; selected: { row_key: string; side: "home" | "away" }[];
   toggle: (key: string, side: "home" | "away") => void;
-  save: (contestId: string) => void; busy: boolean;
-  giGames?: Game[]; teamFilter?: string;
+  save: (contestId: string, snapshot: ComparisonSnapshot) => void; busy: boolean;
+  giGames?: Game[]; giModelWeight?: number; teamFilter?: string;
 }) {
   const { session, signOut } = useSubscriberSession();
   const [intel, setIntel] = useState<Intel>({ status: "loading" });
@@ -63,7 +74,7 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
         }
         const week = await api.week(SEASON);
         if (!Array.isArray(week.games)) throw new Error("Gameintel returned an invalid game list.");
-        if (active) setIntel({ status: "ready", games: week.games });
+        if (active) setIntel({ status: "ready", games: week.games, modelWeight: status.settings?.model_weight });
       } catch (error) {
         if (!active) return;
         if (error instanceof AccessCodeError) setIntel({ status: "needs-code", wrong: true });
@@ -96,7 +107,7 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
         } catch (error) {
           if (!active || (error instanceof DOMException && error.name === "AbortError")) continue;
           if (error instanceof SubscriberAccessError) signOut();
-          setResearch((current) => ({ ...current, [id]: { status: "error", message: error instanceof Error ? error.message : "MI probability unavailable." } }));
+          setResearch((current) => ({ ...current, [id]: { status: "error", message: error instanceof Error ? error.message : "Research probability unavailable." } }));
         }
       }
     }
@@ -120,13 +131,33 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
       candidate.bookmaker_key === quote.bookmaker_key && candidate.home_spread === quote.home_spread
       && candidate.away_spread === quote.away_spread);
     const enriched = quote && { ...quote, research_cover_probability: matchingQuote?.research_cover_probability };
-    const probabilities = comparisonProbabilities(matchedGame, detail, enriched, !giGames && intel.status === "loading", false);
+    const modelWeight = giGames ? giModelWeight : intel.status === "ready" ? intel.modelWeight : undefined;
+    const probabilities = comparisonProbabilities(matchedGame, detail, enriched, !giGames && intel.status === "loading", false, { modelWeight });
     if (miLoading) {
       probabilities.moneyline.MI = { kind: "loading" };
       probabilities.spread.MI = { kind: "loading" };
     }
     const values = [...Object.values(probabilities.moneyline), ...Object.values(probabilities.spread)];
+    const giPrediction = savedPrediction(matchedGame?.predicted_score?.[matchedGame.home_team], matchedGame?.predicted_score?.[matchedGame.away_team]);
+    const miPrediction = savedPrediction(detail?.forecast.prediction?.home_points, detail?.forecast.prediction?.away_points);
+    const snapshot: ComparisonSnapshot = {
+      contest_id: id,
+      gi: { prediction: giPrediction, moneyline: giPrediction ? savedProbability(probabilities.moneyline.GI) : null, spread: {} },
+      mi: { prediction: miPrediction, moneyline: miPrediction ? savedProbability(probabilities.moneyline.MI) : null, spread: {} },
+      mi_as_of: detail?.as_of && Number.isFinite(Date.parse(detail.as_of)) ? detail.as_of : null,
+    };
+    for (const row of rows.filter((item) => selected.some((selection) => selection.row_key === item.key))) {
+      const currentQuote = detail?.quotes?.find((candidate) =>
+        candidate.bookmaker_key === row.quote.bookmaker_key && candidate.home_spread === row.quote.home_spread
+        && candidate.away_spread === row.quote.away_spread);
+      const saved = comparisonProbabilities(matchedGame, detail, {
+        ...row.quote, research_cover_probability: currentQuote?.research_cover_probability,
+      }, false, false, { modelWeight });
+      snapshot.gi.spread[row.key] = giPrediction ? savedProbability(saved.spread.GI) : null;
+      snapshot.mi.spread[row.key] = miPrediction ? savedProbability(saved.spread.MI) : null;
+    }
     return { id, game, rows, books, matchedGame, bookKey, probabilities,
+      snapshot,
       loading: (!giGames && intel.status === "loading") || miLoading,
       unavailable: values.some((value) => value.kind === "unavailable") };
   });
@@ -144,12 +175,12 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
 
   return <>
     {!giGames && intel.status === "needs-code" && <AccessCodeForm wrong={intel.wrong} onSubmit={(code) => { setAccessCode(code); setRetry((n) => n + 1); }} />}
-    {!giGames && intel.status === "error" && <ErrorBanner message={`GI probability: ${intel.message}`} onRetry={() => setRetry((n) => n + 1)} />}
-    {giGames && !groups.size && <p>No GI-eligible upcoming games match this team.</p>}
+    {!giGames && intel.status === "error" && <ErrorBanner message={`Mike probability: ${intel.message}`} onRetry={() => setRetry((n) => n + 1)} />}
+    {giGames && !groups.size && <p>No Mike-eligible upcoming games match this team.</p>}
     {[...groups].map(([day, games]) => <section key={day} className="flex flex-col gap-3">
       <h2 className="m-0 text-xl font-bold">{day}</h2>
       {(games.some((card) => card.loading) ? games : [...games].sort((a, b) => Number(a.unavailable) - Number(b.unavailable)))
-        .map(({ id, game, rows, books, matchedGame, bookKey, probabilities }) => {
+        .map(({ id, game, rows, books, matchedGame, bookKey, probabilities, snapshot, loading }) => {
         const selectedCount = selected.filter((item) => rows.some((row) => row.key === item.row_key)).length;
         return <article key={id} className="rounded-2xl border border-line bg-card p-5" aria-label={`${game.away_team} at ${game.home_team}`}>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -160,7 +191,7 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
               <time className="text-sm text-muted" dateTime={game.commence_time}>{localTime(game.commence_time)}</time>
               <button type="button" className="flex h-10 w-10 items-center justify-center rounded-lg border border-field text-ink disabled:opacity-50"
                 aria-label={`Save paper plan for ${game.away_team} at ${game.home_team}`}
-                title={`Save paper plan (${selectedCount} selected)`} disabled={busy || !selectedCount} onClick={() => save(id)}>
+                title={`Save paper plan (${selectedCount} selected)`} disabled={busy || loading || !selectedCount} onClick={() => save(id, snapshot)}>
                 <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M5 3h12l3 3v15H4V3zm3 0v6h8V3M8 21v-8h8v8" />
                 </svg>
@@ -179,16 +210,16 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
               onChange={(event) => setBookmakers((current) => ({ ...current, [id]: event.target.value }))} disabled={busy}>
               {[...books].map(([key, rows]) => <option key={key} value={key}
                 disabled={!!giGames && comparisons(matchedGame, undefined, rows[0].quote).spread.GI === null}>
-                {rows[0].quote.bookmaker_title || key}{giGames && comparisons(matchedGame, undefined, rows[0].quote).spread.GI === null ? " (GI pick unavailable)" : ""}
+                {rows[0].quote.bookmaker_title || key}{giGames && comparisons(matchedGame, undefined, rows[0].quote).spread.GI === null ? " (Mike pick unavailable)" : ""}
               </option>)}
             </select>
           </label>}
           {selectedCount > 0 && <p className="text-sm">{selectedCount} selected · ${selectedCount}.00 paper exposure (all bookmakers)</p>}
+          {selectedCount > 0 && loading && <p role="status" className="text-sm text-muted">Waiting for comparison estimates before saving…</p>}
           {[...books].filter(([key]) => key === bookKey).map(([key, bookRows]) => {
             const quote = bookRows[0].quote;
             return <section key={key} className="mt-4 border-t border-line pt-3" aria-label={`${quote.bookmaker_title || key} prices`}>
               <h4 className="m-0 font-semibold">{quote.bookmaker_title || key}</h4>
-              <p className="text-xs text-muted">Snapshot: {bookRows[0].freshness}</p>
               <div className="mt-3 grid gap-5 md:grid-cols-2">{(["moneyline", "spread"] as const).map((market) => {
                 const title = market === "moneyline" ? "Moneyline" : "Spread";
                 return <section key={market} className="min-w-0" aria-label={`${title} comparison`}>
@@ -227,12 +258,13 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
       })}
     </section>)}
     <section aria-label="Gameplan comparison notes" className="border-t border-line pt-4 text-sm text-muted">
+      <p>{comparisonLegend}</p>
       <p>Times are local. Prices are the latest eligible pregame snapshot per bookmaker, not executable. Win/loss values are conditional net for a $1 paper stake, not expected value. Spread pushes return $0 net.</p>
-      <p>Bars are ordered away, home, then push. GI uses approximate team-name matching and experimental estimates. MI is a current, unvalidated research estimate, not the frozen Gameplan forecast. Bookmaker probabilities are no-vig; spread is conditional on no push. GI spread uses its selected line and shows not-cover, including possible pushes. Probabilities are not saved with the plan.</p>
+      <p>Bars are ordered away, home, then push. Mike (Gameintel) uses approximate team-name matching and experimental estimates. Mike's spread blends its displayed score margin and configured model weight with the selected bookmaker's no-vig spread prices. It uses a continuous approximation that does not model pushes; the opponent-colored segment is the selected side's not-cover complement. Liwei (Market Intelligence) is a current, unvalidated research estimate, not the frozen Gameplan forecast. Available Mike and Liwei comparison values are saved as unverified client-supplied snapshots, separate from settlement. Pavlos's bookmaker probabilities are no-vig; spread is conditional on no push. Quotes may be stale.</p>
       <p>Unavailable probability bars are hidden. After loading, games missing any probability move to the bottom of their date; changing bookmakers can change the order.</p>
       {contests.filter(([id]) => !giGames || [...groups.values()].some((items) => items.some((item) => item.id === id)))
         .map(([id, { game, no_quote_reason }]) => <div key={id} className="text-warn">
-        {research[id]?.status === "error" && <p>{game.away_team} at {game.home_team}: MI probability unavailable: {research[id].message}</p>}
+        {research[id]?.status === "error" && <p>{game.away_team} at {game.home_team}: Liwei probability unavailable: {research[id].message}</p>}
         {no_quote_reason && <p>{game.away_team} at {game.home_team}: {no_quote_reason}</p>}
       </div>)}
     </section>

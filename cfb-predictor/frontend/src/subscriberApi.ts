@@ -17,6 +17,16 @@ export type UpcomingGame = Contest & {
 };
 
 export type OutcomeProbabilities = { home: number; away: number; push: number };
+export type SavedProbability =
+  | { kind: "outcomes"; values: OutcomeProbabilities; conditionalOnNoPush?: boolean }
+  | { kind: "partial"; side: "home" | "away"; probability: number; continuousApproximation?: boolean };
+export type SavedProjection = { home_points: number; away_points: number };
+export type ComparisonSnapshot = {
+  contest_id: string;
+  gi: { prediction: SavedProjection | null; moneyline: SavedProbability | null; spread: Record<string, SavedProbability | null> };
+  mi: { prediction: SavedProjection | null; moneyline: SavedProbability | null; spread: Record<string, SavedProbability | null> };
+  mi_as_of: string | null;
+};
 
 export type Quote = {
   snapshot_id?: number | string;
@@ -79,6 +89,7 @@ export type Preview = {
   contests: Record<string, {
     game: Contest; no_quote_reason?: string;
     projection?: { forecast: { home_points: number; away_points: number; home_margin: number } | null };
+    comparison_snapshot?: ComparisonSnapshot;
   }>;
   rows: ScenarioRow[];
   summary: { all: Totals };
@@ -122,6 +133,12 @@ export type GamedayDetail = {
 
 export class SubscriberAccessError extends Error {}
 
+export class SubscriberRequestError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+  }
+}
+
 export async function subscriberRequest<T>(credential: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try {
@@ -144,7 +161,7 @@ export async function subscriberRequest<T>(credential: string, path: string, bod
   }
   if (!response.ok) {
     const error: { detail?: unknown } = await response.json();
-    throw new Error(typeof error.detail === "string" ? error.detail : `Subscriber request failed (${response.status}).`);
+    throw new SubscriberRequestError(typeof error.detail === "string" ? error.detail : `Subscriber request failed (${response.status}).`, response.status);
   }
   return response.json();
 }

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import cloud_logging
 import etl                              # your existing scraping code
 from documents import build_documents
-from odds import all_kicked_off, current_week, fetch_odds, fetch_slate
+from odds import all_kicked_off, current_week, fetch_odds, fetch_slate, team_colors
 
 
 MANIFEST_PATH = os.getenv("DATA_MANIFEST_PATH", "/app/data/data_manifest.jsonl")
@@ -136,6 +136,14 @@ def odds(home: str, away: str, season: int = 2026):
     if result is None:
         raise HTTPException(404, f"No betting lines found for {away} at {home} in {season}")
     return result
+
+@app.get("/team-colors", summary="FBS team helmet colors")
+def colors(season: int = 2026):
+    try:
+        return {"season": season, "teams": team_colors(season, strict=True)}
+    except Exception as e:
+        log.exception("team color catalog failed")
+        raise HTTPException(502, "Team color catalog unavailable") from e
 
 @app.get("/slate", summary="A week's games, lines and final scores")
 def slate(season: int = 2026, week: int | None = None):

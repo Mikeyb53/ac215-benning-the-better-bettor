@@ -211,6 +211,20 @@ class SlateTests(unittest.TestCase):
         self.assertIs(first, second)
         self.assertEqual(first, {"Ohio State": ["#ba0c2f", "#a7b1b7"], "Rice": ["#00205b", "#00205b"]})
 
+    def test_catalog_returns_colors_and_surfaces_upstream_failure(self):
+        with patch.object(odds, "_get", return_value=[{"school": "Ohio State", "color": "#BA0C2F", "alternateColor": "#FFFFFF"}]):
+            self.assertEqual(main.colors(2026), {"season": 2026, "teams": {"Ohio State": ["#ba0c2f", "#ffffff"]}})
+        odds._team_colors.clear()
+        with patch.object(odds, "_get", side_effect=RuntimeError("offline")):
+            with self.assertRaises(HTTPException) as error:
+                main.colors(2026)
+            self.assertEqual(error.exception.status_code, 502)
+        with patch.object(odds, "_get", return_value=[]):
+            with self.assertRaises(HTTPException) as error:
+                main.colors(2026)
+            self.assertEqual(error.exception.status_code, 502)
+        self.assertNotIn(2026, odds._team_colors)
+
     def test_a_failed_color_lookup_does_not_fail_the_slate_and_is_retried(self):
         games = [{"id": 1, "homeTeam": "Ohio State", "awayTeam": "Michigan",
                   "homeClassification": "fbs", "awayClassification": "fbs"}]

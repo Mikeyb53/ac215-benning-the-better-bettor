@@ -104,6 +104,27 @@ def test_selection_rejects_duplicate_keys_and_client_predictions():
         SaveRequest(**args, forecast={"home_margin": 100})
 
 
+def test_comparison_snapshot_validates_untrusted_values():
+    args = {"preview_id": uuid4(), "row_keys": ["x"], "name": "Paper", "idempotency_key": "abcdefgh"}
+    snapshot = {
+        "contest_id": "test",
+        "gi": {"prediction": {"home_points": 28, "away_points": 14}, "moneyline": None, "spread": {}},
+        "mi": {"prediction": {"home_points": 30, "away_points": 20},
+               "moneyline": {"kind": "outcomes", "values": {"home": 0.6, "away": 0.35, "push": 0.05}},
+               "spread": {"x": {"kind": "partial", "side": "home", "probability": 0.6}}},
+        "mi_as_of": "2026-11-29T18:15:00Z",
+    }
+    request = SaveRequest(**args, comparison_snapshot=snapshot)
+    assert request.comparison_snapshot.mi.prediction.home_points == 30
+    with pytest.raises(ValueError):
+        SaveRequest(**args, comparison_snapshot={**snapshot, "mi": {**snapshot["mi"],
+            "moneyline": {"kind": "outcomes", "values": {"home": 0.9, "away": 0.9, "push": 0}}}})
+    with pytest.raises(ValueError):
+        SaveRequest(**args, comparison_snapshot={**snapshot, "mi": {**snapshot["mi"], "prediction": None}})
+    with pytest.raises(ValueError):
+        SaveRequest(**args, comparison_snapshot={**snapshot, "mi_as_of": "2026-11-29T18:15:00"})
+
+
 def test_manual_wagers_validate_sides_prices_and_preserve_model_pick():
     original = row()
     choices = [WagerSelection(row_key=original["key"], side=side) for side in ("home", "away")]
