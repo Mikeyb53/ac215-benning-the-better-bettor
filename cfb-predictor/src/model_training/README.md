@@ -101,10 +101,10 @@ step's logs are in Cloud Logging, and train, backtest and evaluate each log a ru
 
 | Step | Files |
 |---|---|
-| prepare | `team_games.csv` (validated), `games.csv` (the season's FBS games, scores, one line each), `data_report.json` |
+| prepare | `team_games.csv` (validated; with the app's newest team-games added when given), `games.csv` (the season's FBS games, scores, one line each), `data_report.json` |
 | train | `model.joblib`, `feature_columns.json`, `metrics.json` |
 | backtest | `calibration.json`, `backtest_report.json`, `backtest_games.csv` (every prediction and bet) |
-| evaluate | `decision.json`; on promotion, the model and backtest files plus `promotion.json` in `gs://bettor-project-ml/production/` |
+| evaluate | `decision.json` (also copied to `gs://bettor-project-ml/runs/<run id>/`); on promotion, the model and backtest files plus `promotion.json` in `gs://bettor-project-ml/production/` |
 
 **The backtest.** For each game of the held-out season, from week 4 on (teams need three
 earlier games), it predicts both scores the way the regression service does: Monte Carlo
@@ -121,11 +121,20 @@ and replays the app's betting rules (one best bet per game, `MIN_EV`, the ±250 
 under the app's current settings and the calibrated ones, grading each bet at $1. `MIN_EV` and
 the price limit are reported on, not tuned: one season is too little data to tune them honestly.
 
-**The promotion checks.** The calibration must be in a plausible range (catching a broken run),
-and the model's test MAE and backtest margin MAE may be no more than 0.05 points worse than
-production's when both held out the same season. The first run is promoted on the range check
-alone. Before replacing production, the old files are copied to
+**The promotion checks (champion vs challenger).** The calibration must be in a plausible range
+(catching a broken run), and the new model's test MAE and backtest margin MAE may be no more
+than 0.05 points worse than production's. The evaluate step measures both head to head: it
+scores the production model on the same held-out team-games, and replays the same held-out
+games with it using the same random samples, so the two models are compared on identical data
+even when production was tested on an earlier season. The first run is promoted on the range
+check alone. Before replacing production, the old files are copied to
 `gs://bettor-project-ml/production-archive/<time>/`, so a promotion can be rolled back.
+
+**Automated retraining.** `.github/workflows/cfb-predictor-retrain.yml` runs the pipeline every
+Tuesday from September to January, and on demand, with the app's current-season team-games
+added (`--recent-team-games-uri`) and the current season held out, then rolls out the regression
+service and orchestrator when a model is promoted. See
+[docs/retraining.md](../../docs/retraining.md).
 
 **2025 backtest results** (gradient boosting trained on 2018–2024; 601 games, weeks 4–16):
 

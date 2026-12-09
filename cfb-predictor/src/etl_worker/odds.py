@@ -11,6 +11,12 @@ log = logging.getLogger("etl_worker")
 CFBD_API_KEY = os.getenv("CFBD_API_KEY")
 CFBD_URL = "https://api.collegefootballdata.com"
 PREFERRED = ["DraftKings", "FanDuel"]   # providers to prefer, in order
+# CFBD files every bowl and playoff game under one long "postseason week 1". The app splits it
+# into 7-day windows from the postseason's start and serves window n as week POSTSEASON_BASE + n,
+# so lock, grade and the track record work as for a regular week. Keep in sync with
+# POSTSEASON_BASE in frontend/src/cards.ts.
+POSTSEASON_BASE = 20
+WINDOW = dt.timedelta(days=7)
 
 
 def _get(path: str, **params) -> list[dict]:
@@ -53,13 +59,14 @@ def _best_line(game: dict) -> dict | None:
 
 def fetch_odds(home: str, away: str, season: int) -> dict | None:
     games = [
-        g for g in _get("/lines", year=season, team=home)
+        g for g in _get("/lines", year=season, team=home, seasonType="both")
         if (g.get("homeTeam") or "").casefold() == home.casefold()
         and (g.get("awayTeam") or "").casefold() == away.casefold()
     ]
     if not games:
         return None
-    game = games[-1]
+    # "both" doesn't come back in date order; a rematch in a bowl or the playoff is the later game
+    game = max(games, key=lambda g: g.get("startDate") or "")
     line = _best_line(game)
     if line is None:
         return None
@@ -73,17 +80,32 @@ def _parse_date(s: str) -> dt.datetime:
     return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
+def _postseason(calendar: list[dict]) -> dict | None:
+    return next((w for w in calendar if w.get("seasonType") == "postseason"), None)
+
+
 def current_week(season: int, now: dt.datetime | None = None) -> int | None:
-    """The first regular-season week whose window hasn't ended yet."""
+    """The first regular-season week whose window hasn't ended yet; after the regular season,
+    the postseason window that holds `now` (as POSTSEASON_BASE + n)."""
     now = now or dt.datetime.now(dt.timezone.utc)
-    weeks = sorted(
-        (w for w in _get("/calendar", year=season) if w.get("seasonType") == "regular"),
-        key=lambda w: w["week"],
-    )
+    calendar = _get("/calendar", year=season)
+    weeks = sorted((w for w in calendar if w.get("seasonType") == "regular"), key=lambda w: w["week"])
     for w in weeks:
         if _parse_date(w["endDate"]) >= now:
             return w["week"]
+    post = _postseason(calendar)
+    if post and _parse_date(post["endDate"]) >= now:
+        return POSTSEASON_BASE + 1 + max(0, (now - _parse_date(post["startDate"])) // WINDOW)
     return None
+
+
+def postseason_window(season: int, week: int) -> tuple[dt.datetime, dt.datetime] | None:
+    """Start and end of postseason week POSTSEASON_BASE + n, or None before CFBD lists the postseason."""
+    post = _postseason(_get("/calendar", year=season))
+    if post is None:
+        return None
+    start = _parse_date(post["startDate"]) + (week - POSTSEASON_BASE - 1) * WINDOW
+    return start, start + WINDOW
 
 
 def all_kicked_off(games: list[dict], now: dt.datetime | None = None) -> bool:
@@ -128,10 +150,20 @@ def team_colors(season: int, *, strict: bool = False) -> dict[str, list[str]]:
 
 
 def fetch_slate(season: int, week: int) -> list[dict]:
-    """Every FBS-vs-FBS game in one regular-season week, with its best available line and each
-    team's colors ([primary, alternate], or None when unknown)."""
-    games = _get("/games", year=season, week=week, seasonType="regular", classification="fbs")
-    lines = {g["id"]: _best_line(g) for g in _get("/lines", year=season, week=week, seasonType="regular")}
+    """Every FBS-vs-FBS game in one week, with its best available line and each team's colors
+    ([primary, alternate], or None when unknown). Weeks above POSTSEASON_BASE are bowl and playoff
+    games kicking off in that postseason window."""
+    if week > POSTSEASON_BASE:
+        window = postseason_window(season, week)
+        if window is None:
+            return []
+        start, end = window
+        games = [g for g in _get("/games", year=season, seasonType="postseason", classification="fbs")
+                 if g.get("startDate") and start <= _parse_date(g["startDate"]) < end]
+        lines = {g["id"]: _best_line(g) for g in _get("/lines", year=season, seasonType="postseason")}
+    else:
+        games = _get("/games", year=season, week=week, seasonType="regular", classification="fbs")
+        lines = {g["id"]: _best_line(g) for g in _get("/lines", year=season, week=week, seasonType="regular")}
     colors = team_colors(season)
     return [
         {

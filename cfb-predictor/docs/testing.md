@@ -27,14 +27,15 @@ fakes, so the tests are fast, free and need no API keys.
 
 | Suite | Tests | Covers |
 |---|---|---|
-| `src/orchestrator` | 59 | `/predict`, `/predict/stream` and `/ask` (streamed events, errors before and during the stream, the follow-up conversation), `/week` (including a refresh reloading the vector store), `/allocate`, `/lock` (write-once, path validation, games already started), `/grade` and `/performance`; the betting math, Kelly stakes and the simulated week, grading and closing-line value, local and bucket storage, the access code, CORS, Cloud Run settings, and the API documentation contract |
-| `src/etl_worker` | 29 | CFBD retries and timeouts, clear errors instead of empty tables, atomic writes of the stats file, the data-version record, the retrieval documents (season summaries with ranks, recent games, close matches for misspelled teams) and returning them for every team on a refresh, the upcoming-week rule (moving on once every game has kicked off), the slate (FBS games only, best line per game, team colors and what happens when they can't be fetched), odds and neutral sites |
+| `src/orchestrator` | 64 | `/predict`, `/predict/stream` and `/ask` (streamed events, errors before and during the stream, the follow-up conversation), `/week` (including a refresh reloading the vector store), `/allocate`, `/lock` (write-once, path validation, games already started), `/grade` and `/performance`; the betting math, Kelly stakes and the simulated week, grading and closing-line value, local and bucket storage, the access code, CORS, Cloud Run settings, the market-intelligence subscriber proxy and its deploy settings, and the API documentation contract |
+| `src/etl_worker` | 35 | CFBD retries and timeouts, clear errors instead of empty tables, atomic writes of the stats file, the data-version record, the retrieval documents (season summaries with ranks, recent games, close matches for misspelled teams) and returning them for every team on a refresh, the upcoming-week rule (moving on once every game has kicked off, then into the postseason weeks), the slate (FBS games only, bowl and playoff games split into seven-day weeks, best line per game, team colors and what happens when they can't be fetched), odds and neutral sites |
 | `src/regression_service` | 8 | Model loading, single and batch predictions, reproducible Monte Carlo seeds, early-season games that can't be simulated yet |
-| `src/model_training` | 36 | Data validation, training on the right seasons, the backtest (no future data leaks in; refuses a model trained on the test season), calibration, the promotion checks and archiving, and the Kubeflow pipeline's four steps. Two tests read the real 2018–2025 training file and skip if it isn't there |
-| `frontend` (unit and integration) | 41 | Formatting and card logic; the stream reader (including events split across network chunks); This Week (loading, empty, error, access code, filters, search, the slip, team colors, Refresh data); Matchup (streamed analysis, follow-ups, errors part way, missing game); Bet slip (stakes, summary, lock, already locked, kickoff warning); Track record (record, chart, grading, empty and error states) |
-| `frontend/e2e` (system) | 1 | The weekly flow: access code → This Week's ranked cards → Add to slip → Suggest stakes → Lock plan → the locked week on the Track record |
+| `src/model_training` | 44 | Data validation, merging the season's newest team-games into the training data, training on the right seasons, the backtest (no future data leaks in; refuses a model trained on the test season), calibration, champion vs. challenger on the same held-out data, the promotion checks and archiving, and the Kubeflow pipeline's four steps. Two tests read the real 2018–2025 training file and skip if it isn't there |
+| `deployment/gke` | 3 | The Pulumi program run against Pulumi's mocks: the Autopilot cluster, service names matching Docker Compose, Qdrant as its own service, images, secrets from Secret Manager, the bucket volumes, the autoscalers, the single public address, resource requests, and the health checks' 5-second timeout |
+| `frontend` (unit and integration) | 124 | Formatting and card logic; the stream reader (including events split across network chunks); the home page's week of games (loading, empty, error, access code, filters, search, the slip, team colors, Refresh data, the bowl weeks in the week picker); Matchup (streamed analysis, follow-ups, errors part way, missing game, the margin chart); Bet slip (stakes, summary, lock, already locked, kickoff warning); Track record (record, chart, grading, empty and error states); the theme toggle; and the market-intelligence subscriber tabs (sign-in, Gametime, Gameplan, Gamehut) |
+| `frontend/e2e` (system) | 1 | The weekly flow: access code → the week's ranked cards → Add to slip → Suggest stakes → Lock plan → the locked week on the Track record |
 
-**174 tests in all.**
+**279 tests in all.**
 
 ## Coverage
 
@@ -43,11 +44,12 @@ drops below **70%**, Milestone 5's requirement (Milestone 4 asks for 50%).
 
 | Suite | Coverage |
 |---|---|
-| orchestrator | 79% |
+| orchestrator | 80% |
 | etl_worker | 83% |
 | regression_service | 78% |
-| model_training | 90% |
-| frontend | 97.6% |
+| model_training | 89% |
+| gke_deployment | 99% |
+| frontend | 98.0% |
 
 Each CI run adds a per-file coverage table to the run's summary page on GitHub.
 
@@ -83,6 +85,10 @@ uv run --python 3.12 --frozen --group pipeline python -m unittest discover -s te
 ```
 
 One test: `uv run --python 3.12 --frozen python -m unittest tests.test_streaming.AskTests -v`.
+
+The GKE program's tests run the same way from `cfb-predictor/deployment/gke`
+(`uv run --frozen python -m unittest discover -s tests -v`), or in the deployment container that
+`scripts/gke_shell.sh` opens.
 
 With coverage, the way CI measures it (from a service's folder):
 
@@ -139,13 +145,14 @@ Qdrant container answers and keeps its data across a restart.
 
 ## Continuous integration
 
-`.github/workflows/cfb-predictor-tests.yml` runs seven jobs in parallel; a pull request can't be
-trusted until all are green.
+`.github/workflows/cfb-predictor-tests.yml` runs eight jobs in parallel; a pull request can't be
+trusted until all are green. On `main` the deploy workflow runs the same jobs first, and deploys
+only if they pass.
 
 | Job | Runs |
 |---|---|
 | `lint (ruff)` | ruff over all Python services; findings are annotated on the pull request's lines |
-| `orchestrator`, `etl_worker`, `regression_service`, `model_training` | the suite with coverage, the coverage report (also on the summary page), and the 70% floor |
+| `orchestrator`, `etl_worker`, `regression_service`, `model_training`, `gke_deployment` | the suite with coverage, the coverage report (also on the summary page), and the 70% floor |
 | `frontend` | `npm ci`, ESLint, TypeScript, Vitest with coverage and its 70% floor, the production build |
 | `end-to-end (Playwright)` | installs Chromium and runs the weekly flow; on a failure it uploads a report with a step-by-step browser trace |
 

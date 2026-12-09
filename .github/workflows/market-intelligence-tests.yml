@@ -1,0 +1,75 @@
+# Checks every market-intelligence change on each push and pull request that touches the service:
+# - lint: ruff (the same version as cfb-predictor's CI)
+# - tests: the whole pytest suite, including the PostgreSQL integration tests against a throwaway
+#   Postgres service container, with a line-coverage report that must reach COVERAGE_MIN
+# Google Cloud (Vertex AI, Cloud Tasks, Cloud Storage) and Google sign-in are faked, so no secrets are needed.
+name: market-intelligence tests
+
+on:
+  push:
+    paths: ["market-intelligence/**", "Sql/**", ".github/workflows/market-intelligence-tests.yml"]
+  pull_request:
+    paths: ["market-intelligence/**", "Sql/**", ".github/workflows/market-intelligence-tests.yml"]
+  workflow_dispatch:
+
+env:
+  COVERAGE_MIN: 70        # the same floor as cfb-predictor (Milestone 4 asks for 50)
+  RUFF_VERSION: 0.12.0
+
+jobs:
+  lint:
+    name: lint (ruff)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: market-intelligence
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx ruff@${RUFF_VERSION} check --output-format=github .
+
+  test:
+    name: tests + coverage
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: ci
+      # The Postgres suites only run when these are set, and each refuses anything but a disposable database
+      CANONICAL_TEST_DATABASE_URL: postgresql://postgres:ci@localhost:5432/canonical_test
+      PIPELINE_TEST_DATABASE_URL: postgresql://postgres:ci@localhost:5432/pipeline_test
+      SUBSCRIBER_TEST_DATABASE_URL: postgresql://postgres:ci@localhost:5432/subscriber_test
+      # --with pytest-cov adds the coverage plugin for this run only, so the lock file doesn't change.
+      UV_RUN: uv run --python 3.11 --frozen --extra test --with pytest-cov
+    defaults:
+      run:
+        working-directory: market-intelligence
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: market-intelligence/uv.lock
+      - name: Create the test databases
+        # canonical_test starts empty (its tests install migrations 001-009 themselves); pipeline_test
+        # needs the game and telemetry schemas first (see the README's PostgreSQL test section).
+        run: |
+          for db in canonical_test pipeline_test subscriber_test; do psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"; done
+          psql -v ON_ERROR_STOP=1 -d pipeline_test -f ../Sql/setup_bb_historical_odds.sql
+          psql -v ON_ERROR_STOP=1 -d pipeline_test -f ../Sql/pipeline_ops/001_observability.sql
+      - name: Run the tests, measuring coverage
+        run: $UV_RUN pytest -v -rs --cov=market_intelligence --cov-report=term-missing
+      - name: Coverage report
+        if: always()
+        run: |
+          echo "### market-intelligence coverage" >> "$GITHUB_STEP_SUMMARY"
+          $UV_RUN coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+          $UV_RUN coverage report --fail-under=$COVERAGE_MIN > /dev/null

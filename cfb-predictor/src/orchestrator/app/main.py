@@ -47,6 +47,8 @@ TAGS = [
     {"name": "Matchup", "description": "One game: prediction, line comparison and an LLM analysis."},
     {"name": "Weekly plan", "description": "Every game in a week, suggested stakes, and a locked plan."},
     {"name": "Tracking", "description": "Grading locked plans against final scores and closing lines."},
+    {"name": "Subscribers", "description": "Market-intelligence tools for signed-in subscribers, passed through to that "
+                                           "service with the subscriber's Google sign-in (not the access code)."},
 ]
 
 GUARDED = {401: {"description": "Missing or wrong `X-Access-Code`"},
@@ -328,7 +330,7 @@ async def ask(req: AskRequest):
 
 class WeekRequest(BaseModel):
     season: int = Field(2026, description="Season")
-    week: int | None = Field(None, description="Week number; leave it out for the upcoming week", examples=[10])
+    week: int | None = Field(None, description="Week number; leave it out for the upcoming week. Bowls and the playoff are weeks 21 and up, one per seven days of the postseason", examples=[10])
     refresh: bool = Field(False, description="Re-scrape CFBD stats and reload every team's stats into the "
                                              "vector store before predicting (a few minutes)")
 

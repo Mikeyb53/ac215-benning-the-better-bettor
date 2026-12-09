@@ -8,7 +8,7 @@ import pytest
 
 from market_intelligence.api import create_app
 from market_intelligence.gameplan import (
-    PreviewRequest, SaveRequest, WagerSelection, _unique_identity_candidate, quote_row, scenarios, selected_wagers, settle_strategy, summary,
+    PreviewRequest, SaveRequest, WagerSelection, _unique_identity_candidate, quote_row, selected_wagers, settle_strategy, summary,
 )
 from test_api import FakeRepository, make_settings
 

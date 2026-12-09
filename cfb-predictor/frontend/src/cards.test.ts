@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { betLabel, filterCards, kickoff, lineLabel, percent, price, signed, toCard, weekCards } from "./cards";
+import { betLabel, filterCards, kickoff, lineLabel, percent, price, signed, toCard, weekCards, weekLabel } from "./cards";
 import { sampleWeek } from "./test/fixtures";
 
 describe("number formats", () => {
@@ -16,6 +16,13 @@ describe("number formats", () => {
     expect(percent(0.061, true)).toBe("+6.1%");
     expect(percent(-0.152, true)).toBe("−15.2%");
     expect(percent(0, true)).toBe("0.0%");
+  });
+
+  it("names regular weeks by number and postseason weeks as bowl weeks", () => {
+    expect(weekLabel(9)).toBe("Week 9");
+    expect(weekLabel(20)).toBe("Week 20");
+    expect(weekLabel(21)).toBe("Bowl week 1");
+    expect(weekLabel(23)).toBe("Bowl week 3");
   });
 
   it("says Time TBA when the kickoff is missing or unreadable", () => {

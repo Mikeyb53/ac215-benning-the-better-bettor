@@ -184,4 +184,13 @@ describe("This Week", () => {
     expect(await screen.findByRole("heading", { name: "Week 9 best bets" })).toBeInTheDocument();
     expect(calls.filter((c) => c.path === "/week").map((c) => (c.body as { week: number | null }).week)).toEqual([null, 9]);
   });
+
+  it("offers the bowls and playoff as postseason weeks", async () => {
+    const calls = fakeApi({ "/status": [open, open], "/week": [{ body: sampleWeek() }, { body: { ...sampleWeek(), week: 22 } }] });
+    renderApp();
+    await screen.findByRole("heading", { name: "Week 12 best bets" });
+    await userEvent.selectOptions(screen.getByLabelText("Week"), "Bowl week 2");
+    expect(await screen.findByRole("heading", { name: "Bowl week 2 best bets" })).toBeInTheDocument();
+    expect(calls.filter((c) => c.path === "/week").map((c) => (c.body as { week: number | null }).week)).toEqual([null, 22]);
+  });
 });

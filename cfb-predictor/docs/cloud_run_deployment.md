@@ -887,13 +887,13 @@ remain separate manual prerequisites.
 
 How it differs from Docker Compose:
 
-- **Shared data:** the `cfb_data` volume becomes bucket `gs://better-bettor-app-data`, mounted at
+- **Shared data:** the `cfb_data` volume becomes bucket `gs://bettor-project-app-data`, mounted at
   `/app/data` in all three services, so the code's paths don't change.
 - **Vector store:** there's no Qdrant server. With `QDRANT_URL` empty, Qdrant runs in memory inside
   the orchestrator, and a snapshot in the plans bucket (`vector-store/snapshot.json`) restores it
   at startup. The vector store is in one process, so the orchestrator runs as a single instance.
 - **Model and calibration:** the app serves what the Vertex AI Pipeline promoted to
-  `gs://better-bettor-ml/production/`, mounted read-only. New promotions reach the app on the next
+  `gs://bettor-project-ml/production/`, mounted read-only. New promotions reach the app on the next
   cold start or redeploy.
 - **Paper mode:** the promoted home-field and margin values are used, but the model weight stays
   at 0.5. A calibrated weight of 0 means the backtest found no edge, so the UI labels picks as

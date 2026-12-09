@@ -67,6 +67,7 @@ class StackTests(unittest.TestCase):
             self.check_only_web_is_public()
             self.check_qdrant()
             self.check_resources_set()
+            self.check_probes_tolerate_busy_pods()
         return pulumi.Output.all(bettor_stack.web_service.id, bettor_stack.qdrant.id,
                                  bettor_stack.orchestrator.id).apply(check)
 
@@ -148,6 +149,12 @@ class StackTests(unittest.TestCase):
         for name in ["orchestrator", "etl-worker", "regression-service", "web"]:
             res = container(name)["resources"]
             self.assertEqual(res["requests"], res["limits"])
+
+    def check_probes_tolerate_busy_pods(self):
+        # The default 1 s timeout had busy orchestrator pods killed during the load test.
+        for name in ["orchestrator", "etl-worker", "regression-service", "web"]:
+            for probe in ["readinessProbe", "livenessProbe"]:
+                self.assertEqual(container(name)[probe]["timeoutSeconds"], 5, f"{name} {probe}")
 
 
 class KubeconfigTests(unittest.TestCase):

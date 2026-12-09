@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 "The Better Bettor" — AC215/E115 (Fall 2026) course project. Predicts college football scores, compares
 them with sportsbook lines, retrieves supporting stats and betting guidance from a vector DB, and has an
 LLM write an analysis with a "betting coach" section. The root `README.md` is the milestone write-up
-(currently Milestone 2); milestone evidence lives under `cfb-predictor/docs/milestone<N>/`.
+(currently Milestone 5); milestone evidence lives under `cfb-predictor/docs/milestone<N>/`.
 
 ## Repository layout
 
@@ -45,7 +45,7 @@ Deterministic workflow driven by the orchestrator (not yet agentic):
 5. Prompt assembled in `app/prompt.py`; Anthropic Messages API call (model from `ANTHROPIC_MODEL`, default set in `docker-compose.yml`).
 
 Weekly workflow (no LLM call), driven from the UI's top cards:
-1. `POST /week` — etl-worker `/slate` (FBS-vs-FBS games + best line per game for the upcoming or given week),
+1. `POST /week` — etl-worker `/slate` (FBS-vs-FBS games + best line per game for the upcoming or given week; bowls and playoff are weeks 21+, one per seven days of CFBD's single postseason week, `POSTSEASON_BASE` in `odds.py` and `frontend/src/cards.ts`),
    regression-service `/predict_batch` (no plots), `analyze()` per game, then `rank_opportunities()` (one best bet
    per game, EV ≥ `MIN_EV`, moneylines beyond ±`ML_PRICE_LIMIT` skipped, "caution" games sorted last).
 2. `POST /allocate` — `app/portfolio.py`: fractional Kelly stakes with per-bet and weekly caps, plus a seeded
@@ -71,6 +71,13 @@ adds `jsonPayload.event` plus fields that the log-based metrics and alerts count
 metric filters in `setup_monitoring.sh`. All CFBD calls in the ETL go through `cfbd.py` (60 s timeout, retries).
 An empty `QDRANT_URL` embeds Qdrant in the orchestrator, restored from `vector-store/snapshot.json` in the plans
 store, which is why the orchestrator runs with `--max-instances=1`.
+GKE (`docs/gke_deployment.md`, Pulumi program `deployment/gke/bettor_stack.py`, `scripts/setup_gke.sh`,
+`scripts/deploy_gke.sh [destroy]`, `scripts/gke_shell.sh`; all run in the `deployment/Dockerfile` container): Autopilot
+cluster `bettor-cluster`, namespace `bettor`, Qdrant as a StatefulSet, HPAs on orchestrator/regression/web, `web` the
+only LoadBalancer. Not left running (about $5–6 a day); destroy it after demos. Probes allow `PROBE_TIMEOUT` (5 s)
+because a busy orchestrator answers `/health` slowly. Load test: `loadtest/locustfile.py`. Merges to `main` deploy to
+Cloud Run (`cfb-predictor-deploy.yml`, Workload Identity Federation as `bettor-deployer`) and to GKE only while the
+repo variable `GKE_ENABLED` is `true`.
 
 Key details:
 - etl-worker and regression-service share the `cfb_data` volume: ETL writes `complete_df.csv`, regression reads it (`DATA_PATH`).
@@ -90,6 +97,11 @@ Key details:
   `backtest.sample_inputs` with `src/regression_service/predictor.py`; `backtest.CURRENT` and the betting
   constants with `orchestrator/app/config.py` and `betting.py`; the line choice with `etl_worker/odds.py`.
   The 2025 backtest found no edge over the closing line (calibrated model weight 0).
+  Automated retraining (`.github/workflows/cfb-predictor-retrain.yml`, `docs/retraining.md`): weekly Sep–Jan
+  and on demand; ETL `/refresh`, then the pipeline with `--recent-team-games-uri` (the app's complete_df.csv)
+  and the current season held out; `evaluate.py` scores production on the same held-out data (champion vs
+  challenger); on promotion the workflow sets `MODEL_RELEASE` on bettor-regression and bettor-orchestrator
+  to start new revisions, since both read the production files once at start-up.
 - Team names must match CFBD spelling exactly.
 
 ## Commands

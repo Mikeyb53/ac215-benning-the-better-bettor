@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AccessCodeError, api, getAccessCode, setAccessCode, type Status, type Week } from "../api";
-import { filterCards, weekCards, type Filter } from "../cards";
+import { filterCards, POSTSEASON_BASE, POSTSEASON_WEEKS, weekCards, weekLabel, type Filter } from "../cards";
 import { GameCard, GameCardSkeleton } from "../components/GameCard";
 import { AccessCodeForm, EmptyState, ErrorBanner, PaperBanner } from "../components/Notices";
 import { useSlip } from "../useSlip";
@@ -56,7 +56,7 @@ export function ThisWeek() {
         <div className="flex flex-col gap-1.5">
           <span className="text-sm font-semibold text-crimson">Gameintel · College football</span>
           <h1 className="m-0 text-[32px] font-bold tracking-tight">
-            {load.state === "ready" ? `Week ${load.week.week} best bets` : "This week’s best bets"}
+            {load.state === "ready" ? `${weekLabel(load.week.week)} best bets` : "This week’s best bets"}
           </h1>
           <p className="m-0 text-[15px] text-muted">
             Weighing the Odds
@@ -69,6 +69,10 @@ export function ThisWeek() {
               className="rounded-lg border border-field bg-card px-2.5 py-2 text-ink">
               <option value="">Upcoming</option>
               {Array.from({ length: 16 }, (_, i) => i + 1).map((w) => <option key={w} value={w}>Week {w}</option>)}
+              <optgroup label="Bowls & Playoff">
+                {Array.from({ length: POSTSEASON_WEEKS }, (_, i) => POSTSEASON_BASE + i + 1).map((w) =>
+                  <option key={w} value={w}>{weekLabel(w)}</option>)}
+              </optgroup>
             </select>
           </label>
           <button type="button" disabled={load.state === "loading"} onClick={() => void fetchWeek(weekNumber, true)}

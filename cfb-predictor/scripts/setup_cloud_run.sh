@@ -8,8 +8,8 @@ set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:-bettor-project}"
 REGION="${REGION:-us-central1}"
-DATA_BUCKET="${DATA_BUCKET:-better-bettor-app-data}"     # replaces the cfb_data Docker volume
-ML_BUCKET="${ML_BUCKET:-better-bettor-ml}"               # production/ holds the promoted model
+DATA_BUCKET="${DATA_BUCKET:-bettor-project-app-data}"     # replaces the cfb_data Docker volume
+ML_BUCKET="${ML_BUCKET:-bettor-project-ml}"               # production/ holds the promoted model
 PLANS_BUCKET="${PLANS_BUCKET:-bettor-project-weekly-plans}"
 ORCHESTRATOR_SA="bettor-orchestrator@${PROJECT_ID}.iam.gserviceaccount.com"
 ETL_SA="bettor-etl@${PROJECT_ID}.iam.gserviceaccount.com"

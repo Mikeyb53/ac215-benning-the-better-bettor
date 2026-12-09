@@ -167,6 +167,9 @@ PRODUCTION_MOUNT = VolumeMountArgs(name="production", mount_path="/app/productio
 
 
 # --- An app service: a Deployment plus a Service with the same name --------------------------------
+PROBE_TIMEOUT = 5   # seconds for /health to answer before a readiness or liveness check fails
+
+
 def app_service(name: str, image_name: str, port: int, *, cpu: str, memory: str,
                 env: dict[str, str] | None = None, secrets: list[EnvVarArgs] | None = None,
                 volumes: list[VolumeArgs] | None = None, mounts: list[VolumeMountArgs] | None = None,
@@ -184,8 +187,11 @@ def app_service(name: str, image_name: str, port: int, *, cpu: str, memory: str,
                                            limits={"cpu": cpu, "memory": memory}),
         # Loading the model or the embedding model can take a while on a cold pod.
         startup_probe=ProbeArgs(http_get=probe, period_seconds=5, failure_threshold=36),
-        readiness_probe=ProbeArgs(http_get=probe, period_seconds=10),
-        liveness_probe=ProbeArgs(http_get=probe, period_seconds=20, failure_threshold=3),
+        # A pod busy with CPU work (the orchestrator's Monte Carlo) answers /health slowly. With
+        # Kubernetes' default 1 s timeout the load test had busy pods killed and 502s returned.
+        readiness_probe=ProbeArgs(http_get=probe, period_seconds=10, timeout_seconds=PROBE_TIMEOUT),
+        liveness_probe=ProbeArgs(http_get=probe, period_seconds=20, failure_threshold=3,
+                                 timeout_seconds=PROBE_TIMEOUT),
         volume_mounts=mounts,
     )
     annotations = {"gke-gcsfuse/volumes": "true"} if volumes else None   # adds the FUSE sidecar

@@ -14,6 +14,13 @@ from app import config, storage
 GUARDED = {("post", "/predict"), ("post", "/predict/stream"), ("post", "/ask"), ("post", "/week"),
            ("post", "/lock"), ("post", "/grade")}
 OPEN = {("get", "/health"), ("get", "/status"), ("post", "/allocate"), ("get", "/performance")}
+# Market-intelligence tools: signed in with Google (passed through), not the access code
+SUBSCRIBER = {("get", "/subscriber/config"), ("get", "/subscriber/me"), ("post", "/subscriber/signup"),
+              ("get", "/subscriber/gameday/games"), ("get", "/subscriber/gameday/games/{game_id}"),
+              ("get", "/subscriber/gameday/games/{game_id}/odds-history"),
+              ("post", "/subscriber/gameplan/preview"), ("get", "/subscriber/gameplan/plans"),
+              ("post", "/subscriber/gameplan/plans"), ("get", "/subscriber/gameplan/plans/{plan_id}"),
+              ("get", "/subscriber/gameplan/plans/{plan_id}/results")}
 
 
 class OpenApiTests(unittest.TestCase):
@@ -35,7 +42,7 @@ class OpenApiTests(unittest.TestCase):
 
     def test_every_endpoint_is_listed_with_a_tag_summary_and_description(self):
         listed = {key for key, _ in self.operations()}
-        self.assertEqual(listed, GUARDED | OPEN)       # the web page itself ("/") stays out
+        self.assertEqual(listed, GUARDED | OPEN | SUBSCRIBER)       # the web page itself ("/") stays out
         tags = {t["name"] for t in self.schema["tags"]}
         for key, op in self.operations():
             self.assertTrue(op.get("summary"), key)

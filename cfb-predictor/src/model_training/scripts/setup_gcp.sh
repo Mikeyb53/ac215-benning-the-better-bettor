@@ -8,6 +8,7 @@ set -euo pipefail
 PROJECT_ID="${PROJECT_ID:-bettor-project}"
 REGION="${REGION:-us-central1}"
 ML_BUCKET="${ML_BUCKET:-bettor-project-ml}"
+APP_DATA_BUCKET="${APP_DATA_BUCKET:-bettor-project-app-data}"   # the ETL's complete_df.csv (retraining reads it)
 AR_REPO="${AR_REPO:-better-bettor}"
 TRAINER_SA="bettor-trainer@${PROJECT_ID}.iam.gserviceaccount.com"
 DATA_FILE="$(dirname "$0")/../../../training/complete_df.csv"
@@ -55,6 +56,11 @@ gcloud iam service-accounts describe "$TRAINER_SA" --project="$PROJECT_ID" > /de
   || gcloud iam service-accounts create bettor-trainer --project="$PROJECT_ID" --display-name="Bettor trainer"
 retry gcloud storage buckets add-iam-policy-binding "gs://${ML_BUCKET}" \
   --member="serviceAccount:${TRAINER_SA}" --role=roles/storage.objectAdmin
+# Retraining adds the app's current-season team-games, which the ETL keeps in this bucket
+if gcloud storage buckets describe "gs://${APP_DATA_BUCKET}" > /dev/null 2>&1; then
+  retry gcloud storage buckets add-iam-policy-binding "gs://${APP_DATA_BUCKET}" \
+    --member="serviceAccount:${TRAINER_SA}" --role=roles/storage.objectViewer
+fi
 # Pipeline steps run as Vertex AI custom jobs under this account
 retry gcloud projects add-iam-policy-binding "$PROJECT_ID" --condition=None \
   --member="serviceAccount:${TRAINER_SA}" --role=roles/aiplatform.user

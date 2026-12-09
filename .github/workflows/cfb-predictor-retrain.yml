@@ -1,0 +1,146 @@
+# Automated retraining: once a week during the season (and by hand from the Actions tab), with
+# the newest games, and a model only reaches the app if it beats the one already there.
+#   1. refresh   the ETL rescrapes the season from CFBD, so the app's complete_df.csv is current
+#   2. build     the trainer image for this commit
+#   3. pipeline  the Vertex AI Pipeline (src/model_training): prepare adds that CSV's games to
+#                the 2018-2025 training data, train and backtest hold out the current season, and
+#                evaluate scores the production model on the same held-out games (champion vs
+#                challenger), promoting the new model and calibration only if it passes
+#   4. roll out  on a promotion, new revisions of bettor-regression and bettor-orchestrator, which
+#                read the model and calibration once at start-up
+# Google access is the deployer account through Workload Identity Federation, as in
+# cfb-predictor-deploy.yml; scripts/setup_github_deploy.sh grants it the roles this needs.
+name: cfb-predictor retrain
+
+on:
+  schedule:
+    - cron: "0 11 * 9-12,1 2"      # Tuesdays 11:00 UTC, September to January: after the weekend's games
+  workflow_dispatch:
+    inputs:
+      season:
+        description: Season to hold out and backtest (empty = the current season)
+        type: string
+        default: ""
+      promote:
+        description: Promote the new model if it passes the checks
+        type: choice
+        options: ["yes", "no"]
+        default: "yes"
+      refresh:
+        description: Rescrape the season's stats before training
+        type: boolean
+        default: true
+
+concurrency:
+  group: cfb-predictor-retrain
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: bettor-project
+  REGION: us-central1
+  ML_BUCKET: bettor-project-ml
+  RECENT_TEAM_GAMES: gs://bettor-project-app-data/complete_df.csv
+  WIF_PROVIDER: projects/541963950064/locations/global/workloadIdentityPools/github/providers/github
+  DEPLOYER_SA: bettor-deployer@bettor-project.iam.gserviceaccount.com
+
+jobs:
+  retrain:
+    name: retrain, evaluate, promote
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: cfb-predictor/src/model_training
+    steps:
+      - uses: actions/checkout@v4
+      - name: Settings for this run
+        env:
+          SEASON_INPUT: ${{ inputs.season }}
+          PROMOTE_INPUT: ${{ inputs.promote }}
+        run: |
+          # A season runs into January's bowl games, so January belongs to the previous year's season
+          season="${SEASON_INPUT:-$(( $(date -u +%-m) <= 1 ? $(date -u +%Y) - 1 : $(date -u +%Y) ))}"
+          {
+            echo "SEASON=${season}"
+            echo "PROMOTE=${PROMOTE_INPUT:-yes}"
+            echo "TAG=${GITHUB_SHA::7}"
+          } >> "$GITHUB_ENV"
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || env.WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA || env.DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Find the ETL service
+        id: etl
+        if: github.event_name == 'schedule' || inputs.refresh
+        run: |
+          echo "url=$(gcloud run services describe bettor-etl --project="$PROJECT_ID" --region="$REGION" \
+            --format='value(status.url)')" >> "$GITHUB_OUTPUT"
+      - name: Sign in to the ETL service
+        id: etl-token
+        if: steps.etl.outputs.url
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || env.WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA || env.DEPLOYER_SA }}
+          token_format: id_token
+          id_token_audience: ${{ steps.etl.outputs.url }}
+          id_token_include_email: true
+          create_credentials_file: false        # keep the first sign-in for gcloud
+          export_environment_variables: false
+      - name: Refresh the season's stats
+        if: steps.etl.outputs.url
+        env:
+          ETL_URL: ${{ steps.etl.outputs.url }}
+          ID_TOKEN: ${{ steps.etl-token.outputs.id_token }}
+        run: |
+          curl -sS --fail-with-body --max-time 900 -X POST "${ETL_URL}/refresh" \
+            -H "Authorization: Bearer ${ID_TOKEN}" -H "Content-Type: application/json" \
+            -d "{\"season\": ${SEASON}}" -o refresh.json
+          python3 -c "import json; r = json.load(open('refresh.json')); print(r['rows'], 'rows,', r['data_version'])"
+
+      - name: Build and push the trainer image
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          image="${REGION}-docker.pkg.dev/${PROJECT_ID}/better-bettor/trainer:${TAG}"
+          docker build --build-arg GIT_SHA="$TAG" -t "$image" . && docker push "$image"
+          echo "IMAGE=${image}" >> "$GITHUB_ENV"
+      - uses: astral-sh/setup-uv@v6
+      - name: Run the pipeline and wait for the decision
+        run: |
+          promote_flag=""
+          [ "$PROMOTE" = "yes" ] || promote_flag="--no-promote"
+          uv run --python 3.12 --frozen --group pipeline python pipeline.py --image "$IMAGE" \
+            --project "$PROJECT_ID" --region "$REGION" --bucket "$ML_BUCKET" --season "$SEASON" \
+            --recent-team-games-uri "$RECENT_TEAM_GAMES" $promote_flag --wait --decision-file decision.json
+          echo "PROMOTED=$(jq -r '.promote' decision.json)" >> "$GITHUB_ENV"
+
+      - name: Roll out the new model and calibration
+        if: env.PROMOTED == 'true'
+        run: |
+          release="$(jq -r '.decided_at' decision.json)"
+          for service in bettor-regression bettor-orchestrator; do
+            gcloud run services update "$service" --project="$PROJECT_ID" --region="$REGION" \
+              --update-env-vars="MODEL_RELEASE=${release}" --quiet
+          done
+      - name: Summary
+        if: always() && hashFiles('cfb-predictor/src/model_training/decision.json') != ''
+        run: |
+          {
+            echo "### Retraining on season ${SEASON}: $(jq -r 'if .promote then "promoted" elif .passed_checks then "passed, not promoted" else "rejected" end' decision.json)"
+            echo
+            echo "| Check | Result | Detail |"
+            echo "|---|---|---|"
+            jq -r '.checks[] | "| \(.name) | \(if .passed then "pass" else "FAIL" end) | \(.detail) |"' decision.json
+            echo
+            jq -r '.warnings[] | "> " + .' decision.json
+            if [ "$PROMOTED" = "true" ]; then
+              echo
+              echo "New revisions of bettor-regression and bettor-orchestrator now serve it."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
