@@ -13,7 +13,8 @@ from app import config, storage
 
 GUARDED = {("post", "/predict"), ("post", "/predict/stream"), ("post", "/ask"), ("post", "/week"),
            ("post", "/lock"), ("post", "/grade")}
-OPEN = {("get", "/health"), ("get", "/status"), ("post", "/allocate"), ("get", "/performance")}
+OPEN = {("get", "/health"), ("get", "/status"), ("get", "/team-colors"),
+        ("post", "/allocate"), ("get", "/performance")}
 # Market-intelligence tools: signed in with Google (passed through), not the access code
 SUBSCRIBER = {("get", "/subscriber/config"), ("get", "/subscriber/me"), ("post", "/subscriber/signup"),
               ("get", "/subscriber/gameday/games"), ("get", "/subscriber/gameday/games/{game_id}"),
@@ -61,6 +62,7 @@ class OpenApiTests(unittest.TestCase):
                 self.assertNotIn("security", op, key)
         lock = self.schema["paths"]["/lock"]["post"]
         self.assertIn("409", lock["responses"])
+        self.assertIn("502", self.schema["paths"]["/team-colors"]["get"]["responses"])
 
     def test_every_request_field_is_described(self):
         for name in ("PredictRequest", "WeekRequest", "AllocateRequest", "LockRequest", "GradeRequest"):

@@ -138,8 +138,10 @@ def status():
                      "model_weight": config.MODEL_WEIGHT},
     }
 
-@app.get("/team-colors", tags=["Service"], summary="FBS team helmet colors")
+@app.get("/team-colors", tags=["Service"], summary="FBS team helmet colors",
+         responses={502: {"description": "The ETL service or CFBD could not provide team colors"}})
 async def team_colors(season: int = Query(2026, ge=2000, le=2100)):
+    """Return each FBS team's primary and alternate colors for the requested season."""
     try:
         return await clients.etl_team_colors(season)
     except httpx.HTTPError as e:

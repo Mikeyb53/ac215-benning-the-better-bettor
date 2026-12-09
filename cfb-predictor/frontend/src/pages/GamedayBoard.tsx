@@ -11,7 +11,6 @@ import { comparisons } from "../gametimeComparison";
 import { comparisonProbabilities } from "../comparisonProbabilities";
 import { comparisonLegend } from "../comparisonLabels";
 import { localDay, localTime } from "../localKickoff";
-import { weekLabel } from "../cards";
 import {
   SubscriberAccessError, subscriberRequest, type GamedayDetail, type Quote, type UpcomingGame,
 } from "../subscriberApi";

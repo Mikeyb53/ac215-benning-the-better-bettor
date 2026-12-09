@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import cloud_logging
 import etl                              # your existing scraping code
 from documents import build_documents
-from odds import POSTSEASON_BASE, all_kicked_off, current_week, fetch_odds, fetch_slate
+from odds import POSTSEASON_BASE, all_kicked_off, current_week, fetch_odds, fetch_slate, team_colors
 
 
 MANIFEST_PATH = os.getenv("DATA_MANIFEST_PATH", "/app/data/data_manifest.jsonl")
