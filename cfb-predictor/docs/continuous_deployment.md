@@ -61,6 +61,11 @@ to finish successfully before creating or enabling the same-named Cloud Schedule
 both project targets are selected; it does not run on a bettor-only release. Scheduling uses
 OAuth to the Cloud Run Jobs API, with zero Scheduler retries.
 
+The promoted revision can report a platform-specific digest rather than the release's OCI
+image-index digest. When they differ, the release uses Docker Buildx to verify that the promoted
+Linux/amd64 digest belongs to the approved index in the same Artifact Registry repository.
+The runner must be able to inspect that registry image; inspection failure blocks the job.
+
 Enable the Cloud Run and Cloud Scheduler APIs. The ac215 deployer needs permissions to deploy,
 execute, inspect, and set IAM policy on Cloud Run jobs; create, update, list, pause, and resume
 Cloud Scheduler jobs; and `iam.serviceAccounts.actAs` on the shared runtime. The Scheduler

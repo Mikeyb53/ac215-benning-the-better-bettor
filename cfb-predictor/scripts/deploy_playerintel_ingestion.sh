@@ -25,9 +25,21 @@ revision="$(jq -er '
 }
 spec="$(gcloud run revisions describe "$revision" --project="$PROJECT_ID" --region="$REGION" --format=json)"
 image="$(jq -er '.status.imageDigest | select(test("@sha256:[0-9a-f]{64}$"))' <<< "$spec")"
-[[ "$image" == "$EXPECTED_MI_IMAGE" && "$image" == "${REGION}-docker.pkg.dev/${PROJECT_ID}/"*"/market-intel@sha256:"* ]] || {
-  echo "PlayerIntel image must be an immutable MI image in the production registry." >&2; exit 1;
+image_pattern="^${REGION}-docker[.]pkg[.]dev/${PROJECT_ID}/[a-z][a-z0-9-]*/market-intel@sha256:[0-9a-f]{64}$"
+[[ "$image" =~ $image_pattern && "$EXPECTED_MI_IMAGE" =~ $image_pattern &&
+   "${image%@sha256:*}" == "${EXPECTED_MI_IMAGE%@sha256:*}" ]] || {
+  echo "PlayerIntel and release images must be immutable MI images in the same production registry repository." >&2; exit 1;
 }
+if [[ "$image" != "$EXPECTED_MI_IMAGE" ]]; then
+  index="$(docker buildx imagetools inspect --raw "$EXPECTED_MI_IMAGE")" || {
+    echo "Cannot inspect the approved MI image index." >&2; exit 1;
+  }
+  jq -e --arg digest "${image##*@}" '
+    any(.manifests[]?; .digest == $digest and .platform.os == "linux" and .platform.architecture == "amd64")
+  ' <<< "$index" >/dev/null || {
+    echo "Promoted PlayerIntel image is not the linux/amd64 image in the approved release index." >&2; exit 1;
+  }
+fi
 jq -e --arg runtime "$runtime" '.spec.serviceAccountName == $runtime' <<< "$spec" >/dev/null || {
   echo "PlayerIntel must use the approved shared runtime identity." >&2; exit 1;
 }
