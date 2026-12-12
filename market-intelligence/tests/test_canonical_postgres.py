@@ -1162,6 +1162,13 @@ def test_askmike_registry_current_evidence_budget_and_sync_lock(stores):
                     pass
         with registry.sync_lock():
             pass
+        from market_intelligence.services.playerintel.ingestion import ingestion_lock
+        with ingestion_lock(database):
+            with pytest.raises(RuntimeError, match="already running"):
+                with ingestion_lock(database):
+                    pass
+        with ingestion_lock(database):
+            pass
         key = f"subscriber:{uuid4()}"
         with ThreadPoolExecutor(max_workers=4) as executor:
             allowed = list(executor.map(lambda _, registry=registry, key=key: registry.consume_budget(key), range(24)))

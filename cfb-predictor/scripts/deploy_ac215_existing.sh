@@ -6,6 +6,8 @@ set -euo pipefail
   echo "This release only targets ac215-l3d-labs in us-east1." >&2; exit 1;
 }
 : "${AR_REPO:?Set AC215_AR_REPO to the existing Artifact Registry repository}"
+: "${DEPLOYER_SA:?Set AC215_DEPLOYER_SA to the deployer service account}"
+: "${FEDERATED_CREDENTIALS_FILE:?Set the direct WIF credentials file for health checks}"
 : "${RELEASE_ID:?Set a unique release ID}"
 : "${RELEASE_SHA:?Set the full release commit SHA}"
 [[ "$RELEASE_ID" =~ ^[0-9]+-[0-9]+$ && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
@@ -17,7 +19,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 [[ "$(git -C "$ROOT" rev-parse HEAD)" == "$RELEASE_SHA" ]] || {
   echo "The checkout does not match the release SHA." >&2; exit 1;
 }
-if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=all -- . ':(exclude)/gha-creds-*.json')" ]]; then
+checkout_status="$(git -C "$ROOT" status --porcelain --untracked-files=all -- . ':(top,exclude)gha-creds-*.json')"
+if [[ -n "$checkout_status" ]]; then
   echo "Refusing to release a dirty checkout." >&2; exit 1
 fi
 
@@ -37,7 +40,10 @@ describe() {
 
 for i in "${!services[@]}"; do
   service="${services[$i]}"
-  spec="$(describe "$service")"
+  spec="$(describe "$service")" || {
+    echo "Cannot describe $service in $PROJECT_ID/$REGION; verify the service exists and $DEPLOYER_SA has Cloud Run access." >&2
+    exit 1
+  }
   service_url[$i]="$(jq -er '.status.url' <<< "$spec")"
   old_revision[$i]="$(jq -er '
     [.status.traffic[] | select((.percent // 0) > 0)] as $active |
@@ -105,7 +111,9 @@ for i in "${!services[@]}"; do
       "${stage_url}/subscriber/askmike")"
     [[ "$status" == 401 ]] || { echo "Staged subscriber chat must reject unauthenticated requests (got $status)." >&2; exit 1; }
   else
-    token="$(gcloud auth print-identity-token --audiences="${service_url[$i]}")"
+    token="$(CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE="$FEDERATED_CREDENTIALS_FILE" \
+      gcloud auth print-identity-token --impersonate-service-account="$DEPLOYER_SA" --include-email \
+      --audiences="${service_url[$i]}")"
     curl -fsS --retry 3 --max-time 30 -H "Authorization: Bearer $token" "${stage_url}/health" > /dev/null
     if [[ "$service" == market-intel-playerintel ]]; then
       for path in /ready /ready/askdilzafer; do
@@ -146,3 +154,7 @@ for i in "${!services[@]}"; do
   gcloud run services update-traffic "$service" --project="$PROJECT_ID" --region="$REGION" \
     --remove-tags="$stage_tag" --quiet
 done
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "playerintel_revision=${new_revision[1]}" >> "$GITHUB_OUTPUT"
+  echo "mi_image=${image_digest[0]}" >> "$GITHUB_OUTPUT"
+fi

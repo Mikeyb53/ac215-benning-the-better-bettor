@@ -107,16 +107,25 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || env.WIF_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOYER_SA || env.DEPLOYER_SA }}
       - uses: google-github-actions/setup-gcloud@v2
+      - id: bettor-federated-auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || env.WIF_PROVIDER }}
+          export_environment_variables: false
       - name: Check PlayerIntel and askDilzafer prerequisites
         env:
           PLAYERINTEL_API_URL: ${{ vars.PLAYERINTEL_API_URL }}
           SUBSCRIBER_API_URL: ${{ vars.SUBSCRIBER_API_URL }}
+          PLAYERINTEL_DEPLOYER: ${{ vars.GCP_DEPLOYER_SA || env.DEPLOYER_SA }}
+          FEDERATED_CREDENTIALS_FILE: ${{ steps.bettor-federated-auth.outputs.credentials_file_path }}
         run: |
           set -euo pipefail
           [[ "$PLAYERINTEL_API_URL" =~ ^https://[^/]+$ && "$SUBSCRIBER_API_URL" =~ ^https://[^/]+$ ]] || {
             echo "Configure PLAYERINTEL_API_URL and SUBSCRIBER_API_URL as HTTPS service base URLs." >&2; exit 1;
           }
-          token="$(gcloud auth print-identity-token --audiences="$PLAYERINTEL_API_URL")"
+          token="$(CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE="$FEDERATED_CREDENTIALS_FILE" \
+            gcloud auth print-identity-token --impersonate-service-account="$PLAYERINTEL_DEPLOYER" \
+            --include-email --audiences="$PLAYERINTEL_API_URL")"
           curl -fsS --retry 3 --max-time 60 -H "Authorization: Bearer ${token}" \
             "$PLAYERINTEL_API_URL/ready/askdilzafer" | jq -e '.status == "ready"' > /dev/null
           unset token
@@ -158,14 +167,29 @@ jobs:
           workload_identity_provider: ${{ vars.AC215_WIF_PROVIDER }}
           service_account: ${{ vars.AC215_DEPLOYER_SA }}
       - uses: google-github-actions/setup-gcloud@v2
+      - id: ac215-federated-auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.AC215_WIF_PROVIDER }}
+          export_environment_variables: false
       - name: Deploy existing services
+        id: ac215-release
         env:
           PROJECT_ID: ac215-l3d-labs
           REGION: us-east1
+          DEPLOYER_SA: ${{ vars.AC215_DEPLOYER_SA }}
+          FEDERATED_CREDENTIALS_FILE: ${{ steps.ac215-federated-auth.outputs.credentials_file_path }}
           AR_REPO: ${{ vars.AC215_AR_REPO }}
           RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           RELEASE_SHA: ${{ github.sha }}
         run: bash cfb-predictor/scripts/deploy_ac215_existing.sh
+      - name: Run and schedule PlayerIntel ingestion
+        env:
+          PROJECT_ID: ac215-l3d-labs
+          REGION: us-east1
+          EXPECTED_PLAYERINTEL_REVISION: ${{ steps.ac215-release.outputs.playerintel_revision }}
+          EXPECTED_MI_IMAGE: ${{ steps.ac215-release.outputs.mi_image }}
+        run: bash cfb-predictor/scripts/deploy_playerintel_ingestion.sh
 
   gke:
     name: deploy to GKE

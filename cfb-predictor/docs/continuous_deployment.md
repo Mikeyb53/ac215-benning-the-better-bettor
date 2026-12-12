@@ -20,7 +20,7 @@ flowchart LR
 | `tests` | Runs the complete CFB test workflow for either target |
 | `market-tests` | Runs Market Intelligence lint and PostgreSQL-backed tests only when deploying to ac215 |
 | `deploy bettor-project to Cloud Run` | Checks PlayerIntel chat readiness and deploys four CFB services; when ac215 is selected, waits for its release |
-| `deploy ac215-l3d-labs to Cloud Run` | Builds and stages MI, PlayerIntel and the four CFB services, checks readiness, then promotes them in dependency order |
+| `deploy ac215-l3d-labs to Cloud Run` | Stages and promotes six services, then runs PlayerIntel ingestion and enables its six-hour schedule |
 | `deploy to GKE` | Preserves the existing opt-in `bettor-project` GKE deployment |
 
 **Run workflow** offers `cloud-run`, `gke`, or `both` for bettor-project, `ac215` for the six
@@ -43,8 +43,47 @@ runtime configuration; it requires exactly one revision at 100% before staging, 
 revisions, and stops if traffic changes during staging. Staged health checks are not authenticated
 subscriber or report-processing end-to-end tests. Promotions across services are not atomic: if one
 fails, inspect the run summary and route already-promoted services back to their recorded revisions
-when compatible. No schema migration, model release, scheduler, queue, or odds-pipeline deployment
-is performed.
+when compatible. No schema migration, model release, queue, or odds-pipeline deployment is performed.
+
+### Production PlayerIntel ingestion
+
+After ac215 service promotion, the release configures the Cloud Run job
+`market-intel-playerintel-ingest` from the promoted PlayerIntel revision's immutable MI image
+and production environment. It uses the approved shared
+`market-intel-runtime-648@ac215-l3d-labs.iam.gserviceaccount.com` identity, one task, a
+20-minute timeout, and no automatic task retries. The release waits for ingestion and RAG sync
+to finish successfully before creating or enabling the same-named Cloud Scheduler job for
+00:00, 06:00, 12:00 and 18:00 UTC. Ingestion runs once on each ac215 release, including when
+both project targets are selected; it does not run on a bettor-only release. Scheduling uses
+OAuth to the Cloud Run Jobs API, with zero Scheduler retries.
+
+Enable the Cloud Run and Cloud Scheduler APIs. The ac215 deployer needs permissions to deploy,
+execute, inspect, and set IAM policy on Cloud Run jobs; create, update, list, pause, and resume
+Cloud Scheduler jobs; and `iam.serviceAccounts.actAs` on the shared runtime. The Scheduler
+service agent must retain its Cloud Scheduler service-agent role. The release grants the shared
+runtime `roles/run.invoker` on this job only; this identity is also the Scheduler OAuth caller.
+Provision these privileges before release; the workflow does not grant project-level roles.
+
+The promoted PlayerIntel revision must have literal values for `CLOUD_SQL_INSTANCE`,
+`DATABASE_NAME`, `DATABASE_USER`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_REGION`,
+`GEMINI_MODEL`, `RAG_CORPUS_RESOURCE_NAME`, `PLAYERINTEL_RAG_CORPUS`, and
+`PLAYERINTEL_RAG_BUCKET`; the two corpora must be distinct. The runtime needs Cloud SQL IAM
+access and writer grants described in [PlayerIntel operations](../../market-intelligence/deploy/split/PLAYERINTEL.md),
+plus access to the PlayerIntel bucket and Vertex AI. Obtain publisher permission and approve
+production writes, storage, and model/RAG charges before enabling this release. These writer
+privileges and paid operations are not covered by the read-only readiness gate.
+
+An existing schedule is paused before updating the job and remains paused if execution or
+configuration fails. A PostgreSQL advisory lock rejects overlapping ingestion executions,
+including concurrent duplicate deliveries; a rejected release execution fails the workflow
+rather than silently skipping it. Later duplicate deliveries can still cause another run.
+Scheduler success means the API accepted an execution, **not** that the
+job completed successfully: monitor Cloud Run execution failures and ingestion logs separately.
+If the release fails at this step, services may already be promoted, and the other project may
+not yet be deployed. Inspect execution logs and schedule state, correct the cause, then rerun the
+release or deliberately execute the job and resume the schedule. A timed-out job may leave
+article claims leased for 30 minutes. Rolling back service traffic alone does not roll back job
+configuration, database writes, or RAG changes.
 
 ### PlayerIntel and askDilzafer release gate
 
