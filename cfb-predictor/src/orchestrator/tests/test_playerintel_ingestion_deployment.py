@@ -39,7 +39,8 @@ if args[:3] == ["run", "services", "describe"]:
     print(json.dumps({"status": {"traffic": [{"revisionName": "player-123", "percent": 100}]}}))
 elif args[:3] == ["run", "revisions", "describe"]:
     print(json.dumps({
-        "status": {"imageDigest": "us-east1-docker.pkg.dev/ac215-l3d-labs/repo/market-intel@sha256:" + "a" * 64},
+        "status": {"imageDigest": os.environ.get(
+            "REVISION_IMAGE", "us-east1-docker.pkg.dev/ac215-l3d-labs/repo/market-intel@sha256:" + "a" * 64)},
         "spec": {"serviceAccountName": "market-intel-runtime-648@ac215-l3d-labs.iam.gserviceaccount.com",
                  "containers": [{"env": [{"name": k, "value": v} for k, v in env.items()]}]},
     }))
@@ -49,6 +50,20 @@ elif args[:3] == ["scheduler", "jobs", "list"]:
                      if os.environ.get("EXISTING") else []))
 elif args[:3] == ["run", "jobs", "execute"] and os.environ.get("FAIL_EXECUTE"):
     sys.exit(1)
+'''
+
+FAKE_DOCKER = r'''#!/usr/bin/env python3
+import json
+import os
+import sys
+
+if sys.argv[1:4] != ["buildx", "imagetools", "inspect"]:
+    sys.exit(2)
+if os.environ.get("FAIL_INSPECT"):
+    sys.exit(1)
+print(os.environ.get("IMAGE_INDEX", json.dumps({
+    "manifests": [{"digest": "sha256:" + "b" * 64, "platform": {"os": "linux", "architecture": "amd64"}}]
+})))
 '''
 
 
@@ -61,6 +76,9 @@ class PlayerintelIngestionDeploymentTests(unittest.TestCase):
             command = root / "gcloud"
             command.write_text(FAKE_GCLOUD)
             command.chmod(0o755)
+            docker = root / "docker"
+            docker.write_text(FAKE_DOCKER)
+            docker.chmod(0o755)
             env = {
                 **os.environ,
                 "PATH": f"{root}:{os.environ['PATH']}",
@@ -117,6 +135,29 @@ class PlayerintelIngestionDeploymentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(c[:3] == ["scheduler", "jobs", "pause"] for c in calls))
         self.assertTrue(any(c[:3] == ["scheduler", "jobs", "resume"] for c in calls))
+
+    def test_promoted_platform_digest_is_accepted_when_in_release_index(self):
+        image = "us-east1-docker.pkg.dev/ac215-l3d-labs/repo/market-intel@sha256:" + "b" * 64
+        result, calls = self.run_deploy(REVISION_IMAGE=image)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        deploy = next(c for c in calls if c[:3] == ["run", "jobs", "deploy"])
+        self.assertIn("--image=" + image, deploy)
+
+    def test_unrelated_or_unverifiable_platform_digest_is_rejected(self):
+        image = "us-east1-docker.pkg.dev/ac215-l3d-labs/repo/market-intel@sha256:" + "b" * 64
+        for override in (
+            {"REVISION_IMAGE": image, "IMAGE_INDEX": '{"manifests":[]}'},
+            {"REVISION_IMAGE": image, "FAIL_INSPECT": "1"},
+            {"REVISION_IMAGE": image, "IMAGE_INDEX": "invalid"},
+            {"REVISION_IMAGE": image, "IMAGE_INDEX": json.dumps({"manifests": [
+                {"digest": "sha256:" + "b" * 64, "platform": {"os": "linux", "architecture": "arm64"}}
+            ]})},
+            {"REVISION_IMAGE": "us-east1-docker.pkg.dev/ac215-l3d-labs/other/market-intel@sha256:" + "b" * 64},
+        ):
+            with self.subTest(override=override):
+                result, calls = self.run_deploy(**override)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(any(c[:3] == ["run", "jobs", "deploy"] for c in calls))
 
     def test_invalid_configuration_prevents_provisioning(self):
         for override in ({"MISSING_ENV": "1"}, {"SAME_CORPUS": "1"}, {"PROJECT_ID": "bettor-project"},
