@@ -31,8 +31,16 @@ elif name == "docker":
     if args[:2] == ["image", "inspect"]:
         output = args[-1].split(":")[0] + "@sha256:" + "b" * 64
 elif name == "curl":
-    if os.environ.get("FAIL_HEALTH") == "true":
+    if os.environ.get("FAIL_HEALTH") == "true" or (
+        os.environ.get("FAIL_CHAT") == "true" and args[-1].endswith("/ready/askdilzafer")
+    ):
         status = 22
+    elif args[-1].endswith("/askmike"):
+        output = "403" if os.environ.get("BAD_CHAT_AUTH") == "true" else "401"
+    elif "/injuries?" in args[-1]:
+        output = json.dumps({"items": [], "has_more": False})
+    else:
+        output = json.dumps({"status": "ready"})
 elif name == "gcloud":
     if args[:3] == ["run", "services", "describe"]:
         service = args[3]
@@ -41,7 +49,18 @@ elif name == "gcloud":
         if "tag" in data:
             traffic.append({"tag": data["tag"], "revisionName": service + "-new",
                             "url": "https://stage.example"})
-        output = json.dumps({"status": {"url": "https://service.example", "traffic": traffic}})
+        container = {}
+        if service == "market-intel-playerintel":
+            container = {"command": ["uvicorn"], "args": ["market_intelligence.services.playerintel.main:app"]}
+        if service == "bettor-orchestrator":
+            container = {"env": [
+                {"name": "PLAYERINTEL_API_URL", "value": "https://service.example"},
+                {"name": "SUBSCRIBER_SERVICE_AUTH", "value": "true"},
+            ]}
+            if os.environ.get("MISSING_PLAYER_URL") == "true":
+                container["env"] = []
+        output = json.dumps({"status": {"url": "https://service.example", "traffic": traffic},
+                             "spec": {"template": {"spec": {"containers": [container]}}}})
     elif args[:2] == ["run", "deploy"]:
         service = args[2]
         state["services"][service]["tag"] = next(a.split("=", 1)[1] for a in args if a.startswith("--tag="))
@@ -102,7 +121,8 @@ class Ac215DeploymentTests(unittest.TestCase):
         deploys = [c for c in calls if c[:3] == ["gcloud", "run", "deploy"]]
         promotions = [c for c in calls if c[:4] == ["gcloud", "run", "services", "update-traffic"]
                       and any(a.startswith("--to-revisions=") for a in c)]
-        expected = ["market-intel", "bettor-etl", "bettor-regression", "bettor-orchestrator", "bettor-web"]
+        expected = ["market-intel", "market-intel-playerintel", "bettor-etl", "bettor-regression",
+                    "bettor-orchestrator", "bettor-web"]
         self.assertEqual([c[3] for c in deploys], expected)
         self.assertEqual([c[4] for c in promotions], expected)
         self.assertLess(calls.index(deploys[-1]), calls.index(promotions[0]))
@@ -111,6 +131,9 @@ class Ac215DeploymentTests(unittest.TestCase):
             self.assertTrue(any("@sha256:" in arg for arg in call))
             self.assertFalse(any(arg.startswith("--set-env-vars") or arg.startswith("--service-account")
                                  for arg in call))
+        self.assertEqual(next(a for a in deploys[0] if a.startswith("--image=")),
+                         next(a for a in deploys[1] if a.startswith("--image=")))
+        self.assertTrue(any(c[0] == "curl" and c[-1].endswith("/ready/askdilzafer") for c in calls))
 
     def test_health_failure_does_not_promote(self):
         result, state = self.run_release(FAIL_HEALTH="true")
@@ -121,16 +144,16 @@ class Ac215DeploymentTests(unittest.TestCase):
         result, state = self.run_release()
         self.assertEqual(result.returncode, 0, result.stderr)
         tokens = [c for c in state["calls"] if c[:3] == ["gcloud", "auth", "print-identity-token"]]
-        self.assertEqual(len(tokens), 3)
+        self.assertEqual(len(tokens), 4)
         for call in tokens:
             self.assertIn("--impersonate-service-account=deployer@ac215-l3d-labs.iam.gserviceaccount.com", call)
             self.assertIn("--include-email", call)
             self.assertIn("--audiences=https://service.example", call)
-        private_checks = [c for c in state["calls"] if c[0] == "curl" and "-H" in c]
-        self.assertEqual(len(private_checks), 3)
-        for call in private_checks:
+        private_health = [c for c in state["calls"]
+                          if c[0] == "curl" and c[-1] == "https://stage.example/health" and "-H" in c]
+        self.assertEqual(len(private_health), 4)
+        for call in private_health:
             self.assertIn("Authorization: " + "Bearer " + "test-token", call)
-            self.assertEqual(call[-1], "https://stage.example/health")
 
     def test_token_failure_does_not_check_health_or_promote(self):
         result, state = self.run_release(FAIL_TOKEN="true")
@@ -152,6 +175,22 @@ class Ac215DeploymentTests(unittest.TestCase):
         result, state = self.run_release(PROJECT_ID="bettor-project")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(state["calls"], [])
+
+    def test_chat_readiness_failure_does_not_promote(self):
+        result, state = self.run_release(FAIL_CHAT="true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(any(a.startswith("--to-revisions=") for a in call) for call in state["calls"]))
+
+    def test_missing_player_url_stops_before_build(self):
+        result, state = self.run_release(MISSING_PLAYER_URL="true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PLAYERINTEL_API_URL", result.stderr)
+        self.assertFalse(any(c[0] == "docker" for c in state["calls"]))
+
+    def test_chat_auth_failure_does_not_promote(self):
+        result, state = self.run_release(BAD_CHAT_AUTH="true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(any(a.startswith("--to-revisions=") for a in call) for call in state["calls"]))
 
 
 class DeploymentScopeTests(unittest.TestCase):
