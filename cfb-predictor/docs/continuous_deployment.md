@@ -35,6 +35,10 @@ existing services, act as their runtime identities, and invoke their private hea
 Configure ID-token minting as required for the identity used by `gcloud auth print-identity-token`.
 These IAM settings, the registry, and all six services must already exist; the workflow creates none
 of them. Do not copy the bettor-project identity or run its setup script against ac215 without review.
+If a service description fails with `PERMISSION_DENIED`, an administrator should verify the service
+name and region and the deployer's Cloud Run permissions, including `run.services.get` on every
+service. A missing service can produce the same error; provision and configure it separately before
+retrying. Do not skip the service or its readiness checks.
 
 Before enabling production releases, compare each existing service's image, environment, secrets,
 identity, IAM, traffic, and source against the approved commit. Test WIF and private tagged-URL health
@@ -112,6 +116,42 @@ For `bettor-project`, set GitHub repository variables `SUBSCRIBER_API_URL` and
 slashes. The bettor deployer needs invoker permission on PlayerIntel for the
 preflight, and the bettor orchestrator runtime needs invoker permission on both
 upstreams. The workflow supplies both URLs and enables service authentication.
+It checks the public proxy after deployment; this is not a staged rollout and a
+post-deployment failure requires operational rollback. Missing variables, chat
+configuration or privileges block release; the current PlayerIntel service must
+be configured before enabling this gate. Ingestion, corpus provisioning, RAG
+indexing, migrations and grants remain separately approved operations.
+
+### PlayerIntel and askDilzafer release gate
+
+The existing `market-intel-playerintel` service must run the PlayerIntel uvicorn
+entrypoint, have Cloud SQL access and migration 011 reader grants. Its image is
+the same newly built MI image digest; its command, service account, environment,
+and IAM are preserved. The ac215 orchestrator must already have its canonical
+`PLAYERINTEL_API_URL` and `SUBSCRIBER_SERVICE_AUTH=true` configured. The GitHub
+deployer needs Cloud Run invoker access to the private PlayerIntel service.
+
+Chat is required for promotion. Configure the PlayerIntel service's
+`OAUTH_CLIENT_ID`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_REGION`, `GEMINI_MODEL`,
+`RAG_CORPUS_RESOURCE_NAME` (the analyst corpus, for separation checking), and a
+distinct `PLAYERINTEL_RAG_CORPUS`; ensure migration 012, subscriber and game-read
+grants, registry SELECT and budget SELECT/INSERT/UPDATE grants are in place.
+The staged `/ready/askdilzafer` checks configuration and database access without
+calling a model or consuming a subscriber budget. The staged public injury
+endpoint and unauthenticated chat rejection are also checked. The staged
+orchestrator proxy test reaches the **currently promoted**, not staged, PlayerIntel
+service. These checks do not prove Vertex permissions, corpus contents, OAuth
+login, paid model calls, current reports, or a successful authenticated answer;
+verify those separately with an approved subscriber and relevant indexed evidence.
+
+For `bettor-project`, set GitHub repository variables `SUBSCRIBER_API_URL` and
+`PLAYERINTEL_API_URL` to canonical HTTPS service base URLs without trailing
+slashes. The bettor deployer needs invoker permission on PlayerIntel for the
+preflight, and the bettor orchestrator runtime needs invoker permission on both
+upstreams. The workflow supplies both URLs and enables service authentication.
+The preflight mints a PlayerIntel-audience ID token by impersonating the bettor
+deployer with a separate direct WIF credential, so that deployer's workload
+identity user binding must permit the federated principal to mint the token.
 It checks the public proxy after deployment; this is not a staged rollout and a
 post-deployment failure requires operational rollback. Missing variables, chat
 configuration or privileges block release; the current PlayerIntel service must
