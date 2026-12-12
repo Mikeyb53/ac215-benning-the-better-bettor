@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -27,6 +28,8 @@ status = 0
 if name == "git":
     if "rev-parse" in args:
         output = "a" * 40
+    elif os.environ.get("FAIL_GIT_STATUS") == "true":
+        status = 1
 elif name == "docker":
     if args[:2] == ["image", "inspect"]:
         output = args[-1].split(":")[0] + "@sha256:" + "b" * 64
@@ -44,6 +47,10 @@ elif name == "curl":
 elif name == "gcloud":
     if args[:3] == ["run", "services", "describe"]:
         service = args[3]
+        if os.environ.get("FAIL_DESCRIBE") == service:
+            print("PERMISSION_DENIED", file=sys.stderr)
+            state_file.write_text(json.dumps(state))
+            sys.exit(1)
         data = state["services"].setdefault(service, {"revision": service + "-old"})
         traffic = [{"revisionName": data["revision"], "percent": 100}]
         if "tag" in data:
@@ -88,15 +95,30 @@ sys.exit(status)
 
 
 class Ac215DeploymentTests(unittest.TestCase):
-    def run_release(self, **overrides):
+    def run_release(self, real_git=False, dirty=False, **overrides):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             state = root / "state.json"
             state.write_text(json.dumps({"calls": [], "services": {}}))
-            for name in ("git", "gcloud", "docker", "curl"):
+            for name in (("gcloud", "docker", "curl") if real_git else ("git", "gcloud", "docker", "curl")):
                 command = root / name
                 command.write_text(FAKE_COMMAND)
                 command.chmod(0o755)
+            script = SCRIPT
+            release_sha = SHA
+            if real_git:
+                repo = root / "repo"
+                script = repo / "cfb-predictor" / "scripts" / SCRIPT.name
+                script.parent.mkdir(parents=True)
+                shutil.copyfile(SCRIPT, script)
+                subprocess.run(["git", "init", "-q", str(repo)], check=True)
+                subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+                subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c",
+                                "user.email=test@example.com", "commit", "-qm", "initial"], check=True)
+                release_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+                (repo / "gha-creds-test.json").write_text("{}")
+                if dirty:
+                    (repo / "untracked.txt").write_text("dirty")
             env = {
                 **os.environ,
                 "PATH": f"{root}:{os.environ['PATH']}",
@@ -108,11 +130,31 @@ class Ac215DeploymentTests(unittest.TestCase):
                 "FEDERATED_CREDENTIALS_FILE": str(root / "direct-wif.json"),
                 "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE": str(root / "impersonated-wif.json"),
                 "RELEASE_ID": "123-1",
-                "RELEASE_SHA": SHA,
+                "RELEASE_SHA": release_sha,
                 **overrides,
             }
-            result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
             return result, json.loads(state.read_text())
+
+    def test_real_git_allows_credentials_but_refuses_dirty_checkout(self):
+        result, _ = self.run_release(real_git=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result, state = self.run_release(real_git=True, dirty=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("dirty checkout", result.stderr)
+        self.assertFalse(any(c[0] == "gcloud" for c in state["calls"]))
+
+    def test_git_status_failure_stops_before_cloud_operations(self):
+        result, state = self.run_release(FAIL_GIT_STATUS="true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(c[0] == "gcloud" for c in state["calls"]))
+
+    def test_missing_or_inaccessible_service_stops_before_build(self):
+        result, state = self.run_release(FAIL_DESCRIBE="market-intel-playerintel")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Cannot describe market-intel-playerintel", result.stderr)
+        self.assertIn("PERMISSION_DENIED", result.stderr)
+        self.assertFalse(any(c[0] == "docker" for c in state["calls"]))
 
     def test_stages_every_service_before_promoting_in_dependency_order(self):
         result, state = self.run_release()

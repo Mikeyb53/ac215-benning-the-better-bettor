@@ -39,6 +39,10 @@ tagged revision URL. The federated principal needs `roles/iam.workloadIdentityUs
 to mint the ID tokens; the deployer does not need to impersonate itself.
 These IAM settings, the registry, and all six services must already exist; the workflow creates none
 of them. Do not copy the bettor-project identity or run its setup script against ac215 without review.
+If a service description fails with `PERMISSION_DENIED`, an administrator should verify the service
+name and region and the deployer's Cloud Run permissions, including `run.services.get` on every
+service. A missing service can produce the same error; provision and configure it separately before
+retrying. Do not skip the service or its readiness checks.
 
 Before enabling production releases, compare each existing service's image, environment, secrets,
 identity, IAM, traffic, and source against the approved commit. Test WIF and private tagged-URL health
