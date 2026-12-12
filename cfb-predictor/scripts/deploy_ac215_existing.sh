@@ -19,7 +19,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 [[ "$(git -C "$ROOT" rev-parse HEAD)" == "$RELEASE_SHA" ]] || {
   echo "The checkout does not match the release SHA." >&2; exit 1;
 }
-if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=all -- . ':(exclude)/gha-creds-*.json')" ]]; then
+checkout_status="$(git -C "$ROOT" status --porcelain --untracked-files=all -- . ':(top,exclude)gha-creds-*.json')"
+if [[ -n "$checkout_status" ]]; then
   echo "Refusing to release a dirty checkout." >&2; exit 1
 fi
 
@@ -39,7 +40,10 @@ describe() {
 
 for i in "${!services[@]}"; do
   service="${services[$i]}"
-  spec="$(describe "$service")"
+  spec="$(describe "$service")" || {
+    echo "Cannot describe $service in $PROJECT_ID/$REGION; verify the service exists and $DEPLOYER_SA has Cloud Run access." >&2
+    exit 1
+  }
   service_url[$i]="$(jq -er '.status.url' <<< "$spec")"
   old_revision[$i]="$(jq -er '
     [.status.traffic[] | select((.percent // 0) > 0)] as $active |
