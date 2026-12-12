@@ -1,0 +1,243 @@
+
+== 14:49:42 UTC
+NAME                 REFERENCE                       TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 0%/60%   1         5         1          15m
+regression-service   Deployment/regression-service   cpu: 0%/60%   1         3         1          15m
+web                  Deployment/web                  cpu: 0%/60%   1         3         1          16m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     18m
+
+== 14:49:58 UTC
+NAME                 REFERENCE                       TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 0%/60%   1         5         1          15m
+regression-service   Deployment/regression-service   cpu: 0%/60%   1         3         1          15m
+web                  Deployment/web                  cpu: 0%/60%   1         3         1          16m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     18m
+
+== 14:50:14 UTC
+NAME                 REFERENCE                       TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 0%/60%   1         5         1          15m
+regression-service   Deployment/regression-service   cpu: 0%/60%   1         3         1          16m
+web                  Deployment/web                  cpu: 0%/60%   1         3         1          17m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     19m
+
+== 14:50:30 UTC
+NAME                 REFERENCE                       TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 0%/60%   1         5         1          16m
+regression-service   Deployment/regression-service   cpu: 0%/60%   1         3         1          16m
+web                  Deployment/web                  cpu: 0%/60%   1         3         1          17m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     19m
+
+== 14:50:47 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 80%/60%   1         5         2          16m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          16m
+web                  Deployment/web                  cpu: 0%/60%    1         3         1          17m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     19m
+orchestrator-587c8c9dd9-r5q95   1/2   Running   0     15s
+
+== 14:51:03 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 80%/60%   1         5         2          16m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          17m
+web                  Deployment/web                  cpu: 0%/60%    1         3         1          17m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     20m
+orchestrator-587c8c9dd9-r5q95   1/2   Running   0     31s
+
+== 14:51:18 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 80%/60%   1         5         2          17m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          17m
+web                  Deployment/web                  cpu: 24%/60%   1         3         1          18m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     20m
+orchestrator-587c8c9dd9-r5q95   1/2   Running   0     47s
+
+== 14:51:34 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 80%/60%   1         5         2          17m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          17m
+web                  Deployment/web                  cpu: 24%/60%   1         3         1          18m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     20m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     63s
+
+== 14:51:50 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 77%/60%   1         5         2          17m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          17m
+web                  Deployment/web                  cpu: 24%/60%   1         3         1          18m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     20m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     79s
+
+== 14:52:06 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 77%/60%   1         5         2          17m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          18m
+web                  Deployment/web                  cpu: 24%/60%   1         3         1          18m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     21m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     95s
+
+== 14:52:22 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 77%/60%   1         5         2          18m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          18m
+web                  Deployment/web                  cpu: 24%/60%   1         3         1          19m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     21m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     111s
+
+== 14:52:38 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 58%/60%   1         5         2          18m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          18m
+web                  Deployment/web                  cpu: 24%/60%   1         3         1          19m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     21m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     2m7s
+
+== 14:52:54 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 58%/60%   1         5         2          18m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          18m
+web                  Deployment/web                  cpu: 26%/60%   1         3         1          19m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     21m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     2m23s
+
+== 14:53:10 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 58%/60%   1         5         2          18m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          19m
+web                  Deployment/web                  cpu: 26%/60%   1         3         1          19m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     22m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     2m38s
+
+== 14:53:26 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 58%/60%   1         5         2          19m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          19m
+web                  Deployment/web                  cpu: 26%/60%   1         3         1          20m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     22m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     2m54s
+
+== 14:53:42 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 58%/60%   1         5         2          19m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          19m
+web                  Deployment/web                  cpu: 26%/60%   1         3         1          20m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     22m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     3m10s
+
+== 14:53:58 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 58%/60%   1         5         2          19m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          19m
+web                  Deployment/web                  cpu: 26%/60%   1         3         1          20m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     22m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     3m26s
+
+== 14:54:14 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 58%/60%   1         5         2          19m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          20m
+web                  Deployment/web                  cpu: 26%/60%   1         3         1          21m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     23m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     3m42s
+
+== 14:54:30 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 58%/60%   1         5         2          20m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          20m
+web                  Deployment/web                  cpu: 26%/60%   1         3         1          21m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     23m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     3m58s
+
+== 14:54:46 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 59%/60%   1         5         2          20m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          20m
+web                  Deployment/web                  cpu: 28%/60%   1         3         1          21m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     23m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     4m15s
+
+== 14:55:02 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 59%/60%   1         5         2          20m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          21m
+web                  Deployment/web                  cpu: 28%/60%   1         3         1          21m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     24m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     4m31s
+
+== 14:55:18 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 59%/60%   1         5         2          20m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          21m
+web                  Deployment/web                  cpu: 27%/60%   1         3         1          22m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     24m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     4m46s
+
+== 14:55:34 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 59%/60%   1         5         2          21m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          21m
+web                  Deployment/web                  cpu: 27%/60%   1         3         1          22m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     24m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     5m2s
+
+== 14:55:50 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 58%/60%   1         5         2          21m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          21m
+web                  Deployment/web                  cpu: 27%/60%   1         3         1          22m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     24m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     5m18s
+
+== 14:56:06 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 58%/60%   1         5         2          21m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          22m
+web                  Deployment/web                  cpu: 26%/60%   1         3         1          22m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     25m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     5m34s
+
+== 14:56:22 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 16%/60%   1         5         2          22m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          22m
+web                  Deployment/web                  cpu: 26%/60%   1         3         1          23m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     25m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     5m50s
+
+== 14:56:38 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 16%/60%   1         5         2          22m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          22m
+web                  Deployment/web                  cpu: 26%/60%   1         3         1          23m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     25m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     6m6s
+
+== 14:56:54 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 16%/60%   1         5         2          22m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          22m
+web                  Deployment/web                  cpu: 26%/60%   1         3         1          23m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     25m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     6m22s
+
+== 14:57:09 UTC
+NAME                 REFERENCE                       TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 16%/60%   1         5         2          22m
+regression-service   Deployment/regression-service   cpu: 0%/60%    1         3         1          23m
+web                  Deployment/web                  cpu: 0%/60%    1         3         1          23m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     26m
+orchestrator-587c8c9dd9-r5q95   2/2   Running   0     6m38s
+
+== 14:57:25 UTC
+NAME                 REFERENCE                       TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 1%/60%   1         5         1          23m
+regression-service   Deployment/regression-service   cpu: 0%/60%   1         3         1          23m
+web                  Deployment/web                  cpu: 0%/60%   1         3         1          24m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running       0     26m
+orchestrator-587c8c9dd9-r5q95   2/2   Terminating   0     6m54s
+
+== 14:57:41 UTC
+NAME                 REFERENCE                       TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator         Deployment/orchestrator         cpu: 1%/60%   1         5         1          23m
+regression-service   Deployment/regression-service   cpu: 0%/60%   1         3         1          23m
+web                  Deployment/web                  cpu: 0%/60%   1         3         1          24m
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     26m
