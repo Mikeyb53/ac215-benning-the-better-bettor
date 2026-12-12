@@ -27,9 +27,13 @@ def verify(token, audience):
     assert audience == "test-client"
     if token == "invalid":
         raise ValueError("invalid")
+    email = {
+        "approved": "Approved@example.com", "unverified": "Approved@example.com",
+        "gmail": "Name.With.Dots@gmail.com", "malformed": "not-an-email",
+    }.get(token, "other@example.com")
     return {
         "sub": "subject-1",
-        "email": "Approved@example.com" if token in {"approved", "unverified"} else "other@example.com",
+        "email": email,
         "email_verified": token != "unverified",
         "exp": int(time.time()) + 3600,
     }
@@ -52,9 +56,13 @@ def test_signup_and_login_are_idempotent_and_subject_scoped():
         response = client.post("/api/v1/subscribers/signup", headers=headers, json={"paper_only_acknowledged": True})
         assert response.status_code == 200
         assert response.json()["subscriber_id"] == "account-1"
+        assert response.json()["display_name"] == "approved"
+        assert "email" not in response.json()
         assert response.headers["cache-control"] == "no-store"
     assert len(store.accounts) == 1
-    assert client.get("/api/v1/subscribers/me", headers=headers).json()["subscriber_id"] == "account-1"
+    logged_in = client.get("/api/v1/subscribers/me", headers=headers).json()
+    assert logged_in["subscriber_id"] == "account-1"
+    assert logged_in["display_name"] == "approved"
     store.approved.clear()
     assert client.get("/api/v1/subscribers/me", headers=headers).status_code == 403
 
@@ -76,3 +84,17 @@ def test_subscriber_identity_does_not_grant_staff_access():
     headers = {"Authorization": "Bearer approved"}
     assert client.post("/api/v1/subscribers/signup", headers=headers, json={"paper_only_acknowledged": True}).status_code == 200
     assert client.get("/api/v1/signals", headers=headers).status_code == 403
+
+
+def test_display_name_supports_gmail_and_rejects_malformed_email_before_signup():
+    client, store = setup()
+    store.approved.add("name.with.dots@gmail.com")
+    headers = {"Authorization": "Bearer gmail"}
+    response = client.post("/api/v1/subscribers/signup", headers=headers, json={"paper_only_acknowledged": True})
+    assert response.json()["display_name"] == "name.with.dots"
+    assert client.get("/api/v1/subscribers/me", headers=headers).json()["display_name"] == "name.with.dots"
+    calls = store.calls
+    headers = {"Authorization": "Bearer malformed"}
+    assert client.post("/api/v1/subscribers/signup", headers=headers, json={"paper_only_acknowledged": True}).status_code == 401
+    assert client.get("/api/v1/subscribers/me", headers=headers).status_code == 401
+    assert store.calls == calls

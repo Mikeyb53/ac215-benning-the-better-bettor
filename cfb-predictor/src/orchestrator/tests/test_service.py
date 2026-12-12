@@ -17,6 +17,57 @@ from app import betting, config, portfolio, storage, tracking
 
 
 class OrchestratorServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_subscribers_can_read_weeks_but_cannot_refresh(self):
+        slate = {"season": 2026, "week": 21, "games": [], "opportunities": [], "skipped": []}
+        windows = {"season": 2026, "windows": []}
+        with (patch.object(main.config, "ACCESS_CODE", "example-code"),
+              patch.object(main, "require_approved_subscriber", new_callable=AsyncMock) as approve,
+              patch.object(main.clients, "etl_slate", new_callable=AsyncMock, return_value=slate),
+              patch.object(main.clients, "regression_predict_batch", new_callable=AsyncMock,
+                           return_value={"predictions": [], "skipped": []}),
+              patch.object(main.clients, "etl_refresh", new_callable=AsyncMock, return_value={"documents": []}),
+              patch.object(main.vectorstore, "upsert_documents", return_value=0),
+              patch.object(main, "ingest_guidance"),
+              patch.object(main.clients, "etl_week_windows", new_callable=AsyncMock, return_value=windows)):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
+                headers = {"Authorization": "Bearer subscriber"}
+                self.assertEqual((await client.get("/week-windows", headers=headers)).status_code, 200)
+                self.assertEqual((await client.post("/week", headers=headers, json={"week": 21})).status_code, 200)
+                self.assertEqual((await client.post("/week", headers=headers, json={"refresh": True})).status_code, 401)
+                self.assertEqual((await client.post("/week", json={"week": 21})).status_code, 401)
+                self.assertEqual((await client.post("/week", headers={"X-Access-Code": "example-code"},
+                                                    json={"refresh": True})).status_code, 200)
+            self.assertEqual(approve.await_count, 2)
+
+    async def test_subscriber_credentials_are_verified_even_without_a_staff_code(self):
+        windows = {"season": 2026, "windows": []}
+        with (patch.object(main.config, "ACCESS_CODE", ""),
+              patch.object(main, "require_approved_subscriber", new_callable=AsyncMock) as approve,
+              patch.object(main.clients, "etl_week_windows", new_callable=AsyncMock, return_value=windows)):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
+                self.assertEqual((await client.get("/week-windows", headers={"Authorization": "Bearer subscriber"})).status_code, 200)
+                self.assertEqual((await client.get("/week-windows")).status_code, 200)
+            self.assertEqual(approve.await_count, 1)
+
+    async def test_week_windows_proxies_calendar_and_reports_upstream_errors(self):
+        data = {"season": 2026, "windows": [{"week": 21, "start": "2026-12-12T08:00:00Z",
+                                             "end": "2026-12-19T08:00:00Z"}]}
+        with (patch.object(main.config, "ACCESS_CODE", "example-code"),
+              patch.object(main.clients, "etl_week_windows", new_callable=AsyncMock, return_value=data) as fetch):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
+                self.assertEqual((await client.get("/week-windows", params={"season": 2026})).status_code, 401)
+                response = await client.get("/week-windows", params={"season": 2026}, headers={"X-Access-Code": "example-code"})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), data)
+                self.assertEqual((await client.get("/week-windows", params={"season": 1900},
+                                                   headers={"X-Access-Code": "example-code"})).status_code, 422)
+            fetch.assert_awaited_once_with(2026)
+        with patch.object(main.clients, "etl_week_windows", new_callable=AsyncMock,
+                          side_effect=httpx.ConnectError("offline")):
+            with self.assertRaises(HTTPException) as error:
+                await main.week_windows(2026)
+            self.assertEqual(error.exception.status_code, 502)
+
     def test_health(self):
         self.assertEqual(main.health(), {"status": "ok"})
 

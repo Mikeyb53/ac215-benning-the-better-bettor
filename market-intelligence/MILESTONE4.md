@@ -12,12 +12,20 @@ injury feed for the main app, and does not manage or modify the odds pipeline.
 ## 2. What is built
 
 The branch contains a FastAPI service and a sign-in dashboard in
-[`src/market_intelligence/static/index.html`](src/market_intelligence/static/index.html).
-Paths below are relative to `market-intelligence/`; implementation files are in
-`src/market_intelligence/`. The routes are implemented in `api.py`, except the
-Gameplan and paper-agent routes installed by `gameplan.py` and `betting_agent.py`.
-Analyst routes require allowlisted Google identity (`auth.py`); task routes use
-worker authentication. Public entry points are `/`, `/health`, and `/api/v1/config`.
+[`src/market_intelligence/services/core/static/index.html`](src/market_intelligence/services/core/static/index.html).
+This addendum describes the milestone's functionality. The source was later
+reorganized by container, without changing these API contracts; see the
+[current source layout](README.md#source-layout-by-container).
+Module basenames in the milestone table below refer to that original layout:
+analyst handlers now live in `services/core/routes.py`, Gameplan handlers in
+`services/gameplan/routes.py`, saved-plan reads in `services/gamehut/routes.py`,
+and Gameday handlers in `services/gametime/routes.py`. The former `gameplan.py`
+domain code is now `domain/plans.py`; other forecast/replay/risk logic lives in
+`domain/`, core processing modules in `services/core/`, and auth/database/source
+helpers in `shared/`. Root `api.py` composes their routers and lifecycle.
+Analyst routes require allowlisted Google identity; task routes use worker
+authentication. Public entry points at this milestone are `/`, `/health`, and
+`/api/v1/config`.
 
 | API routes (prefix `/api/v1` unless shown otherwise) | Code and purpose |
 |---|---|

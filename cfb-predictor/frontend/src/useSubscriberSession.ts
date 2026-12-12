@@ -4,6 +4,7 @@ export type SubscriberSession = {
   subscriber_id: string;
   session_expires_at: number;
   credential: string;
+  display_name: string;
 };
 
 export type SessionContextValue = {

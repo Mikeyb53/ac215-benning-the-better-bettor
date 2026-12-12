@@ -11,12 +11,15 @@ os.environ.setdefault("ANTHROPIC_API_KEY", "test-key")
 import app.main as main
 from app import config, storage
 
-GUARDED = {("post", "/predict"), ("post", "/predict/stream"), ("post", "/ask"), ("post", "/week"),
+GUARDED = {("post", "/predict"), ("post", "/predict/stream"), ("post", "/ask"),
            ("post", "/lock"), ("post", "/grade")}
+SUBSCRIBER_OR_CODE = {("post", "/week"), ("get", "/week-windows")}
 OPEN = {("get", "/health"), ("get", "/status"), ("get", "/team-colors"),
+        ("get", "/playerintel/injuries"),
         ("post", "/allocate"), ("get", "/performance")}
 # Market-intelligence tools: signed in with Google (passed through), not the access code
 SUBSCRIBER = {("get", "/subscriber/config"), ("get", "/subscriber/me"), ("post", "/subscriber/signup"),
+              ("post", "/subscriber/askmike"),
               ("get", "/subscriber/gameday/games"), ("get", "/subscriber/gameday/games/{game_id}"),
               ("get", "/subscriber/gameday/games/{game_id}/odds-history"),
               ("post", "/subscriber/gameplan/preview"), ("get", "/subscriber/gameplan/plans"),
@@ -43,7 +46,7 @@ class OpenApiTests(unittest.TestCase):
 
     def test_every_endpoint_is_listed_with_a_tag_summary_and_description(self):
         listed = {key for key, _ in self.operations()}
-        self.assertEqual(listed, GUARDED | OPEN | SUBSCRIBER)       # the web page itself ("/") stays out
+        self.assertEqual(listed, GUARDED | OPEN | SUBSCRIBER | SUBSCRIBER_OR_CODE)       # the web page itself ("/") stays out
         tags = {t["name"] for t in self.schema["tags"]}
         for key, op in self.operations():
             self.assertTrue(op.get("summary"), key)
@@ -56,6 +59,10 @@ class OpenApiTests(unittest.TestCase):
         for key, op in self.operations():
             if key in GUARDED:
                 self.assertEqual(op.get("security"), [{"APIKeyHeader": []}], key)
+                self.assertIn("401", op["responses"], key)
+                self.assertIn("502", op["responses"], key)
+            elif key in SUBSCRIBER_OR_CODE:
+                self.assertEqual(op.get("security"), [{"APIKeyHeader": []}, {"HTTPBearer": []}], key)
                 self.assertIn("401", op["responses"], key)
                 self.assertIn("502", op["responses"], key)
             else:

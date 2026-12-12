@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from test_api import FakeRepository, make_settings
 
 
-HTML = Path(__file__).parents[1] / "src/market_intelligence/static/index.html"
+HTML = Path(__file__).parents[1] / "src/market_intelligence/services/core/static/index.html"
 
 
 class DashboardParser(HTMLParser):

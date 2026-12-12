@@ -49,8 +49,12 @@ describe("This Week", () => {
       .toHaveTextContent("Probabilities and EV are experimental, not validated estimates");
     expect(screen.getByText(/Legacy model with uncalibrated default settings/))
       .toHaveTextContent("Paper tracking only, not advice");
-    const note = screen.getByRole("note");
-    expect(screen.getByRole("heading", { name: "Week 12 best bets" }).compareDocumentPosition(note)
+    const note = screen.getByText("Disclaimer").closest("details");
+    expect(note).not.toHaveAttribute("open");
+    expect(screen.getByText(/Legacy model with uncalibrated default settings/)).not.toBeVisible();
+    await userEvent.click(screen.getByText("Disclaimer"));
+    expect(screen.getByText(/Legacy model with uncalibrated default settings/)).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Week 12 best bets" }).compareDocumentPosition(note!)
       & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(note).toHaveClass("text-xs");
   });

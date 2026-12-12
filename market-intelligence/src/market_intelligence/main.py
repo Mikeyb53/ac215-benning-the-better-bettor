@@ -1,3 +1,5 @@
-from market_intelligence.api import create_app
+import os
 
-app = create_app()
+from market_intelligence.api import ServiceProfile, create_app
+
+app = create_app(service=ServiceProfile(os.getenv("MI_SERVICE", "monolith")))

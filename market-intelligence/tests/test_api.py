@@ -5,14 +5,14 @@ import unittest
 from fastapi.testclient import TestClient
 
 from market_intelligence.api import create_app
-from market_intelligence.config import Settings
-from market_intelligence.processor import (
+from market_intelligence.shared.config import Settings
+from market_intelligence.services.core.processor import (
     ProcessingResult,
     RetryableProcessingError,
     TerminalProcessingError,
 )
-from market_intelligence.repository import Submission
-from market_intelligence.content_storage import StoredUpload
+from market_intelligence.services.core.repository import Submission
+from market_intelligence.services.core.content_storage import StoredUpload
 
 
 class FakeRepository:
@@ -567,7 +567,7 @@ class FeedApiTests(SubmissionApiTests):
         from unittest.mock import patch
 
         kwargs = {"side_effect": error} if error else {"return_value": items}
-        with patch("market_intelligence.api.fetch_public_feed", **kwargs):
+        with patch("market_intelligence.services.core.routes.fetch_public_feed", **kwargs):
             return self.client.post(
                 "/api/v1/reports/feeds",
                 json={"feed_url": "https://example.com/feed", "authorized": authorized},
@@ -575,7 +575,7 @@ class FeedApiTests(SubmissionApiTests):
             )
 
     def test_feed_items_are_ingested_and_queued(self):
-        from market_intelligence.public_sources import FeedItem
+        from market_intelligence.shared.public_sources import FeedItem
 
         response = self._post([FeedItem("https://e.com/a", "A", "body a")])
         self.assertEqual(response.status_code, 202)
@@ -586,7 +586,7 @@ class FeedApiTests(SubmissionApiTests):
         self.assertEqual(self._post([], authorized=False).status_code, 400)
 
     def test_feed_caps_items(self):
-        from market_intelligence.public_sources import FeedItem
+        from market_intelligence.shared.public_sources import FeedItem
 
         items = [FeedItem(f"https://e.com/{i}", "t", "b") for i in range(30)]
         body = self._post(items).json()
@@ -594,7 +594,7 @@ class FeedApiTests(SubmissionApiTests):
         self.assertEqual(body["skipped"], 5)
 
     def test_feed_duplicate_deletes_stored_object(self):
-        from market_intelligence.public_sources import FeedItem
+        from market_intelligence.shared.public_sources import FeedItem
 
         def dup(**values):
             return Submission(
@@ -609,7 +609,7 @@ class FeedApiTests(SubmissionApiTests):
         self.assertEqual(len(self.content_storage.deleted), 1)
 
     def test_feed_enqueue_failure_keeps_stored_object(self):
-        from market_intelligence.public_sources import FeedItem
+        from market_intelligence.shared.public_sources import FeedItem
 
         self.queue.fail = True
         body = self._post([FeedItem("https://e.com/a", "A", "b")]).json()
@@ -618,7 +618,7 @@ class FeedApiTests(SubmissionApiTests):
         self.assertEqual(self.content_storage.deleted, [])
 
     def test_feed_fetch_errors_are_mapped(self):
-        from market_intelligence.public_sources import (
+        from market_intelligence.shared.public_sources import (
             PublicSourceError,
             RetryableSourceError,
         )

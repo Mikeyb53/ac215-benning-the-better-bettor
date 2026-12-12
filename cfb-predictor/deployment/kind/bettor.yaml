@@ -1,0 +1,260 @@
+# Local kind topology mirroring deployment/gke/bettor_stack.py (same Service names and ports).
+# Differences: local images (:kind), local-path PVCs instead of GCS FUSE, one replica each,
+# smaller resources, web exposed as NodePort 30300, and PlayerIntel/askMike routed to the
+# Market Intelligence gateway in namespace mi-development.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bettor
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cfb-data
+spec:
+  accessModes: [ReadWriteOnce]   # single kind node: all pods share it
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: plans-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: vector-db
+spec:
+  serviceName: vector-db
+  replicas: 1
+  selector:
+    matchLabels: {app: vector-db}
+  template:
+    metadata:
+      labels: {app: vector-db}
+    spec:
+      containers:
+        - name: vector-db
+          image: bettor-vector-db:kind
+          imagePullPolicy: Never
+          ports: [{containerPort: 6333}]
+          readinessProbe:
+            httpGet: {path: /readyz, port: 6333}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: storage, mountPath: /qdrant/storage}
+  volumeClaimTemplates:
+    - metadata:
+        name: storage
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vector-db
+spec:
+  selector: {app: vector-db}
+  ports: [{port: 6333, targetPort: 6333}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: etl-worker
+spec:
+  replicas: 1
+  strategy: {type: Recreate}   # sole writer of cfb-data
+  selector:
+    matchLabels: {app: etl-worker}
+  template:
+    metadata:
+      labels: {app: etl-worker}
+    spec:
+      containers:
+        - name: etl-worker
+          image: bettor-etl:kind
+          imagePullPolicy: Never
+          ports: [{containerPort: 8001}]
+          env:
+            - {name: LOG_FORMAT, value: json}
+            - name: CFBD_API_KEY
+              valueFrom: {secretKeyRef: {name: etl-secrets, key: CFBD_API_KEY}}
+          startupProbe:
+            httpGet: {path: /health, port: 8001}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /health, port: 8001}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /app/data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: cfb-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: etl-worker
+spec:
+  selector: {app: etl-worker}
+  ports: [{port: 8001, targetPort: 8001}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: regression-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: regression-service}
+  template:
+    metadata:
+      labels: {app: regression-service}
+    spec:
+      containers:
+        - name: regression-service
+          image: bettor-regression:kind
+          imagePullPolicy: Never
+          ports: [{containerPort: 8002}]
+          env:
+            - {name: LOG_FORMAT, value: json}
+            - {name: DATA_PATH, value: /app/data/complete_df.csv}
+          startupProbe:
+            httpGet: {path: /health, port: 8002}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /health, port: 8002}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 1536Mi}
+          volumeMounts:
+            - {name: data, mountPath: /app/data, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: cfb-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: regression-service
+spec:
+  selector: {app: regression-service}
+  ports: [{port: 8002, targetPort: 8002}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orchestrator
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: orchestrator}
+  template:
+    metadata:
+      labels: {app: orchestrator}
+    spec:
+      containers:
+        - name: orchestrator
+          image: bettor-orchestrator:kind
+          imagePullPolicy: Never
+          ports: [{containerPort: 8000}]
+          env:
+            - {name: LOG_FORMAT, value: json}
+            - {name: QDRANT_URL, value: "http://vector-db:6333"}
+            - {name: ETL_URL, value: "http://etl-worker:8001"}
+            - {name: REGRESSION_URL, value: "http://regression-service:8002"}
+            - {name: DATA_DIR, value: /app/data}
+            # PlayerIntel and askMike go to the MI gateway; MI runs in fixture mode on kind.
+            - {name: PLAYERINTEL_API_URL, value: "http://mi-gateway.mi-development.svc.cluster.local:8080"}
+            - {name: SUBSCRIBER_API_URL, value: "http://mi-gateway.mi-development.svc.cluster.local:8080"}
+            - {name: SUBSCRIBER_SERVICE_AUTH, value: "false"}
+            - name: ANTHROPIC_API_KEY
+              valueFrom: {secretKeyRef: {name: orchestrator-secrets, key: ANTHROPIC_API_KEY}}
+          startupProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 250m, memory: 1Gi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: data, mountPath: /app/data, readOnly: true}
+            - {name: plans, mountPath: /app/plans}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: cfb-data}
+        - name: plans
+          persistentVolumeClaim: {claimName: plans-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orchestrator
+spec:
+  selector: {app: orchestrator}
+  ports: [{port: 8000, targetPort: 8000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      containers:
+        - name: web
+          image: bettor-web:kind
+          imagePullPolicy: Never
+          ports: [{containerPort: 80}]
+          env:
+            - {name: API_UPSTREAM, value: "http://orchestrator:8000"}
+          readinessProbe:
+            httpGet: {path: /, port: 80}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  type: NodePort
+  selector: {app: web}
+  ports: [{port: 80, targetPort: 80, nodePort: 30300}]

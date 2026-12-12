@@ -1,0 +1,6 @@
+name: market-intelligence-gke
+description: Market Intelligence workloads on an existing Kubernetes cluster
+runtime:
+  name: python
+  options:
+    toolchain: uv

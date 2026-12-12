@@ -5,7 +5,7 @@ from io import BytesIO
 
 from pypdf import PdfWriter
 
-from market_intelligence.upload_parser import (
+from market_intelligence.services.core.upload_parser import (
     extract_upload_text,
     normalize_upload_name,
     validate_upload_type,

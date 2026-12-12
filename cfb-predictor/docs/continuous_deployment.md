@@ -1,24 +1,54 @@
 # Continuous deployment
 
-Every change to the app that merges into `main` is tested and then deployed, with no one running a
-script: [.github/workflows/cfb-predictor-deploy.yml](../../.github/workflows/cfb-predictor-deploy.yml).
+The [deployment workflow](../../.github/workflows/cfb-predictor-deploy.yml) uses separate targets.
+CFB changes on `main` deploy to both projects. Market Intelligence or SQL changes deploy only to
+`ac215-l3d-labs`; SQL changes do not themselves apply database migrations.
 
 ```mermaid
 flowchart LR
-    M["Merge to main"] --> T["tests<br/>(the whole CI workflow)"]
-    T -->|"pass"| CR["Cloud Run<br/>build, push, deploy"]
-    CR -->|"GKE_ENABLED = true"| G["GKE<br/>pulumi up"]
-    T -->|"fail"| X["nothing deploys"]
+    M["Push to main"] --> T["CFB tests"]
+    M --> MI["MI tests, for ac215 only"]
+    T --> B["bettor-project: CFB Cloud Run"]
+    T --> A["ac215-l3d-labs: five Cloud Run services"]
+    MI --> A
+    B -->|"GKE_ENABLED = true"| G["GKE"]
 ```
 
 | Job | What it does |
 |---|---|
-| `tests` | Runs [cfb-predictor-tests.yml](../../.github/workflows/cfb-predictor-tests.yml) in full: lint, every suite with its coverage floor, the frontend and the end-to-end test. On `main` this replaces the test workflow's own run |
-| `deploy to Cloud Run` | `scripts/deploy_cloud_run.sh`: builds the four images tagged with the commit, pushes them and deploys them, so the live app always matches `main` |
-| `deploy to GKE` | `pulumi up` on the `dev` stack with the same images. Runs only while the repository variable `GKE_ENABLED` is `true`, so a merge never recreates a cluster that was destroyed to save money |
+| `tests` | Runs the complete CFB test workflow for either target |
+| `market-tests` | Runs Market Intelligence lint and PostgreSQL-backed tests only when deploying to ac215 |
+| `deploy bettor-project to Cloud Run` | Uses `deploy_cloud_run.sh` for the four CFB services; does not wait for MI tests |
+| `deploy ac215-l3d-labs to Cloud Run` | Builds and stages MI and the four CFB services, checks health, then promotes them in dependency order |
+| `deploy to GKE` | Preserves the existing opt-in `bettor-project` GKE deployment |
 
-**Run workflow** on the Actions tab deploys by hand to Cloud Run, GKE or both, for example to bring
-the cluster back for a demo.
+**Run workflow** offers `cloud-run`, `gke`, or `both` for bettor-project, `ac215` for the five
+ac215 services, or `all` for both Cloud Run targets. The latter does not deploy GKE.
+
+## ac215 prerequisites and rollout behavior
+
+Create the GitHub environment `ac215-production` and set its variables `AC215_WIF_PROVIDER`,
+`AC215_DEPLOYER_SA`, and `AC215_AR_REPO`. Configure the provider to trust only the intended repository
+and release ref/environment. Grant the deployer rights to push images, deploy and route the five
+existing services, act as their runtime identities, and invoke their private health endpoints.
+Configure ID-token minting as required for the identity used by `gcloud auth print-identity-token`.
+These IAM settings, the registry, and all five services must already exist; the workflow creates none
+of them. Do not copy the bettor-project identity or run its setup script against ac215 without review.
+
+Before enabling production releases, compare each existing service's image, environment, secrets,
+identity, IAM, traffic, and source against the approved commit. Test WIF and private tagged-URL health
+checks in a non-production environment. The script updates only each image, preserving the existing
+runtime configuration; it requires exactly one revision at 100% before staging, records rollback
+revisions, and stops if traffic changes during staging. Staged health checks are not authenticated
+subscriber or report-processing end-to-end tests. Promotions across services are not atomic: if one
+fails, inspect the run summary and route already-promoted services back to their recorded revisions
+when compatible. No schema migration, model release, scheduler, queue, or odds-pipeline deployment
+is performed.
+
+Pushes to `main` automatically start these jobs once this workflow is merged. Environment protection
+rules can require approval; without them promotion is automatic. Do not merge until the identity,
+permissions, runtime baseline and rollback plan are ready. Manual deployments outside the workflow
+are not serialized by its concurrency group.
 
 ## Access to Google Cloud
 

@@ -1,0 +1,118 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mi-playerintel
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mi-playerintel-ingest
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mi-playerintel
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {app: mi-playerintel}
+  template:
+    metadata:
+      labels: {app: mi-playerintel}
+    spec:
+      serviceAccountName: mi-playerintel
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: api
+          image: mi-split-api:local
+          command: ["uvicorn", "market_intelligence.services.playerintel.main:app", "--host", "0.0.0.0", "--port", "8080"]
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: MI_SERVICE, value: playerintel}
+            - {name: UVICORN_LIMIT_CONCURRENCY, value: "8"}
+          envFrom:
+            - secretRef: {name: mi-playerintel-reader-config}
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mi-playerintel
+spec:
+  selector: {app: mi-playerintel}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mi-playerintel-ingest
+spec:
+  schedule: "0 */6 * * *"
+  timeZone: Etc/UTC
+  # Enable only after DBA migration/grants, feed permission and staging verification.
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels: {app: mi-playerintel-ingest}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: mi-playerintel-ingest
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            fsGroup: 1000
+          containers:
+            - name: ingest
+              image: mi-split-api:local
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "market_intelligence.services.playerintel.ingestion", "ingest", "--confirm-feed-permission"]
+              envFrom:
+                - secretRef: {name: mi-playerintel-ingest-config}
+              resources:
+                requests: {cpu: 250m, memory: 512Mi}
+                limits: {cpu: "1", memory: 1Gi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 128Mi}

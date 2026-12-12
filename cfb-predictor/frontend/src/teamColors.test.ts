@@ -12,7 +12,7 @@ it("narrows team matches one word at a time until unique", () => {
   expect(matchTeamColors("Miami Ohio RedHawks", colors)).toEqual(["#aa0000", "#ffffff"]);
   expect(matchTeamColors("Georgia Southern Eagles", colors)).toEqual(["#101010", "#fafafa"]);
   expect(matchTeamColors("Miami Dolphins", colors)).toEqual(["#112233", "#abcdef"]);
-  expect(matchTeamColors("Miami", colors)).toBeUndefined();
+  expect(matchTeamColors("Miami", colors)).toEqual(["#112233", "#abcdef"]);
   expect(matchTeamColors("Ohio", colors)).toBeUndefined();
   expect(matchTeamColors("Unknown Team", colors)).toBeUndefined();
   expect(matchTeamColors("", colors)).toBeUndefined();

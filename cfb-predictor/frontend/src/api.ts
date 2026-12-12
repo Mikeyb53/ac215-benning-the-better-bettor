@@ -2,6 +2,7 @@
 // server (vite.config.ts) or nginx (nginx.conf) forwards to the orchestrator, so the browser never
 // talks to another origin. The shapes below mirror the orchestrator's responses (see /docs).
 import { readEvents } from "./sse";
+import { SubscriberAccessError } from "./subscriberApi";
 
 export type Odds = {
   provider: string | null;
@@ -62,6 +63,7 @@ export type Week = {
   opportunities: Opportunity[];
   skipped: unknown[];
 };
+export type WeekWindow = { week: number; start: string; end: string };
 
 export type Status = { access_code_required: boolean; paper_mode: boolean; uncalibrated?: boolean;
   settings?: { model_weight?: number } };
@@ -103,6 +105,9 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new ApiError("Can't reach the Better Bettor API. Check your connection and try again.");
+  }
+  if ((response.status === 401 || response.status === 403) && headers.has("Authorization")) {
+    throw new SubscriberAccessError("Subscriber access expired or is no longer approved. Log in again.");
   }
   if (response.status === 401) throw new AccessCodeError("That access code isn't right.");
   if (!response.ok) {
@@ -207,8 +212,12 @@ export const api = {
   performance: (season: number) => request<Performance>(`/performance?season=${season}`),
   /** Grades every locked week that isn't final yet, then returns the updated record. */
   grade: (season: number) => request<Performance>("/grade", { method: "POST", body: JSON.stringify({ season }) }),
-  week: (season: number, week?: number, refresh = false) =>
-    request<Week>("/week", { method: "POST", body: JSON.stringify({ season, week: week ?? null, refresh }) }),
+  week: (season: number, week?: number, refresh = false, credential?: string) =>
+    request<Week>("/week", { method: "POST", body: JSON.stringify({ season, week: week ?? null, refresh }), cache: "no-store",
+      ...(credential && !refresh ? { headers: { Authorization: `Bearer ${credential}` } } : {}) }),
+  weekWindows: (season: number, credential?: string) =>
+    request<{ season: number; windows: WeekWindow[] }>(`/week-windows?season=${encodeURIComponent(season)}`,
+      { cache: "no-store", ...(credential ? { headers: { Authorization: `Bearer ${credential}` } } : {}) }),
   /** The game's numbers (onMatchup), then the coach's analysis piece by piece (onText). */
   predictStream: (home: string, away: string, season: number, handlers: StreamHandlers, signal?: AbortSignal) =>
     stream("/predict/stream", { home_team: home, away_team: away, season }, handlers, signal),

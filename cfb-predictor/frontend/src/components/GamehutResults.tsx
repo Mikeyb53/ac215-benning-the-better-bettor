@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { comparisonProbabilities, outcomes } from "../comparisonProbabilities";
+import { comparisonProbabilities, outcomes, type NodeProbability } from "../comparisonProbabilities";
 import { comparisons, spreadCoverSide, type Side } from "../gametimeComparison";
 import { localDay, localTime } from "../localKickoff";
 import {
-  SubscriberAccessError, SubscriberRequestError, subscriberRequest, type GamedayDetail, type Plan, type Quote, type ScenarioRow,
+  SubscriberAccessError, SubscriberRequestError, subscriberRequest, type GamedayDetail, type Plan, type Quote, type SavedProbability, type ScenarioRow,
 } from "../subscriberApi";
 import { useSubscriberSession } from "../useSubscriberSession";
 import { Agreement, CompactAgreement } from "./Agreement";
@@ -16,6 +16,16 @@ type Choice = { id: string; quote: Quote; source: "Current" | "Saved" };
 
 function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+function savedProbability(value: SavedProbability | null | undefined): NodeProbability {
+  if (!value) return { kind: "unavailable" };
+  if (value.kind === "outcomes") {
+    const checked = outcomes(value.values);
+    return checked.kind === "outcomes" ? { ...checked, conditionalOnNoPush: value.conditionalOnNoPush } : checked;
+  }
+  return (value.side === "home" || value.side === "away") && finite(value.probability)
+    && value.probability >= 0 && value.probability <= 1 ? value : { kind: "unavailable" };
 }
 
 function score(row: ScenarioRow) {
@@ -155,6 +165,9 @@ export function GamehutResults({ plan, search = "", teamColors }: { plan: Plan; 
       const state = states[id];
       const options = selections(rows, state?.status === "ready" ? state.quotes : []);
       const choice = options.find((item) => item.id === chosen[id]) ?? options[0];
+      const mikePrediction = snapshot?.gi?.prediction;
+      const mikeMargin = mikePrediction && finite(mikePrediction.home_points) && finite(mikePrediction.away_points)
+        ? mikePrediction.home_points - mikePrediction.away_points : null;
       const researchPrediction = snapshot?.mi?.prediction;
       const forecast = researchPrediction ?? projection?.forecast;
       const prediction = forecast && finite(forecast.home_points) && finite(forecast.away_points)
@@ -163,6 +176,8 @@ export function GamehutResults({ plan, search = "", teamColors }: { plan: Plan; 
         game, as_of: "", forecast: { status: "available", prediction }, quotes: [], warnings: [],
       } : undefined;
       const picks = comparisons(undefined, detail, choice?.quote);
+      picks.moneyline.GI = spreadCoverSide(mikeMargin, 0);
+      picks.spread.GI = spreadCoverSide(mikeMargin, choice?.quote.home_spread);
       const finals = rows.map(score).filter((value) => value !== null);
       const conflictingFinals = finals.some((value) => value.away !== finals[0].away || value.home !== finals[0].home);
       const final = conflictingFinals ? null : finals[0] ?? null;
@@ -179,6 +194,8 @@ export function GamehutResults({ plan, search = "", teamColors }: { plan: Plan; 
         && row.quote.snapshot_id === quote.snapshot_id);
       const savedMoneyline = researchPrediction && snapshot?.mi?.moneyline;
       const savedSpread = researchPrediction && savedRow && snapshot?.mi?.spread?.[savedRow.key];
+      probabilities.moneyline.GI = savedProbability(mikeMargin !== null ? snapshot?.gi?.moneyline : null);
+      probabilities.spread.GI = savedProbability(mikeMargin !== null && savedRow ? snapshot?.gi?.spread?.[savedRow.key] : null);
       probabilities.moneyline.MI = savedMoneyline?.kind === "outcomes" ? outcomes(savedMoneyline.values) : { kind: "unavailable" };
       probabilities.spread.MI = savedSpread?.kind === "outcomes" ? outcomes(savedSpread.values) : { kind: "unavailable" };
       const isOpen = open[id] ?? false;
@@ -201,11 +218,11 @@ export function GamehutResults({ plan, search = "", teamColors }: { plan: Plan; 
           : "Liwei comparison: saved paper-plan projection."}</p>
         {!isOpen && <div className="mt-3 grid gap-2 sm:grid-cols-2" role="group" aria-label="Compact odds comparisons">
           <CompactAgreement title="Moneyline" picks={picks.moneyline} home={game.home_team} away={game.away_team}
-            statuses={{}} probabilities={probabilities.moneyline} result={mlResult} animate={animate} awayColors={awayColors} homeColors={homeColors} hideGi hideUnavailable />
+            statuses={{}} probabilities={probabilities.moneyline} result={mlResult} animate={animate} awayColors={awayColors} homeColors={homeColors} hideGi={mikeMargin === null} hideUnavailable />
           <CompactAgreement title="Spread" picks={picks.spread} home={game.home_team} away={game.away_team}
-            statuses={{}} probabilities={probabilities.spread} result={spreadResult} animate={animate} awayColors={awayColors} homeColors={homeColors} hideGi hideUnavailable />
+            statuses={{}} probabilities={probabilities.spread} result={spreadResult} animate={animate} awayColors={awayColors} homeColors={homeColors} hideGi={mikeMargin === null} hideUnavailable />
         </div>}
-        {conflictingFinals && <p className="text-sm text-warn">Conflicting verified final scores; Reima is unavailable.</p>}
+        {conflictingFinals && <p className="text-sm text-warn">Conflicting verified final scores; Raima is unavailable.</p>}
         {state?.status === "loading" && <p role="status" className="text-sm text-muted">Loading current bookmaker quotes…</p>}
         <div id={cardId} hidden={!isOpen}>
         {isOpen && <>
@@ -218,13 +235,13 @@ export function GamehutResults({ plan, search = "", teamColors }: { plan: Plan; 
           </select>
         </label>}
         <div className="mt-2 grid gap-2 md:grid-cols-2">
-          <Agreement title="Moneyline" picks={picks.moneyline} home={game.home_team} away={game.away_team} hideGi hideUnavailable result={mlResult}
+          <Agreement title="Moneyline" picks={picks.moneyline} home={game.home_team} away={game.away_team} hideGi={mikeMargin === null} hideUnavailable result={mlResult}
             probabilities={probabilities.moneyline} animate={animate} awayColors={awayColors} homeColors={homeColors}
-            values={{ GI: ["Not saved"], MI: [prediction ? pair(prediction.away_points, prediction.home_points) : "Not saved"],
+            values={{ GI: [mikePrediction && mikeMargin !== null ? pair(mikePrediction.away_points, mikePrediction.home_points) : "Not saved"], MI: [prediction ? pair(prediction.away_points, prediction.home_points) : "Not saved"],
               BM: [quote ? `${number(quote.away_h2h_price, true)} / ${number(quote.home_h2h_price, true)}` : "Unavailable"] }} />
-          <Agreement title="Spread" picks={picks.spread} home={game.home_team} away={game.away_team} hideGi hideUnavailable result={spreadResult}
+          <Agreement title="Spread" picks={picks.spread} home={game.home_team} away={game.away_team} hideGi={mikeMargin === null} hideUnavailable result={spreadResult}
             probabilities={probabilities.spread} animate={animate} awayColors={awayColors} homeColors={homeColors}
-            values={{ GI: ["Not saved"], MI: prediction ? spread(prediction.away_points, prediction.home_points) : ["Not saved"],
+            values={{ GI: mikePrediction && mikeMargin !== null ? spread(mikePrediction.away_points, mikePrediction.home_points) : ["Not saved"], MI: prediction ? spread(prediction.away_points, prediction.home_points) : ["Not saved"],
               BM: quote ? [`${number(quote.away_spread, true)} (${number(quote.away_spread_price, true)}) /`,
                 `${number(quote.home_spread, true)} (${number(quote.home_spread_price, true)})`] : ["Unavailable"] }} />
         </div>

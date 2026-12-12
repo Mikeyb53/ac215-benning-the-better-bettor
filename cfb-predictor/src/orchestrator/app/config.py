@@ -10,6 +10,7 @@ ETL_URL = os.getenv("ETL_URL", "http://etl-worker:8001")
 REGRESSION_URL = os.getenv("REGRESSION_URL", "http://regression-service:8002")
 SERVICE_AUTH = os.getenv("SERVICE_AUTH", "") == "true"          # sign calls to private Cloud Run services
 SUBSCRIBER_API_URL = os.getenv("SUBSCRIBER_API_URL", "").rstrip("/")
+PLAYERINTEL_API_URL = os.getenv("PLAYERINTEL_API_URL", "").rstrip("/")
 SUBSCRIBER_SERVICE_AUTH = os.getenv("SUBSCRIBER_SERVICE_AUTH", "") == "true"
 ACCESS_CODE = os.getenv("ACCESS_CODE", "")                      # empty = no code needed (laptop)
 # Browser origins allowed to call the API from another site (the Vercel-hosted page): exact

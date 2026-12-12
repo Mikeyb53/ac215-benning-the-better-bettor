@@ -4,8 +4,8 @@ import json
 import unittest
 from types import SimpleNamespace
 
-from market_intelligence.qa import QuestionAnsweringService
-from market_intelligence.rag_engine import RetrievedContext
+from market_intelligence.services.core.qa import QuestionAnsweringService
+from market_intelligence.services.core.rag_engine import RetrievedContext
 
 
 class FakeRag:

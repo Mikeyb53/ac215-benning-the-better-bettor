@@ -5,6 +5,8 @@ const normalize = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLow
 export function matchTeamColors(name: string, catalog: TeamColors): [string, string] | undefined {
   const target = normalize(name);
   if (!target) return undefined;
+  const exact = Object.entries(catalog).filter(([school]) => normalize(school) === target);
+  if (exact.length === 1) return exact[0][1];
   const words = target.split(" ");
   let matches = Object.entries(catalog).map(([school, colors]) => {
     const normalizedSchool = normalize(school);

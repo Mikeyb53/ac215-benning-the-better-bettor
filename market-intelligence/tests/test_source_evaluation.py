@@ -5,8 +5,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from market_intelligence.public_sources import PublicArticle
-from market_intelligence.source_evaluation import (
+from market_intelligence.shared.public_sources import PublicArticle
+from market_intelligence.services.core.source_evaluation import (
     CATEGORIES,
     SourceEvaluationService,
 )
@@ -60,8 +60,8 @@ def evaluation_response():
 
 
 class SourceEvaluationTests(unittest.TestCase):
-    @patch("market_intelligence.source_evaluation.fetch_public_article")
-    @patch("market_intelligence.source_evaluation.canonicalize_public_url")
+    @patch("market_intelligence.services.core.source_evaluation.fetch_public_article")
+    @patch("market_intelligence.services.core.source_evaluation.canonicalize_public_url")
     def test_evaluation_cites_only_exact_document_quotes(
         self,
         canonicalize,
@@ -115,8 +115,8 @@ class SourceEvaluationTests(unittest.TestCase):
                 submitted_by="analyst",
             )
 
-    @patch("market_intelligence.source_evaluation.fetch_public_article")
-    @patch("market_intelligence.source_evaluation.canonicalize_public_url")
+    @patch("market_intelligence.services.core.source_evaluation.fetch_public_article")
+    @patch("market_intelligence.services.core.source_evaluation.canonicalize_public_url")
     def test_rejects_citations_outside_the_text_sent_to_model(
         self,
         canonicalize,

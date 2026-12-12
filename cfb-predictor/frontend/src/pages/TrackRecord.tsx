@@ -4,6 +4,7 @@ import { AccessCodeError, api, getAccessCode, setAccessCode, type Performance, t
 import { percent, weekLabel } from "../cards";
 import { AccessCodeForm, EmptyState, ErrorBanner } from "../components/Notices";
 import { SEASON } from "./ThisWeek";
+import { PageHeading } from "../components/PageHeading";
 
 const MINUS = "−";
 const money = (x: number) => `${x < 0 ? MINUS : x > 0 ? "+" : ""}$${Math.abs(x).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
@@ -48,18 +49,14 @@ export function TrackRecord() {
   const hasWeeks = load.state === "ready" && load.perf.weeks.length > 0;
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1.5">
-          <h1 className="m-0 text-[32px] font-bold tracking-tight">{SEASON} track record</h1>
-          <p className="m-0 text-[15px] text-muted">Every locked plan, graded against final scores and closing lines · paper picks</p>
-        </div>
-        {hasWeeks && (
-          <button type="button" onClick={() => void update()} disabled={grading}
-            className="rounded-[10px] bg-crimson px-4 py-2.5 font-semibold text-on-crimson hover:bg-crimson-dark disabled:opacity-50">
-            {grading ? "Grading…" : "Update results"}
-          </button>
-        )}
-      </div>
+      <PageHeading title={`${SEASON} track record`}
+        subtitle="Every locked plan, graded against final scores and closing lines · paper picks" />
+      {hasWeeks && <div className="flex justify-end">
+        <button type="button" onClick={() => void update()} disabled={grading}
+          className="rounded-[10px] bg-crimson px-4 py-2.5 font-semibold text-on-crimson hover:bg-crimson-dark disabled:opacity-50">
+          {grading ? "Grading…" : "Update results"}
+        </button>
+      </div>}
 
       {needsCode && <AccessCodeForm wrong={!!getAccessCode()} onSubmit={(code) => { setAccessCode(code); void update(); }} />}
       {gradeError && <ErrorBanner message={gradeError} onRetry={() => void update()} />}

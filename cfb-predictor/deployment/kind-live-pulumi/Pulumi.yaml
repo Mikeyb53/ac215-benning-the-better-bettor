@@ -1,0 +1,6 @@
+name: bettor-kind-live
+description: In-place management of existing CFB and MI kind workloads
+runtime:
+  name: python
+  options:
+    toolchain: uv

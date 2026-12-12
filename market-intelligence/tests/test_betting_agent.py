@@ -8,15 +8,15 @@ from fastapi.testclient import TestClient
 import numpy as np
 import pytest
 
-import market_intelligence.betting_agent as betting_agent
+import market_intelligence.services.core.betting_agent as betting_agent
 from market_intelligence.api import create_app
-from market_intelligence.betting_agent import (
+from market_intelligence.services.core.betting_agent import (
     BettingAgentRepository,
     RecommendationApprovalRequest,
     _candidate_rows,
     _approval_request_hash,
 )
-from market_intelligence.weekly_agent import (
+from market_intelligence.domain.weekly_agent import (
     ACTION_ORDER, CONTEXTUAL_TS_STRATEGY_ID, DATA_VINTAGE_POLICY,
     train_contextual_ts,
 )

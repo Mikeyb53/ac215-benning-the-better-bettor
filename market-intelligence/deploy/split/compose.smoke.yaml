@@ -1,0 +1,20 @@
+# Test-only override: real service factories and HTTP gateway, fake cloud/DB/auth.
+x-fixture: &fixture
+  env_file: !reset []
+  command: ["uvicorn", "service_fixture:create_fixture_app", "--factory", "--host", "0.0.0.0", "--port", "8080"]
+  environment:
+    PYTHONPATH: /smoke
+  volumes: !override
+    - ../../tests/service_fixture.py:/smoke/service_fixture.py:ro
+
+services:
+  core:
+    <<: *fixture
+  gametime:
+    <<: *fixture
+  gameplan:
+    <<: *fixture
+  gamehut:
+    <<: *fixture
+  playerintel:
+    <<: *fixture

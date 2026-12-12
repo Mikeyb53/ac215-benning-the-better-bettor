@@ -19,7 +19,7 @@ const plan: Plan = { plan_id: "p", name: "Test", created_at: "2026-11-25T18:00:0
   payload: { preview_id: "preview", expires_at: "2026-11-26T18:00:00Z", notice: "Paper only",
     contests: { canonical: { game, projection: { forecast: { home_points: 28, away_points: 24, home_margin: 4 } } } },
     rows: [row], summary: { all: { model_stake: 1, model_settled_rows: 1, model_net: "0.66" } }, pagination: { next_offset: null, total_contests: 1 } } };
-const context = { session: { subscriber_id: "s", credential: "fixture", session_expires_at: 4_000_000_000 }, expired: false, start: vi.fn(), signOut: vi.fn() };
+const context = { session: { subscriber_id: "s", display_name: "subscriber", credential: "fixture", session_expires_at: 4_000_000_000 }, expired: false, start: vi.fn(), signOut: vi.fn() };
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function expand() {
@@ -38,7 +38,7 @@ it("starts compact, shows the final and toggles the detailed card and agreement 
   expect(compact).not.toHaveAccessibleDescription(/Mike:/);
   expect(within(compact).queryByText("Unavailable")).not.toBeInTheDocument();
   expect(compact).toHaveAccessibleDescription(/Liwei: Home U, probability unavailable/);
-  expect(compact).toHaveAccessibleDescription(/Reima: Home U, 21.0 \/ 24.0/);
+  expect(compact).toHaveAccessibleDescription(/Raima: Home U, 21.0 \/ 24.0/);
   expect(compact.querySelectorAll(".agreement-edge-animated")).toHaveLength(3);
   expect(within(card).queryByRole("table", { name: "Saved paper results · frozen quotes" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox", { name: "Animate agreement" }));
@@ -97,7 +97,7 @@ it("groups cards by local date and does not substitute current cover estimates f
   expect(within(cards[0]).getByRole("img", { name: "Spread: 3 agreement edges" }))
     .toHaveAccessibleDescription(/Liwei: Home U, probability unavailable/);
   expect(within(cards[1]).getByRole("img", { name: "Moneyline: 0 agreement edges" }))
-    .toHaveAccessibleDescription(/Reima: Unavailable, Final unavailable/);
+    .toHaveAccessibleDescription(/Raima: Unavailable, Final unavailable/);
 });
 
 it("shows both saved wager sides and outcomes independently of the frozen model pick", () => {
@@ -132,17 +132,17 @@ it("compares the verified final and frozen forecast to selectable current and sa
   expect(select).toHaveValue("current-new");
   const moneyline = within(card).getByRole("img", { name: "Moneyline: 3 agreement edges" });
   expect(moneyline).not.toHaveAccessibleDescription(/Mike pick:/);
-  expect(moneyline).toHaveAccessibleDescription(/Reima result: Home U, 21.0 \/ 24.0/);
+  expect(moneyline).toHaveAccessibleDescription(/Raima result: Home U, 21.0 \/ 24.0/);
   expect(moneyline).toHaveAccessibleDescription(/bookmaker moneyline: \+170 \/ -200/);
   const spreadDiagram = within(card).getByRole("img", { name: "Spread: 1 agreement edges" });
   expect(spreadDiagram).toHaveAccessibleDescription(/Liwei pick: Away U/);
-  expect(spreadDiagram).toHaveAccessibleDescription(/Reima result: Away U, \+3.0 \/ -3.0 Total: 45.0/);
+  expect(spreadDiagram).toHaveAccessibleDescription(/Raima result: Away U, \+3.0 \/ -3.0 Total: 45.0/);
   const table = within(card).getByRole("table", { name: "Saved paper results · frozen quotes" });
   expect(within(table).getAllByRole("row")[1]).toHaveTextContent("MoneylineHome UModel picksaved—-150win$0.66");
   await userEvent.selectOptions(select, "saved-saved-1");
   const savedSpread = within(card).getByRole("img", { name: "Spread: 3 agreement edges" });
   expect(savedSpread).toHaveAccessibleDescription(/Liwei pick: Home U/);
-  expect(savedSpread).toHaveAccessibleDescription(/Reima result: Home U/);
+  expect(savedSpread).toHaveAccessibleDescription(/Raima result: Home U/);
   expect(within(table).getAllByRole("row")[1]).toHaveTextContent("MoneylineHome UModel picksaved—-150win$0.66");
 });
 
@@ -160,10 +160,10 @@ it.each([
   render(<SessionContext.Provider value={context}><GamehutResults plan={fixture} /></SessionContext.Provider>);
   const card = screen.getByRole("article", { name: "Baylor at Houston" });
   const compact = within(card).getByRole("img", { name: `Spread: ${edges} agreement edges` });
-  expect(compact).toHaveAccessibleDescription(new RegExp(`Reima: ${result}, \\+3\\.0 / -3\\.0 Total: 45\\.0`));
+  expect(compact).toHaveAccessibleDescription(new RegExp(`Raima: ${result}, \\+3\\.0 / -3\\.0 Total: 45\\.0`));
   fireEvent.click(within(card).getByRole("button", { name: "Expand Baylor at Houston" }));
   const spreadDiagram = within(card).getByRole("img", { name: `Spread: ${edges} agreement edges` });
-  expect(spreadDiagram).toHaveAccessibleDescription(new RegExp(`Reima result: ${result}, \\+3\\.0 / -3\\.0 Total: 45\\.0`));
+  expect(spreadDiagram).toHaveAccessibleDescription(new RegExp(`Raima result: ${result}, \\+3\\.0 / -3\\.0 Total: 45\\.0`));
   const lines = spreadDiagram.querySelectorAll("line.agreement-edge-animated");
   expect(lines).toHaveLength(edges);
   if (fromX !== null) {
@@ -171,7 +171,7 @@ it.each([
     expect(lines[0]).toHaveAttribute("x2", "160");
   }
   expect(within(card).getByRole("img", { name: "Moneyline: 3 agreement edges" }))
-    .toHaveAccessibleDescription(/Reima result: Houston/);
+    .toHaveAccessibleDescription(/Raima result: Houston/);
 });
 
 it("shows only saved MI research probabilities and the projection they belong to", async () => {
@@ -179,7 +179,7 @@ it("shows only saved MI research probabilities and the projection they belong to
     canonical: { ...plan.payload.contests.canonical, game: { ...game, mapping_status: "ambiguous_identity" },
       comparison_snapshot: {
         contest_id: "canonical",
-        gi: { prediction: { away_points: 15, home_points: 40 }, moneyline: null, spread: {} },
+        gi: { prediction: null, moneyline: null, spread: {} },
         mi: { prediction: { away_points: 35, home_points: 21 },
           moneyline: { kind: "outcomes", values: { away: 0.7, home: 0.29, push: 0.01 } },
           spread: { r: { kind: "outcomes", values: { away: 0.8, home: 0.15, push: 0.05 } } } },
@@ -198,6 +198,35 @@ it("shows only saved MI research probabilities and the projection they belong to
   expect(diagram).toHaveAccessibleDescription(/Liwei pick: Away U, projected scores: 35.0 \/ 21.0/);
   expect(diagram).toHaveAccessibleDescription(/Liwei: Away U 70%, Home U 29%, push 1%/);
   expect(diagram).not.toHaveAccessibleDescription(/GI/);
+});
+
+it("shows Mike's frozen projection and probabilities only for the matching saved quote", async () => {
+  const saved: Plan = { ...plan, payload: { ...plan.payload, contests: {
+    canonical: { ...plan.payload.contests.canonical, comparison_snapshot: {
+      contest_id: "canonical",
+      gi: { prediction: { away_points: 20, home_points: 25 },
+        moneyline: { kind: "outcomes", values: { away: 0.3, home: 0.7, push: 0 } },
+        spread: { r: { kind: "partial", side: "home", probability: 0.62, continuousApproximation: true } } },
+      mi: { prediction: null, moneyline: null, spread: {} }, mi_as_of: null,
+    } },
+  } } };
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    game: { ...game, canonical_contest_id: "canonical" }, quotes: [current],
+  }))));
+  render(<SessionContext.Provider value={context}><GamehutResults plan={saved} /></SessionContext.Provider>);
+  await waitFor(() => expect(screen.getByRole("img", { name: /Moneyline: .* agreement edges/ }))
+    .toHaveAccessibleDescription(/Mike: Home U, Away U 30%, Home U 70%, push 0%/));
+  expect(screen.getByRole("img", { name: /Spread: .* agreement edges/ }))
+    .toHaveAccessibleDescription(/Mike: Away U, probability unavailable/);
+  expand();
+  await screen.findByText("Current: New Book · " + new Date(current.snapshot_timestamp).toLocaleString());
+  expect(screen.getByRole("img", { name: /Moneyline: .* agreement edges/ }))
+    .toHaveAccessibleDescription(/Mike pick: Home U, projected scores: 20.0 \/ 25.0/);
+  expect(screen.getByRole("img", { name: /Spread: .* agreement edges/ }))
+    .toHaveAccessibleDescription(/Mike: probability unavailable/);
+  await userEvent.selectOptions(screen.getByLabelText("Comparison bookmakers"), "saved-saved-1");
+  expect(screen.getByRole("img", { name: /Spread: .* agreement edges/ }))
+    .toHaveAccessibleDescription(/Mike: Home U covers 62%, not cover 38% \(continuous approximation; pushes not modeled\)/);
 });
 
 it("does not apply saved spread probabilities to a different current quote", async () => {
@@ -237,7 +266,7 @@ it("uses saved quotes when current identity mismatches and never treats unverifi
   expect(screen.getByRole("region", { name: "Current quote issues for Test" }))
     .toHaveTextContent("Away U at Home U: Current quotes unavailable: Current game identity does not match the saved contest. Saved quotes remain available.");
   expect(screen.getByLabelText("Comparison bookmakers")).toHaveValue("saved-saved-1");
-  expect(screen.getByRole("img", { name: "Moneyline: 1 agreement edges" })).toHaveAccessibleDescription(/Reima result: Unavailable, Final unavailable/);
+  expect(screen.getByRole("img", { name: "Moneyline: 1 agreement edges" })).toHaveAccessibleDescription(/Raima result: Unavailable, Final unavailable/);
   expect(screen.queryByText("21.0 / 24.0")).not.toBeInTheDocument();
 });
 
@@ -287,8 +316,8 @@ it("shows a verified tie without assigning agreement and preserves pending plans
   expand();
   await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
   expect(screen.queryByText(/Eligible game not found/)).not.toBeInTheDocument();
-  expect(screen.getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/Reima result: Tie, 21.0 \/ 21.0/);
-  expect(screen.getByRole("img", { name: "Spread: 0 agreement edges" })).toHaveAccessibleDescription(/Reima result: Away U, 0.0 \/ 0.0 Total: 42.0/);
+  expect(screen.getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/Raima result: Tie, 21.0 \/ 21.0/);
+  expect(screen.getByRole("img", { name: "Spread: 0 agreement edges" })).toHaveAccessibleDescription(/Raima result: Away U, 0.0 \/ 0.0 Total: 42.0/);
   expect(within(screen.getByRole("table")).getAllByRole("row")[1]).toHaveTextContent("unresolvedNot settled");
 });
 
@@ -302,8 +331,8 @@ it.each([
     rows: [{ ...row, result_provenance: provenance }] } };
   render(<SessionContext.Provider value={context}><GamehutResults plan={invalid} /></SessionContext.Provider>);
   expand();
-  expect(screen.getByRole("img", { name: "Moneyline: 1 agreement edges" })).toHaveAccessibleDescription(/Reima result: Unavailable, Final unavailable/);
-  expect(screen.getByRole("img", { name: "Spread: 1 agreement edges" })).toHaveAccessibleDescription(/Reima result: Unavailable, Final unavailable/);
+  expect(screen.getByRole("img", { name: "Moneyline: 1 agreement edges" })).toHaveAccessibleDescription(/Raima result: Unavailable, Final unavailable/);
+  expect(screen.getByRole("img", { name: "Spread: 1 agreement edges" })).toHaveAccessibleDescription(/Raima result: Unavailable, Final unavailable/);
 });
 
 it("rejects conflicting verified finals and invalid current quote times", async () => {
@@ -318,8 +347,8 @@ it("rejects conflicting verified finals and invalid current quote times", async 
   expand();
   expect(await screen.findByText(/invalid timestamps or identities/)).toBeInTheDocument();
   expect(screen.getByText(/Conflicting verified final scores/)).toBeInTheDocument();
-  expect(screen.getByRole("img", { name: "Moneyline: 1 agreement edges" })).toHaveAccessibleDescription(/Reima result: Unavailable/);
-  expect(screen.getByRole("img", { name: "Spread: 1 agreement edges" })).toHaveAccessibleDescription(/Reima result: Unavailable, Final unavailable/);
+  expect(screen.getByRole("img", { name: "Moneyline: 1 agreement edges" })).toHaveAccessibleDescription(/Raima result: Unavailable/);
+  expect(screen.getByRole("img", { name: "Spread: 1 agreement edges" })).toHaveAccessibleDescription(/Raima result: Unavailable, Final unavailable/);
   expect(screen.getByText("Unavailable (invalid amount)")).toBeInTheDocument();
   expect(screen.getByLabelText("Comparison bookmakers")).toHaveValue("saved-saved-1");
 });

@@ -12,7 +12,6 @@ import { comparisonProbabilities, type NodeProbability } from "../comparisonProb
 import type { Quote } from "../subscriberApi";
 import { localDay, localTime } from "../localKickoff";
 import { comparisons } from "../gametimeComparison";
-import { comparisonLegend } from "../comparisonLabels";
 
 type Intel = { status: "loading" } | { status: "needs-code"; wrong: boolean } |
   { status: "error"; message: string } | { status: "ready"; games: Game[]; modelWeight: number | undefined };
@@ -43,11 +42,11 @@ function savedPrediction(home: number | undefined, away: number | undefined): Sa
     ? { home_points: home, away_points: away } : null;
 }
 
-export function GameplanPreview({ preview, selected, toggle, save, busy, giGames, giModelWeight, teamFilter }: {
+export function GameplanPreview({ preview, selected, toggle, save, busy, giGames, giModelWeight, teamFilter, singleGame = false }: {
   preview: Preview; selected: { row_key: string; side: "home" | "away" }[];
   toggle: (key: string, side: "home" | "away") => void;
   save: (contestId: string, snapshot: ComparisonSnapshot) => void; busy: boolean;
-  giGames?: Game[]; giModelWeight?: number; teamFilter?: string;
+  giGames?: Game[]; giModelWeight?: number; teamFilter?: string; singleGame?: boolean;
 }) {
   const { session, signOut } = useSubscriberSession();
   const [intel, setIntel] = useState<Intel>({ status: "loading" });
@@ -68,22 +67,25 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
     async function load() {
       try {
         const status = await api.status();
-        if (status.access_code_required && !getAccessCode()) {
+        if (status.access_code_required && !getAccessCode() && !session) {
           if (active) setIntel({ status: "needs-code", wrong: false });
           return;
         }
-        const week = await api.week(SEASON);
+        const week = await api.week(SEASON, undefined, false, session?.credential);
         if (!Array.isArray(week.games)) throw new Error("Gameintel returned an invalid game list.");
         if (active) setIntel({ status: "ready", games: week.games, modelWeight: status.settings?.model_weight });
       } catch (error) {
         if (!active) return;
-        if (error instanceof AccessCodeError) setIntel({ status: "needs-code", wrong: true });
+        if (error instanceof SubscriberAccessError) {
+          signOut();
+          setIntel({ status: "error", message: error.message });
+        } else if (error instanceof AccessCodeError) setIntel({ status: "needs-code", wrong: true });
         else setIntel({ status: "error", message: error instanceof Error ? error.message : "Gameintel probabilities unavailable." });
       }
     }
     void load();
     return () => { active = false; };
-  }, [retry, giGames]);
+  }, [retry, giGames, session, signOut]);
 
   useEffect(() => {
     if (!session) return;
@@ -166,7 +168,7 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
     if (giGames) {
       const quote = card.bookKey ? card.books.get(card.bookKey)?.[0].quote : undefined;
       const picks = comparisons(card.matchedGame, undefined, quote);
-      if (!card.matchedGame || !picks.moneyline.GI || !picks.spread.GI) continue;
+      if (!singleGame && (!card.matchedGame || !picks.moneyline.GI || !picks.spread.GI)) continue;
       if (teamFilter && !`${card.game.away_team} ${card.game.home_team}`.toLocaleLowerCase().includes(teamFilter.trim().toLocaleLowerCase())) continue;
     }
     const day = localDay(card.game.commence_time);
@@ -176,7 +178,7 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
   return <>
     {!giGames && intel.status === "needs-code" && <AccessCodeForm wrong={intel.wrong} onSubmit={(code) => { setAccessCode(code); setRetry((n) => n + 1); }} />}
     {!giGames && intel.status === "error" && <ErrorBanner message={`Mike probability: ${intel.message}`} onRetry={() => setRetry((n) => n + 1)} />}
-    {giGames && !groups.size && <p>No Mike-eligible upcoming games match this team.</p>}
+    {giGames && !groups.size && <p>No Mike-eligible games match this selection.</p>}
     {[...groups].map(([day, games]) => <section key={day} className="flex flex-col gap-3">
       <h2 className="m-0 text-xl font-bold">{day}</h2>
       {(games.some((card) => card.loading) ? games : [...games].sort((a, b) => Number(a.unavailable) - Number(b.unavailable)))
@@ -209,7 +211,7 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
             <select className="ml-2 rounded border border-field bg-card p-1" value={bookKey}
               onChange={(event) => setBookmakers((current) => ({ ...current, [id]: event.target.value }))} disabled={busy}>
               {[...books].map(([key, rows]) => <option key={key} value={key}
-                disabled={!!giGames && comparisons(matchedGame, undefined, rows[0].quote).spread.GI === null}>
+                disabled={!!giGames && !singleGame && comparisons(matchedGame, undefined, rows[0].quote).spread.GI === null}>
                 {rows[0].quote.bookmaker_title || key}{giGames && comparisons(matchedGame, undefined, rows[0].quote).spread.GI === null ? " (Mike pick unavailable)" : ""}
               </option>)}
             </select>
@@ -258,10 +260,14 @@ export function GameplanPreview({ preview, selected, toggle, save, busy, giGames
       })}
     </section>)}
     <section aria-label="Gameplan comparison notes" className="border-t border-line pt-4 text-sm text-muted">
-      <p>{comparisonLegend}</p>
+      <details>
+      <summary className="cursor-pointer font-semibold">Disclaimer</summary>
+      <p>{preview.notice}</p>
+      <p>Preview expires {new Date(preview.expires_at).toLocaleString()}. Only latest snapshots are shown; unavailable prices cannot be saved. Each selected side is a separate $1 paper stake.</p>
       <p>Times are local. Prices are the latest eligible pregame snapshot per bookmaker, not executable. Win/loss values are conditional net for a $1 paper stake, not expected value. Spread pushes return $0 net.</p>
-      <p>Bars are ordered away, home, then push. Mike (Gameintel) uses approximate team-name matching and experimental estimates. Mike's spread blends its displayed score margin and configured model weight with the selected bookmaker's no-vig spread prices. It uses a continuous approximation that does not model pushes; the opponent-colored segment is the selected side's not-cover complement. Liwei (Market Intelligence) is a current, unvalidated research estimate, not the frozen Gameplan forecast. Available Mike and Liwei comparison values are saved as unverified client-supplied snapshots, separate from settlement. Pavlos's bookmaker probabilities are no-vig; spread is conditional on no push. Quotes may be stale.</p>
+      <p>Bars are ordered away, home, then push. Mike (Gameintel) uses approximate team-name matching and experimental estimates. Reversed home/away matches are aligned to the market without recalculating the forecast for the venue. Mike's spread blends its displayed score margin and configured model weight with the selected bookmaker's no-vig spread prices. It uses a continuous approximation that does not model pushes; the opponent-colored segment is the selected side's not-cover complement. Liwei (Market Intelligence) is a current, unvalidated research estimate, not the frozen Gameplan forecast. Available Mike and Liwei comparison values are saved as unverified client-supplied snapshots, separate from settlement. Pavlos's bookmaker probabilities are no-vig; spread is conditional on no push. Quotes may be stale.</p>
       <p>Unavailable probability bars are hidden. After loading, games missing any probability move to the bottom of their date; changing bookmakers can change the order.</p>
+      </details>
       {contests.filter(([id]) => !giGames || [...groups.values()].some((items) => items.some((item) => item.id === id)))
         .map(([id, { game, no_quote_reason }]) => <div key={id} className="text-warn">
         {research[id]?.status === "error" && <p>{game.away_team} at {game.home_team}: Liwei probability unavailable: {research[id].message}</p>}

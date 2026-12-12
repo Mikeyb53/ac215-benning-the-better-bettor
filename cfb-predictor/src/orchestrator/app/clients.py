@@ -83,6 +83,13 @@ async def etl_team_colors(season: int) -> dict:
         return r.json()
 
 
+async def etl_week_windows(season: int) -> dict:
+    async with await _client(config.ETL_URL, SLATE_TIMEOUT) as c:
+        r = await c.get(f"{config.ETL_URL}/week-windows", params={"season": season})
+        r.raise_for_status()
+        return r.json()
+
+
 async def regression_predict_batch(games: list[dict], season: int) -> dict:
     async with await _client(config.REGRESSION_URL, SLATE_TIMEOUT) as c:
         r = await c.post(f"{config.REGRESSION_URL}/predict_batch", json={"season": season, "games": games})

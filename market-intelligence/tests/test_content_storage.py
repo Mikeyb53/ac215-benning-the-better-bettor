@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import Mock
 
-from market_intelligence.content_storage import ContentStorage
+from market_intelligence.services.core.content_storage import ContentStorage
 
 
 class ContentStorageTests(unittest.TestCase):

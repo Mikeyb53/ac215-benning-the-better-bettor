@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from market_intelligence.public_sources import (
+from market_intelligence.shared.public_sources import (
     PublicSourceError,
     canonicalize_public_url,
     fetch_public_article,
@@ -15,7 +15,7 @@ from market_intelligence.public_sources import (
 
 class ExtractorTests(unittest.TestCase):
     def test_meta_tag_without_name_or_property_does_not_crash(self):
-        from market_intelligence.public_sources import _TextExtractor
+        from market_intelligence.shared.public_sources import _TextExtractor
 
         parser = _TextExtractor()
         parser.feed(
@@ -47,7 +47,7 @@ class PublicUrlTests(unittest.TestCase):
                 with self.assertRaises(PublicSourceError):
                     canonicalize_public_url(url)
 
-    @patch("market_intelligence.public_sources.socket.getaddrinfo")
+    @patch("market_intelligence.shared.public_sources.socket.getaddrinfo")
     def test_rejects_private_and_loopback_dns_results(self, getaddrinfo):
         getaddrinfo.return_value = [
             (2, 1, 6, "", ("127.0.0.1", 443)),
@@ -55,20 +55,20 @@ class PublicUrlTests(unittest.TestCase):
         with self.assertRaisesRegex(PublicSourceError, "non-public"):
             resolve_public_addresses("example.com")
 
-    @patch("market_intelligence.public_sources.socket.getaddrinfo")
+    @patch("market_intelligence.shared.public_sources.socket.getaddrinfo")
     def test_accepts_public_dns_results(self, getaddrinfo):
         getaddrinfo.return_value = [
             (2, 1, 6, "", ("8.8.8.8", 443)),
         ]
         self.assertEqual(resolve_public_addresses("example.com"), ["8.8.8.8"])
 
-    @patch("market_intelligence.public_sources.resolve_public_addresses")
+    @patch("market_intelligence.shared.public_sources.resolve_public_addresses")
     def test_fetch_rechecks_redirect_target_before_requesting(self, resolve):
         resolve.side_effect = [
             ["8.8.8.8"],
             PublicSourceError("The source hostname resolved to a non-public address."),
         ]
-        with patch("market_intelligence.public_sources.requests.Session") as session_type:
+        with patch("market_intelligence.shared.public_sources.requests.Session") as session_type:
             session = session_type.return_value
             session.get.return_value.status_code = 302
             session.get.return_value.headers = {"Location": "https://internal.example/"}
@@ -81,10 +81,10 @@ class PublicUrlTests(unittest.TestCase):
             self.assertEqual(session.get.call_count, 1)
             session.get.return_value.close.assert_called_once()
 
-    @patch("market_intelligence.public_sources.resolve_public_addresses")
+    @patch("market_intelligence.shared.public_sources.resolve_public_addresses")
     def test_extracts_html_text_without_script_content(self, resolve):
         resolve.return_value = ["8.8.8.8"]
-        with patch("market_intelligence.public_sources.requests.Session") as session_type:
+        with patch("market_intelligence.shared.public_sources.requests.Session") as session_type:
             response = session_type.return_value.get.return_value
             response.is_redirect = False
             response.is_permanent_redirect = False
@@ -106,7 +106,7 @@ class PublicUrlTests(unittest.TestCase):
 
     def _fetch_html(self, resolve, html):
         resolve.return_value = ["8.8.8.8"]
-        with patch("market_intelligence.public_sources.requests.Session") as session_type:
+        with patch("market_intelligence.shared.public_sources.requests.Session") as session_type:
             response = session_type.return_value.get.return_value
             response.is_redirect = False
             response.is_permanent_redirect = False
@@ -117,7 +117,7 @@ class PublicUrlTests(unittest.TestCase):
             response.iter_content.return_value = [html]
             return fetch_public_article("https://example.com/report")
 
-    @patch("market_intelligence.public_sources.resolve_public_addresses")
+    @patch("market_intelligence.shared.public_sources.resolve_public_addresses")
     def test_falls_back_to_structured_data(self, resolve):
         article = self._fetch_html(
             resolve,
@@ -128,7 +128,7 @@ class PublicUrlTests(unittest.TestCase):
         self.assertEqual(article.title, "RB exits game")
         self.assertIn("Running back left after one carry.", article.text)
 
-    @patch("market_intelligence.public_sources.resolve_public_addresses")
+    @patch("market_intelligence.shared.public_sources.resolve_public_addresses")
     def test_empty_page_error_is_actionable(self, resolve):
         with self.assertRaises(PublicSourceError) as ctx:
             self._fetch_html(resolve, b"<html><body></body></html>")
@@ -174,9 +174,9 @@ class FeedParseTests(unittest.TestCase):
 class FetchFeedTests(unittest.TestCase):
     def _fetch(self, content_type, body):
         with patch(
-            "market_intelligence.public_sources.resolve_public_addresses",
+            "market_intelligence.shared.public_sources.resolve_public_addresses",
             return_value=["8.8.8.8"],
-        ), patch("market_intelligence.public_sources.requests.Session") as session_type:
+        ), patch("market_intelligence.shared.public_sources.requests.Session") as session_type:
             response = session_type.return_value.get.return_value
             response.is_redirect = False
             response.is_permanent_redirect = False

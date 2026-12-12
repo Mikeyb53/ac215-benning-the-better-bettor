@@ -105,11 +105,11 @@ it("draws all six agreements with a result node and none for an unavailable resu
   const { rerender } = render(<Agreement {...props} result={{ pick: "home", values: ["1 / 2"] }} />);
   const diagram = screen.getByRole("img", { name: "Moneyline: 6 agreement edges" });
   expect(diagram.querySelectorAll("line")).toHaveLength(6);
-  expect(diagram).toHaveAccessibleDescription(/Reima result: Home, 1 \/ 2/);
-  expect(within(diagram).getByText("Reima")).toBeInTheDocument();
+  expect(diagram).toHaveAccessibleDescription(/Raima result: Home, 1 \/ 2/);
+  expect(within(diagram).getByText("Raima")).toBeInTheDocument();
   rerender(<Agreement {...props} giUnavailable picks={{ GI: null, MI: null, BM: null }}
     result={{ pick: null, label: "Unavailable", values: ["Final unavailable"] }} />);
-  expect(screen.getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/Reima result: Unavailable/);
+  expect(screen.getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/Raima result: Unavailable/);
 });
 
 it("renders four compact result nodes with separate probability columns and all matching edges", () => {
@@ -120,11 +120,11 @@ it("renders four compact result nodes with separate probability columns and all 
   const diagram = screen.getByRole("img", { name: "Moneyline: 6 agreement edges" });
   expect(diagram.querySelectorAll("circle")).toHaveLength(4);
   expect(diagram.querySelectorAll(".agreement-edge-animated")).toHaveLength(6);
-  expect(diagram).toHaveAccessibleDescription(/Reima: Home, 21 \/ 24/);
+  expect(diagram).toHaveAccessibleDescription(/Raima: Home, 21 \/ 24/);
   expect(diagram.querySelector("rect[x='294'][height='15']")).toBeInTheDocument();
   rerender(<CompactAgreement title="Moneyline" home="Home" away="Away" statuses={{}}
     picks={{ GI: null, MI: null, BM: null }} result={{ pick: null, label: "Tie", values: ["21 / 21"] }} />);
-  expect(screen.getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/Reima: Tie, 21 \/ 21/);
+  expect(screen.getByRole("img", { name: "Moneyline: 0 agreement edges" })).toHaveAccessibleDescription(/Raima: Tie, 21 \/ 21/);
 });
 
 it.each([

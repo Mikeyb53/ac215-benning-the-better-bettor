@@ -3,6 +3,77 @@
 An independent Python service for the NCAAF injury/availability MVP. It does
 not run or modify commands in `odds-pipeline`.
 
+## Local split-service development
+
+Gametime, Gameplan, Gamehut, and public Playerintel can run as independently
+configured services, alongside MI core, behind a path-preserving gateway. The default deployment
+remains the existing monolith. See the [local Compose and Kubernetes guide](deploy/split/README.md)
+for service boundaries, isolated smoke tests, development Cloud SQL setup,
+and the validation limitations. No production migration is enabled by this change.
+For a separate Pulumi workload stack targeting an existing GKE cluster, see the
+[Pulumi deployment guide](deploy/pulumi/README.md).
+See [Playerintel setup](deploy/split/PLAYERINTEL.md) for its public injury page,
+source-scoped automatic approval, manual database migration, and suspended
+six-hour ingestion schedule.
+The same React UI provides subscriber-only **askDilzafer** on PlayerIntel and upcoming
+Gametime cards. It uses a separately configured PlayerIntel Vertex RAG corpus,
+current report eligibility, source citations and explicit insufficient-evidence
+answers; [activation and safeguards](deploy/split/PLAYERINTEL.md#askdilzafer-upcoming-game-subscriber-only-rag-chat)
+are manual and do not alter forecasts.
+
+### Source layout by container
+
+```text
+src/market_intelligence/
+├── api.py                  # Shared composition/lifecycle; no business handlers
+├── main.py                 # Existing monolith / MI_SERVICE entrypoint
+├── shared/                 # Config, database, auth, subscriber access, source/extraction helpers
+├── domain/                 # Reused forecasts, replay calculations, plans and risk models
+└── services/
+    ├── core/               # Analyst routes, accounts, processing, storage/RAG, training
+    │   ├── main.py
+    │   ├── routes.py
+    │   ├── accounts.py
+    │   ├── contracts.py
+    │   └── static/
+    ├── gametime/           # Game and quote-history routes
+    │   ├── main.py
+    │   └── routes.py
+    ├── gameplan/           # Preview/save routes
+    │   ├── main.py
+    │   └── routes.py
+    ├── gamehut/            # Saved-plan reads and results routes
+    │   ├── main.py
+    │   └── routes.py
+    └── playerintel/        # Public reader and separately scheduled ingestion job
+        ├── main.py
+        ├── routes.py
+        ├── repository.py
+        ├── policy.py
+        ├── askmike.py
+        ├── rag_repository.py
+        ├── rag_sync.py
+        └── ingestion.py
+```
+
+Each split container uses `market_intelligence.services.<service>.main:app`.
+The shared image's default command remains `market_intelligence.main:app` for
+the existing deployment. Shared/database and domain logic are not copied
+between services: Gameplan and Gamehut use the same plan tables and domain
+repository, while Gametime and core replay reuse the same forecast calculations.
+Shared/domain modules do not import service implementations.
+PlayerIntel's public UI lives in the existing
+[CFB React frontend](../cfb-predictor/frontend/README.md#public-playerintel),
+not in the Python image. Its legacy page route redirects when
+`PLAYERINTEL_FRONTEND_URL` is configured; its public JSON API remains service-owned.
+
+Python imports now use these package paths; the former flat business-module
+paths are not compatibility aliases. Weekly training runs with
+`python -m market_intelligence.services.core.weekly_training`, and Playerintel
+ingestion with `python -m market_intelligence.services.playerintel.ingestion`.
+The scripts and split deployment commands use the new paths. API URLs, request
+schemas, and database structures are unchanged by this source reorganization.
+
 ## Implemented MVP
 
 - The Google Identity sign-in dashboard is allowlist-gated; all analyst APIs
@@ -120,6 +191,7 @@ authorized routes:
 | Method | Subscriber route | Purpose |
 |---|---|---|
 | GET | `/api/v1/subscribers/gameday/games` | Scheduled and recently started canonical games |
+|     |                                | Supports `limit` (1–100), `offset` and a timezone-aware `as_of` snapshot; responses include `next_offset` and `truncated` |
 | GET | `/api/v1/subscribers/gameday/games/{game_id}` | Shared Gameday score/quote analysis |
 | POST | `/api/v1/subscribers/gameplan/preview` | Server-owned paper scenario preview |
 | POST | `/api/v1/subscribers/gameplan/plans` | Freeze selected eligible scenarios |
@@ -931,12 +1003,12 @@ immutable GCS object:
 ```bash
 uv run python scripts/export_weekly_agent_dataset.py \
   --credentials-file "$GOOGLE_APPLICATION_CREDENTIALS"
-uv run python -m market_intelligence.weekly_training validate \
+uv run python -m market_intelligence.services.core.weekly_training validate \
   --input-uri "$DATASET_URI" --output-uri "$VALIDATION_REPORT_URI"
-uv run python -m market_intelligence.weekly_training train \
+uv run python -m market_intelligence.services.core.weekly_training train \
   --input-uri "$DATASET_URI" --output-uri "$MODEL_URI" \
   --validation-report-uri "$VALIDATION_REPORT_URI" --seed 42 --episodes 3000
-uv run python -m market_intelligence.weekly_training verify \
+uv run python -m market_intelligence.services.core.weekly_training verify \
   --model-uri "$MODEL_URI" --output-uri "$VERIFICATION_URI"
 ```
 

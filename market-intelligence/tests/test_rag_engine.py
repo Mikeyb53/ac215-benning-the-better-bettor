@@ -5,7 +5,7 @@ import unittest
 import agentplatform
 from google.genai import types as genai_types
 
-from market_intelligence.rag_engine import RagEngine, create_managed_knn_corpus
+from market_intelligence.services.core.rag_engine import RagEngine, create_managed_knn_corpus
 
 
 class FakeRagApi:
@@ -119,6 +119,13 @@ class RagEngineTests(unittest.TestCase):
                 query="report",
                 top_k=21,
             )
+
+    def test_selected_file_ids_are_sent_to_vertex(self):
+        self.engine.retrieve(corpus_name="corpus", query="injuries", file_ids=["one", "two"])
+        resource = self.api.retrieve_calls[0]["vertex_rag_store"].rag_resources[0]
+        self.assertEqual(resource.rag_file_ids, ["one", "two"])
+        with self.assertRaises(ValueError):
+            self.engine.retrieve(corpus_name="corpus", query="injuries", file_ids=[])
 
     def test_file_deletion_uses_full_rag_resource_name(self):
         self.engine.delete_file("projects/test/locations/test/ragCorpora/c/ragFiles/f")

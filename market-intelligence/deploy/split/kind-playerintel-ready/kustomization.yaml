@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../kind-playerintel
+configMapGenerator:
+  - name: mi-dev-write-policy
+    namespace: mi-development
+    behavior: replace
+    files:
+      - write-allow.conf
