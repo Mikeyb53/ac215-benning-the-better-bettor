@@ -31,7 +31,12 @@ Create the GitHub environment `ac215-production` and set its variables `AC215_WI
 `AC215_DEPLOYER_SA`, and `AC215_AR_REPO`. Configure the provider to trust only the intended repository
 and release ref/environment. Grant the deployer rights to push images, deploy and route the five
 existing services, act as their runtime identities, and invoke their private health endpoints.
-Configure ID-token minting as required for the identity used by `gcloud auth print-identity-token`.
+The workflow passes `AC215_DEPLOYER_SA` to the release script as `DEPLOYER_SA`. Private health checks
+use `gcloud auth print-identity-token --impersonate-service-account="$DEPLOYER_SA"` with the canonical
+service URL as audience, even when calling a tagged revision URL. Explicit impersonation is required
+because the active WIF credentials are not service-account key credentials. Grant the deployer
+`roles/iam.serviceAccountTokenCreator` on itself so it can mint these ID tokens; retain the federated
+principal's `roles/iam.workloadIdentityUser` binding on the deployer.
 These IAM settings, the registry, and all five services must already exist; the workflow creates none
 of them. Do not copy the bettor-project identity or run its setup script against ac215 without review.
 

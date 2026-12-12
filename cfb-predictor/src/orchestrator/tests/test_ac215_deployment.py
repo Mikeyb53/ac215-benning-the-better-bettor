@@ -53,7 +53,13 @@ elif name == "gcloud":
             if arg.startswith("--remove-tags="):
                 state["services"][service].pop("tag", None)
     elif args[:2] == ["auth", "print-identity-token"]:
-        output = "test-token"
+        if "--impersonate-service-account=" + os.environ["DEPLOYER_SA"] not in args:
+            print("Invalid account type for --audiences. Requires valid service account.", file=sys.stderr)
+            status = 1
+        elif os.environ.get("FAIL_TOKEN") == "true":
+            status = 1
+        else:
+            output = "test-token"
 state_file.write_text(json.dumps(state))
 if output:
     print(output)
@@ -78,6 +84,7 @@ class Ac215DeploymentTests(unittest.TestCase):
                 "PROJECT_ID": "ac215-l3d-labs",
                 "REGION": "us-east1",
                 "AR_REPO": "market-intel",
+                "DEPLOYER_SA": "deployer@ac215-l3d-labs.iam.gserviceaccount.com",
                 "RELEASE_ID": "123-1",
                 "RELEASE_SHA": SHA,
                 **overrides,
@@ -107,6 +114,31 @@ class Ac215DeploymentTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(any(a.startswith("--to-revisions=") for a in call) for call in state["calls"]))
 
+    def test_private_health_checks_impersonate_deployer_with_service_audience(self):
+        result, state = self.run_release()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tokens = [c for c in state["calls"] if c[:3] == ["gcloud", "auth", "print-identity-token"]]
+        self.assertEqual(len(tokens), 3)
+        for call in tokens:
+            self.assertIn("--impersonate-service-account=deployer@ac215-l3d-labs.iam.gserviceaccount.com", call)
+            self.assertIn("--audiences=https://service.example", call)
+        private_checks = [c for c in state["calls"] if c[0] == "curl" and "-H" in c]
+        self.assertEqual(len(private_checks), 3)
+        for call in private_checks:
+            self.assertIn("Authorization: " + "Bearer " + "test-token", call)
+            self.assertEqual(call[-1], "https://stage.example/health")
+
+    def test_token_failure_does_not_check_health_or_promote(self):
+        result, state = self.run_release(FAIL_TOKEN="true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(c[0] == "curl" for c in state["calls"]))
+        self.assertFalse(any(any(a.startswith("--to-revisions=") for a in c) for c in state["calls"]))
+
+    def test_refuses_missing_deployer_before_cloud_operations(self):
+        result, state = self.run_release(DEPLOYER_SA="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state["calls"], [])
+
     def test_refuses_wrong_project_before_cloud_operations(self):
         result, state = self.run_release(PROJECT_ID="bettor-project")
         self.assertNotEqual(result.returncode, 0)
@@ -114,6 +146,11 @@ class Ac215DeploymentTests(unittest.TestCase):
 
 
 class DeploymentScopeTests(unittest.TestCase):
+    def test_ac215_release_passes_its_own_deployer_identity(self):
+        workflow = (SCRIPT.parents[2] / ".github" / "workflows" / "cfb-predictor-deploy.yml").read_text()
+        step = workflow.split("      - name: Deploy existing services\n", 1)[1].split("\n  gke:", 1)[0]
+        self.assertIn("          DEPLOYER_SA: ${{ vars.AC215_DEPLOYER_SA }}\n", step)
+
     def select(self, event, target="", changed="", ref="refs/heads/main", before="b" * 40):
         workflow = (SCRIPT.parents[2] / ".github" / "workflows" / "cfb-predictor-deploy.yml").read_text()
         step = workflow.split("      - id: select\n", 1)[1].split("\n  tests:", 1)[0]
