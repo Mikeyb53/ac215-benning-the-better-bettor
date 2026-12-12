@@ -154,3 +154,7 @@ for i in "${!services[@]}"; do
   gcloud run services update-traffic "$service" --project="$PROJECT_ID" --region="$REGION" \
     --remove-tags="$stage_tag" --quiet
 done
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "playerintel_revision=${new_revision[1]}" >> "$GITHUB_OUTPUT"
+  echo "mi_image=${image_digest[0]}" >> "$GITHUB_OUTPUT"
+fi

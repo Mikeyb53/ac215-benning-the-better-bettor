@@ -133,11 +133,28 @@ signals under the automatic policy.
    `mi-playerintel-reader-config` and `mi-playerintel-ingest-config` Secrets,
    immutable image references, Workload Identity, and database grants before
    later deployment. Enabling the schedule requires an explicit approved
-   change to `suspend`. No Cloud Scheduler job is created.
+   change to `suspend`. This local Kubernetes configuration does not create a Cloud Scheduler job.
 
 The job is not a sixth long-running service. Splitting public reads from the
 scheduled job lets ingestion/model work run without occupying reader threads.
 No performance improvement is claimed without benchmarking.
+
+## Production Cloud Run ingestion
+
+The ac215 production release configures and executes the `market-intel-playerintel-ingest`
+Cloud Run job, then enables its six-hour Cloud Scheduler job after the execution succeeds.
+It uses the shared MI runtime identity, production PlayerIntel corpus and bucket, and the
+promoted service's immutable image. The job holds a PostgreSQL session advisory lock over feed
+processing and RAG synchronization; overlapping attempts fail explicitly. Feed fetching,
+Gemini extraction, storage, and RAG import may incur charges. See the
+[release prerequisites and recovery procedure](../../../cfb-predictor/docs/continuous_deployment.md#production-playerintel-ingestion).
+
+In addition to article and signal grants above, RAG sync needs SELECT/INSERT/UPDATE/DELETE on
+`market_intel.playerintel_rag_files` and appropriate access to the PlayerIntel bucket and
+Vertex AI corpus. Verify effective grants, including DELETE on both the signals and registry
+tables, before release; reader readiness alone does not verify them. The schedule invokes a
+Cloud Run execution asynchronously, so monitor execution results rather than interpreting a
+successful Scheduler request as successful ingestion.
 
 ## askDilzafer: upcoming-game, subscriber-only RAG chat
 

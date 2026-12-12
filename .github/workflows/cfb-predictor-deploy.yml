@@ -173,6 +173,7 @@ jobs:
           workload_identity_provider: ${{ vars.AC215_WIF_PROVIDER }}
           export_environment_variables: false
       - name: Deploy existing services
+        id: ac215-release
         env:
           PROJECT_ID: ac215-l3d-labs
           REGION: us-east1
@@ -182,6 +183,13 @@ jobs:
           RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           RELEASE_SHA: ${{ github.sha }}
         run: bash cfb-predictor/scripts/deploy_ac215_existing.sh
+      - name: Run and schedule PlayerIntel ingestion
+        env:
+          PROJECT_ID: ac215-l3d-labs
+          REGION: us-east1
+          EXPECTED_PLAYERINTEL_REVISION: ${{ steps.ac215-release.outputs.playerintel_revision }}
+          EXPECTED_MI_IMAGE: ${{ steps.ac215-release.outputs.mi_image }}
+        run: bash cfb-predictor/scripts/deploy_playerintel_ingestion.sh
 
   gke:
     name: deploy to GKE

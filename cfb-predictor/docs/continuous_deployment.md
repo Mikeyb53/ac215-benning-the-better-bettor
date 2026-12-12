@@ -20,7 +20,7 @@ flowchart LR
 | `tests` | Runs the complete CFB test workflow for either target |
 | `market-tests` | Runs Market Intelligence lint and PostgreSQL-backed tests only when deploying to ac215 |
 | `deploy bettor-project to Cloud Run` | Checks PlayerIntel chat readiness and deploys four CFB services; when ac215 is selected, waits for its release |
-| `deploy ac215-l3d-labs to Cloud Run` | Builds and stages MI, PlayerIntel and the four CFB services, checks readiness, then promotes them in dependency order |
+| `deploy ac215-l3d-labs to Cloud Run` | Stages and promotes six services, then runs PlayerIntel ingestion and enables its six-hour schedule |
 | `deploy to GKE` | Preserves the existing opt-in `bettor-project` GKE deployment |
 
 **Run workflow** offers `cloud-run`, `gke`, or `both` for bettor-project, `ac215` for the six
@@ -32,11 +32,7 @@ Create the GitHub environment `ac215-production` and set its variables `AC215_WI
 `AC215_DEPLOYER_SA`, and `AC215_AR_REPO`. Configure the provider to trust only the intended repository
 and release ref/environment. Grant the deployer rights to push images, deploy and route the six
 existing services, act as their runtime identities, and invoke their private health endpoints.
-The workflow passes `AC215_DEPLOYER_SA` to the release script as `DEPLOYER_SA`. Private health checks
-use a separate direct WIF credentials file to impersonate the deployer with
-`gcloud auth print-identity-token`, using the canonical service URL as audience even when calling a
-tagged revision URL. The federated principal needs `roles/iam.workloadIdentityUser` on the deployer
-to mint the ID tokens; the deployer does not need to impersonate itself.
+Configure ID-token minting as required for the identity used by `gcloud auth print-identity-token`.
 These IAM settings, the registry, and all six services must already exist; the workflow creates none
 of them. Do not copy the bettor-project identity or run its setup script against ac215 without review.
 If a service description fails with `PERMISSION_DENIED`, an administrator should verify the service
@@ -51,8 +47,80 @@ runtime configuration; it requires exactly one revision at 100% before staging, 
 revisions, and stops if traffic changes during staging. Staged health checks are not authenticated
 subscriber or report-processing end-to-end tests. Promotions across services are not atomic: if one
 fails, inspect the run summary and route already-promoted services back to their recorded revisions
-when compatible. No schema migration, model release, scheduler, queue, or odds-pipeline deployment
-is performed.
+when compatible. No schema migration, model release, queue, or odds-pipeline deployment is performed.
+
+### Production PlayerIntel ingestion
+
+After ac215 service promotion, the release configures the Cloud Run job
+`market-intel-playerintel-ingest` from the promoted PlayerIntel revision's immutable MI image
+and production environment. It uses the approved shared
+`market-intel-runtime-648@ac215-l3d-labs.iam.gserviceaccount.com` identity, one task, a
+20-minute timeout, and no automatic task retries. The release waits for ingestion and RAG sync
+to finish successfully before creating or enabling the same-named Cloud Scheduler job for
+00:00, 06:00, 12:00 and 18:00 UTC. Ingestion runs once on each ac215 release, including when
+both project targets are selected; it does not run on a bettor-only release. Scheduling uses
+OAuth to the Cloud Run Jobs API, with zero Scheduler retries.
+
+Enable the Cloud Run and Cloud Scheduler APIs. The ac215 deployer needs permissions to deploy,
+execute, inspect, and set IAM policy on Cloud Run jobs; create, update, list, pause, and resume
+Cloud Scheduler jobs; and `iam.serviceAccounts.actAs` on the shared runtime. The Scheduler
+service agent must retain its Cloud Scheduler service-agent role. The release grants the shared
+runtime `roles/run.invoker` on this job only; this identity is also the Scheduler OAuth caller.
+Provision these privileges before release; the workflow does not grant project-level roles.
+
+The promoted PlayerIntel revision must have literal values for `CLOUD_SQL_INSTANCE`,
+`DATABASE_NAME`, `DATABASE_USER`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_REGION`,
+`GEMINI_MODEL`, `RAG_CORPUS_RESOURCE_NAME`, `PLAYERINTEL_RAG_CORPUS`, and
+`PLAYERINTEL_RAG_BUCKET`; the two corpora must be distinct. The runtime needs Cloud SQL IAM
+access and writer grants described in [PlayerIntel operations](../../market-intelligence/deploy/split/PLAYERINTEL.md),
+plus access to the PlayerIntel bucket and Vertex AI. Obtain publisher permission and approve
+production writes, storage, and model/RAG charges before enabling this release. These writer
+privileges and paid operations are not covered by the read-only readiness gate.
+
+An existing schedule is paused before updating the job and remains paused if execution or
+configuration fails. A PostgreSQL advisory lock rejects overlapping ingestion executions,
+including concurrent duplicate deliveries; a rejected release execution fails the workflow
+rather than silently skipping it. Later duplicate deliveries can still cause another run.
+Scheduler success means the API accepted an execution, **not** that the
+job completed successfully: monitor Cloud Run execution failures and ingestion logs separately.
+If the release fails at this step, services may already be promoted, and the other project may
+not yet be deployed. Inspect execution logs and schedule state, correct the cause, then rerun the
+release or deliberately execute the job and resume the schedule. A timed-out job may leave
+article claims leased for 30 minutes. Rolling back service traffic alone does not roll back job
+configuration, database writes, or RAG changes.
+
+### PlayerIntel and askDilzafer release gate
+
+The existing `market-intel-playerintel` service must run the PlayerIntel uvicorn
+entrypoint, have Cloud SQL access and migration 011 reader grants. Its image is
+the same newly built MI image digest; its command, service account, environment,
+and IAM are preserved. The ac215 orchestrator must already have its canonical
+`PLAYERINTEL_API_URL` and `SUBSCRIBER_SERVICE_AUTH=true` configured. The GitHub
+deployer needs Cloud Run invoker access to the private PlayerIntel service.
+
+Chat is required for promotion. Configure the PlayerIntel service's
+`OAUTH_CLIENT_ID`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_REGION`, `GEMINI_MODEL`,
+`RAG_CORPUS_RESOURCE_NAME` (the analyst corpus, for separation checking), and a
+distinct `PLAYERINTEL_RAG_CORPUS`; ensure migration 012, subscriber and game-read
+grants, registry SELECT and budget SELECT/INSERT/UPDATE grants are in place.
+The staged `/ready/askdilzafer` checks configuration and database access without
+calling a model or consuming a subscriber budget. The staged public injury
+endpoint and unauthenticated chat rejection are also checked. The staged
+orchestrator proxy test reaches the **currently promoted**, not staged, PlayerIntel
+service. These checks do not prove Vertex permissions, corpus contents, OAuth
+login, paid model calls, current reports, or a successful authenticated answer;
+verify those separately with an approved subscriber and relevant indexed evidence.
+
+For `bettor-project`, set GitHub repository variables `SUBSCRIBER_API_URL` and
+`PLAYERINTEL_API_URL` to canonical HTTPS service base URLs without trailing
+slashes. The bettor deployer needs invoker permission on PlayerIntel for the
+preflight, and the bettor orchestrator runtime needs invoker permission on both
+upstreams. The workflow supplies both URLs and enables service authentication.
+It checks the public proxy after deployment; this is not a staged rollout and a
+post-deployment failure requires operational rollback. Missing variables, chat
+configuration or privileges block release; the current PlayerIntel service must
+be configured before enabling this gate. Ingestion, corpus provisioning, RAG
+indexing, migrations and grants remain separately approved operations.
 
 ### PlayerIntel and askDilzafer release gate
 

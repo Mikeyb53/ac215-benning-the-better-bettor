@@ -100,6 +100,7 @@ class Ac215DeploymentTests(unittest.TestCase):
             root = Path(temp)
             state = root / "state.json"
             state.write_text(json.dumps({"calls": [], "services": {}}))
+            output = root / "output"
             for name in (("gcloud", "docker", "curl") if real_git else ("git", "gcloud", "docker", "curl")):
                 command = root / name
                 command.write_text(FAKE_COMMAND)
@@ -127,6 +128,7 @@ class Ac215DeploymentTests(unittest.TestCase):
                 "REGION": "us-east1",
                 "AR_REPO": "market-intel",
                 "DEPLOYER_SA": "deployer@ac215-l3d-labs.iam.gserviceaccount.com",
+                "GITHUB_OUTPUT": str(output),
                 "FEDERATED_CREDENTIALS_FILE": str(root / "direct-wif.json"),
                 "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE": str(root / "impersonated-wif.json"),
                 "RELEASE_ID": "123-1",
@@ -134,7 +136,9 @@ class Ac215DeploymentTests(unittest.TestCase):
                 **overrides,
             }
             result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
-            return result, json.loads(state.read_text())
+            captured = json.loads(state.read_text())
+            captured["output"] = output.read_text() if output.exists() else ""
+            return result, captured
 
     def test_real_git_allows_credentials_but_refuses_dirty_checkout(self):
         result, _ = self.run_release(real_git=True)
@@ -175,6 +179,9 @@ class Ac215DeploymentTests(unittest.TestCase):
                                  for arg in call))
         self.assertEqual(next(a for a in deploys[0] if a.startswith("--image=")),
                          next(a for a in deploys[1] if a.startswith("--image=")))
+        self.assertIn("playerintel_revision=market-intel-playerintel-new\n", state["output"])
+        self.assertIn("mi_image=us-east1-docker.pkg.dev/ac215-l3d-labs/market-intel/market-intel@sha256:",
+                      state["output"])
         self.assertTrue(any(c[0] == "curl" and c[-1].endswith("/ready/askdilzafer") for c in calls))
 
     def test_health_failure_does_not_promote(self):
