@@ -20,7 +20,7 @@ from .betting_guidance import ingest_guidance
 from .prompt import ASK_SYSTEM, SYSTEM, build_prompt
 from .betting import analyze, guidance_topics, rank_opportunities, shown_scores
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Literal
+from typing import Annotated, Literal
 # from . import clients, config, portfolio, vectorstore
 
 from . import clients, cloud_logging, coach_comparison, config, news, portfolio, storage, tracking, vectorstore
@@ -88,7 +88,7 @@ def require_code(x_access_code: str | None = Security(access_code_header)):
 
 async def require_code_or_subscriber(request: Request, response: Response,
                                      x_access_code: str | None = Security(access_code_header),
-                                     _bearer: HTTPAuthorizationCredentials | None = Security(subscriber_bearer)):
+                                     _bearer: Annotated[HTTPAuthorizationCredentials | None, Security(subscriber_bearer)] = None):
     response.headers["Cache-Control"] = "private, no-store"
     if config.ACCESS_CODE and x_access_code and secrets.compare_digest(x_access_code.encode(), config.ACCESS_CODE.encode()):
         return
@@ -363,7 +363,7 @@ class WeekRequest(BaseModel):
 
 async def require_week_access(req: WeekRequest, request: Request, response: Response,
                               x_access_code: str | None = Security(access_code_header),
-                              bearer: HTTPAuthorizationCredentials | None = Security(subscriber_bearer)):
+                              bearer: Annotated[HTTPAuthorizationCredentials | None, Security(subscriber_bearer)] = None):
     response.headers["Cache-Control"] = "private, no-store"
     if req.refresh:
         require_code(x_access_code)
