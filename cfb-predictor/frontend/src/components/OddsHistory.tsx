@@ -131,10 +131,14 @@ export function OddsHistory({ gameId, intel, detail, quote, request, giModelWeig
   const estimates = references(intel, detail, quote, giModelWeight);
   return <section className="mt-4 border-t border-line pt-4" aria-label="Odds history">
     <h3 className="font-bold">Historical odds and implied probabilities</h3>
+    <details className="text-sm text-muted">
+    <summary className="cursor-pointer font-semibold">Disclaimer</summary>
     <p className="text-sm">Dashed lines are current reference estimates, not historical model forecasts.
       Mike is uncalibrated; its spread estimate uses the selected line and no-vig prices blended with its displayed score margin and configured model weight. It approximates continuous outcomes and does not model pushes.
       Liwei is research-only and unvalidated{detail.forecast.research_probability ? `, based on ${detail.forecast.research_probability.calibration_games} calibration-period games` : ""}.
       Probability of a tie or push is not shown as a line. Liwei spread estimates use {quote?.bookmaker_title || quote?.bookmaker_key || "the selected bookmaker"}’s current line.</p>
+    {state.status === "ready" && <p>Implied probabilities include bookmaker margin; they are not model probabilities. Snapshots are not executable.</p>}
+    </details>
     <p className="text-sm">Current moneyline: {estimates.moneyline.length ? estimates.moneyline.map((r) => `${r.label} ${r.value.toFixed(1)}%`).join(" · ") : "Mike and Liwei unavailable"}.
       Current spread: {estimates.spread.length ? estimates.spread.map((r) => `${r.label} ${r.value.toFixed(1)}%`).join(" · ") : "Mike and Liwei unavailable"}.</p>
     {(!detail.forecast.research_probability || !intel?.betting_analysis) &&
@@ -142,7 +146,7 @@ export function OddsHistory({ gameId, intel, detail, quote, request, giModelWeig
     {state.status === "loading" && <p role="status">Loading odds history…</p>}
     {state.status === "error" && <p role="alert">{state.message} <button onClick={() => setRetry((n) => n + 1)}>Retry</button></p>}
     {state.status === "ready" && <>
-    <p className="text-sm text-muted">All available books in loaded observations, through {new Date(state.asOf).toLocaleString()}. Implied probabilities include bookmaker margin; they are not model probabilities. Snapshots are not executable.</p>
+    <p className="text-sm text-muted">All available books in loaded observations, through {new Date(state.asOf).toLocaleString()}.</p>
     {state.items.length === 0 && <p>No historical observations available.</p>}
     <Chart title="Moneyline prices (American)" quotes={state.items} fields={[
       { label: "home", value: (q) => numeric(q.home_h2h_price) }, { label: "away", value: (q) => numeric(q.away_h2h_price) },

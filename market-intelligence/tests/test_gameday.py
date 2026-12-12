@@ -6,8 +6,8 @@ import math
 from fastapi.testclient import TestClient
 
 from market_intelligence.api import create_app
-from market_intelligence.config import Settings
-from market_intelligence.gameday import (
+from market_intelligence.shared.config import Settings
+from market_intelligence.domain.gameday import (
     GamedaySqlRepository,
     _fit,
     _predict,
@@ -333,7 +333,7 @@ class FakeGamedayRepository:
     def __init__(self):
         self.as_of = None
 
-    def list_upcoming(self, *, as_of, limit):
+    def list_upcoming(self, *, as_of, limit, offset=0):
         self.as_of = as_of
         return [target_game(as_of + timedelta(days=3))]
 
@@ -379,6 +379,10 @@ def test_gameday_api_requires_auth_is_no_store_and_has_explicit_404():
         response = client.get("/api/v1/gameday/games", headers=headers)
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
+        assert response.json()["next_offset"] is None
+        assert response.json()["truncated"] is False
+        assert client.get("/api/v1/gameday/games?as_of=2099-01-01T00:00:00Z", headers=headers).status_code == 422
+        assert client.get("/api/v1/gameday/games?as_of=2020-01-01T00:00:00", headers=headers).status_code == 422
         detail = client.get("/api/v1/gameday/games/upcoming-1?budget=25", headers=headers)
         assert detail.status_code == 200
         assert detail.headers["cache-control"] == "no-store"
@@ -470,6 +474,8 @@ def test_database_reader_starts_consistent_read_only_transaction_without_driver_
     assert connection.autocommit is True
     assert connection.query_cursor.calls[0][0] == "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
     assert connection.query_cursor.calls[1][0] == "SET LOCAL statement_timeout = '8s'"
+    assert "LIMIT %s OFFSET %s" in connection.query_cursor.calls[2][0]
+    assert connection.query_cursor.calls[2][1][-2:] == (10, 0)
     assert connection.rolled_back and connection.closed and connection.query_cursor.closed
 
 

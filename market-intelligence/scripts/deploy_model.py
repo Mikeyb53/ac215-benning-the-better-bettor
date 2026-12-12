@@ -7,8 +7,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from market_intelligence.betting_agent import BettingAgentRepository
-from market_intelligence.weekly_agent import compatible_policy
+from market_intelligence.services.core.betting_agent import BettingAgentRepository
+from market_intelligence.domain.weekly_agent import compatible_policy
 
 
 def command(*args):

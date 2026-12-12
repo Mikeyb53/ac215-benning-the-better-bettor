@@ -5,6 +5,7 @@ import { Matchup } from "./pages/Matchup";
 import { ThisWeek } from "./pages/ThisWeek";
 import { TrackRecord } from "./pages/TrackRecord";
 import { Gametime, Gameplan, Gamehut } from "./pages/SubscriberTools";
+import { PlayerIntel } from "./pages/PlayerIntel";
 import { SlipProvider } from "./slip";
 import { SubscriberSessionProvider } from "./subscriberSession";
 
@@ -20,6 +21,7 @@ export function AppRoutes() {
         <Route path="gameday" element={<Navigate to="/gametime" replace />} />
         <Route path="gameplan" element={<Gameplan />} />
         <Route path="gamehut" element={<Gamehut />} />
+        <Route path="playerintel" element={<PlayerIntel />} />
         <Route path="*" element={<ComingSoon title="Page not found" />} />
       </Route>
     </Routes>

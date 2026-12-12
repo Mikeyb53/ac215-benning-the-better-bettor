@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from market_intelligence.injury_extraction import (
+from market_intelligence.shared.injury_extraction import (
     Confidence,
     ExtractionError,
     GameLinkStatus,

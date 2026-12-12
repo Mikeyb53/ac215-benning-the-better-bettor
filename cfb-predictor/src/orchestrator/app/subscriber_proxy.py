@@ -1,4 +1,4 @@
-"""Narrow same-origin proxy for the Market Intelligence subscriber endpoints."""
+"""Narrow same-origin proxy for subscriber tools and public PlayerIntel reads."""
 
 import asyncio
 import logging
@@ -15,31 +15,61 @@ from . import clients, config
 log = logging.getLogger("orchestrator")
 
 
-async def subscriber_proxy(path: str, request: Request):
-    if not config.SUBSCRIBER_API_URL:
+async def require_approved_subscriber(request: Request):
+    authorization = request.headers.get("authorization")
+    if not authorization:
+        raise HTTPException(401, "Subscriber sign-in is required.")
+    base_url = config.SUBSCRIBER_API_URL
+    if not base_url:
         raise HTTPException(503, "Subscriber sign-in is not configured.")
+    headers = {"Authorization": authorization}
+    try:
+        if config.SUBSCRIBER_SERVICE_AUTH:
+            identity = await asyncio.to_thread(clients._id_token, base_url)
+            headers["X-Serverless-Authorization"] = f"Bearer {identity}"
+        async with httpx.AsyncClient(timeout=clients.TIMEOUT) as client:
+            upstream = await client.get(f"{base_url}/api/v1/subscribers/me", headers=headers)
+        if upstream.status_code in (401, 403):
+            raise HTTPException(upstream.status_code, "Subscriber access is not approved or the session has expired.")
+        upstream.raise_for_status()
+        data = upstream.json()
+        if not isinstance(data, dict) or not data.get("subscriber_id"):
+            raise ValueError("Subscriber response missing identity")
+    except (httpx.HTTPError, ValueError, GoogleAuthError, OSError):
+        log.warning("Subscriber approval verification unavailable")
+        raise HTTPException(503, "Subscriber sign-in is temporarily unavailable.") from None
+
+
+async def subscriber_proxy(path: str, request: Request, *, public_playerintel: bool = False, askmike: bool = False):
+    base_url = config.PLAYERINTEL_API_URL if public_playerintel or askmike else config.SUBSCRIBER_API_URL
+    label = "askMike" if askmike else "PlayerIntel" if public_playerintel else "Subscriber sign-in"
+    if not base_url:
+        raise HTTPException(503, f"{label} is not configured.")
     headers = {}
     authorization = request.headers.get("authorization")
-    if authorization:
+    if authorization and not public_playerintel:
         headers["Authorization"] = authorization
     content_type = request.headers.get("content-type")
     if content_type:
         headers["Content-Type"] = content_type
     try:
         if config.SUBSCRIBER_SERVICE_AUTH:
-            identity = await asyncio.to_thread(clients._id_token, config.SUBSCRIBER_API_URL)
+            identity = await asyncio.to_thread(clients._id_token, base_url)
             headers["X-Serverless-Authorization"] = f"Bearer {identity}"
         async with httpx.AsyncClient(timeout=clients.TIMEOUT) as client:
             upstream = await client.request(
-                request.method, f"{config.SUBSCRIBER_API_URL}{path}",
+                request.method, f"{base_url}{path}",
                 headers=headers,
                 content=await request.body(),
                 params=request.query_params,
             )
-        return JSONResponse(upstream.json(), status_code=upstream.status_code, headers={"Cache-Control": "no-store"})
+        response_headers = {"Cache-Control": "no-store"}
+        if upstream.headers.get("retry-after"):
+            response_headers["Retry-After"] = upstream.headers["retry-after"]
+        return JSONResponse(upstream.json(), status_code=upstream.status_code, headers=response_headers)
     except (httpx.HTTPError, ValueError, GoogleAuthError, OSError):
-        log.warning("Subscriber service unavailable")
-        raise HTTPException(503, "Subscriber sign-in is temporarily unavailable.") from None
+        log.warning("%s service unavailable", label)
+        raise HTTPException(503, f"{label} is temporarily unavailable.") from None
 
 
 def install_subscriber_proxy(app: FastAPI):
@@ -47,6 +77,16 @@ def install_subscriber_proxy(app: FastAPI):
     sign-in through (Authorization header) instead of the access code, and fail closed with a 503
     when SUBSCRIBER_API_URL isn't set."""
     tag = ["Subscribers"]
+
+    @app.get("/playerintel/injuries", tags=["PlayerIntel"], summary="Public injury and availability reports")
+    async def playerintel_injuries(request: Request):
+        """Public, read-only listing; no subscriber token or CFB access code is required."""
+        return await subscriber_proxy("/api/v1/playerintel/injuries", request, public_playerintel=True)
+
+    @app.post("/subscriber/askmike", tags=tag, summary="Ask Mike about upcoming-game player news")
+    async def ask_mike(request: Request):
+        """Cited PlayerIntel RAG answers; the upstream verifies subscriber approval and usage limits."""
+        return await subscriber_proxy("/api/v1/subscribers/askmike", request, askmike=True)
 
     @app.get("/subscriber/config", tags=tag, summary="Sign-in settings for the subscriber tools")
     async def subscriber_config(request: Request):

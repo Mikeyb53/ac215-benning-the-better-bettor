@@ -142,7 +142,7 @@ def run_custom_job(args, credentials, experiment, run_id: str) -> dict:
         "container_spec": {
             "image_uri": args.image_uri,
             "command": ["timeout", "3600", "python", "-m",
-                        "market_intelligence.weekly_training"],
+                        "market_intelligence.services.core.weekly_training"],
             "args": [
                 "train", "--input-uri", args.dataset_uri,
                 "--output-uri", output_uri, "--seed", str(args.seed),

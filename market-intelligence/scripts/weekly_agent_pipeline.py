@@ -15,7 +15,7 @@ def build_pipeline(image_uri: str):
     ) -> dsl.ContainerSpec:
         return dsl.ContainerSpec(
             image=image_uri,
-            command=["timeout", "3600", "python", "-m", "market_intelligence.weekly_training"],
+            command=["timeout", "3600", "python", "-m", "market_intelligence.services.core.weekly_training"],
             args=[
                 "validate", "--input-uri", dataset_uri, "--output-uri", report.path,
             ],
@@ -36,7 +36,7 @@ def build_pipeline(image_uri: str):
     ) -> dsl.ContainerSpec:
         return dsl.ContainerSpec(
             image=image_uri,
-            command=["timeout", "3600", "python", "-m", "market_intelligence.weekly_training"],
+            command=["timeout", "3600", "python", "-m", "market_intelligence.services.core.weekly_training"],
             args=[
                 "train", "--input-uri", dataset_uri, "--output-uri", model.path,
                 "--validation-report-uri", validation_report.path,
@@ -54,7 +54,7 @@ def build_pipeline(image_uri: str):
     ) -> dsl.ContainerSpec:
         return dsl.ContainerSpec(
             image=image_uri,
-            command=["timeout", "3600", "python", "-m", "market_intelligence.weekly_training"],
+            command=["timeout", "3600", "python", "-m", "market_intelligence.services.core.weekly_training"],
             args=[
                 "verify", "--model-uri", model.path, "--output-uri", verification.path,
             ],

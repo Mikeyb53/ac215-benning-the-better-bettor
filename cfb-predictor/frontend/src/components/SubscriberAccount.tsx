@@ -15,7 +15,7 @@ declare global {
   interface Window { google?: GoogleIdentity }
 }
 
-type Account = { subscriber_id: string; session_expires_at: number };
+type Account = { subscriber_id: string; session_expires_at: number; display_name: string };
 type Flow = "login" | "signup";
 
 export function SubscriberAccount() {
@@ -61,7 +61,8 @@ export function SubscriberAccount() {
                 throw new Error("Subscriber sign-in is currently unavailable. Try again later.");
               }
               const body: Account = await result.json();
-              if (!body.subscriber_id || !Number.isFinite(body.session_expires_at) || body.session_expires_at * 1000 <= Date.now()) {
+              if (!body.subscriber_id || typeof body.display_name !== "string" || !body.display_name.trim()
+                  || !Number.isFinite(body.session_expires_at) || body.session_expires_at * 1000 <= Date.now()) {
                 throw new Error("The subscriber service returned an invalid or expired session.");
               }
               if (active) {
@@ -107,9 +108,14 @@ export function SubscriberAccount() {
     <div className="relative">
       {session ? (
         <div className="flex items-center gap-2 text-sm">
-          <span>Subscriber account</span>
+          <span className="max-w-40 truncate" title={session.display_name}>{session.display_name}</span>
           <button type="button" onClick={() => { window.google?.accounts.id.disableAutoSelect(); signOut(); }}
-            className="rounded-lg border border-field bg-card px-3 py-2">Sign out</button>
+            aria-label="Sign out" title="Sign out"
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-field bg-card">
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M10 17v3H4V4h6v3M14 8l4 4-4 4M8 12h10" />
+            </svg>
+          </button>
         </div>
       ) : (
         <div className="flex gap-2">
@@ -128,7 +134,7 @@ export function SubscriberAccount() {
           <p className="text-sm text-muted">
             {flow === "signup" ? "A staff-preapproved Google email is required." : "Use the Google account registered with Better Bettor."}
           </p>
-          <p className="text-sm text-muted">Subscribers can use Gametime, save their own paper Gameplans, and review results in Gamehut. Gameintel predictions still require the access code; analyst tools remain staff-only.</p>
+          <p className="text-sm text-muted">Subscribers can view Gameintel predictions, use Gametime, save their own paper Gameplans, and review results in Gamehut. Data refresh and analyst tools require the staff access code when configured.</p>
           {flow === "signup" && (
             <label className="flex gap-2 text-sm">
               <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />

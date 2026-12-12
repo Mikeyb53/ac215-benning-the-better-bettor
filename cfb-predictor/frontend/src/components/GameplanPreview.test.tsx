@@ -26,9 +26,35 @@ const preview: Preview = { preview_id: "p", expires_at: "2026-12-01T17:00:00Z", 
   pagination: { next_offset: null, total_contests: 2 },
 };
 
-const session = { subscriber_id: "s", credential: "fixture", session_expires_at: 4_000_000_000 };
+const session = { subscriber_id: "s", display_name: "subscriber", credential: "fixture", session_expires_at: 4_000_000_000 };
 const context = { session, expired: false, start: vi.fn(), signOut: vi.fn() };
 afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
+
+it("saves reversed GameIntel projections and probabilities in market orientation", async () => {
+  const save = vi.fn();
+  const gi = {
+    game_id: 1, home_team: "Away U", away_team: "Home U", start_date: game.commence_time,
+    neutral_site: false, completed: false, odds: null, predicted_range_50: {},
+    predicted_score: { "Home U": 19, "Away U": 27 },
+    betting_analysis: { model_home_win_prob: 0.6, margin_sd: 15, predicted_margin_home: 8,
+      spread: { home_spread: -3, edge_points: 5, pick: "Away U", pick_line: -3, cover_prob: 0.6, expected_value_per_$1: 0 },
+      moneyline: null },
+  };
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    game: { ...game, canonical_contest_id: "canonical-1" }, as_of: "2026-11-29T18:15:00Z",
+    forecast: { prediction: null }, quotes: [],
+  }))));
+  render(<SessionContext.Provider value={context}><GameplanPreview preview={preview}
+    selected={[{ row_key: "ml-a", side: "home" }]} toggle={vi.fn()} save={save} busy={false}
+    giGames={[gi]} giModelWeight={0.5} /></SessionContext.Provider>);
+  const card = screen.getByRole("article", { name: "Away U at Home U" });
+  await userEvent.click(within(card).getByRole("button", { name: "Save paper plan for Away U at Home U" }));
+  expect(save).toHaveBeenCalledWith("canonical-1", expect.objectContaining({
+    gi: expect.objectContaining({ prediction: { home_points: 19, away_points: 27 },
+      moneyline: { kind: "outcomes", values: { away: 0.6, home: 0.4, push: 0 } },
+      spread: { "ml-a": expect.objectContaining({ side: "away" }) } }),
+  }));
+});
 
 it("captures paired MI research values and spread probabilities for every selected book", async () => {
   const save = vi.fn();
@@ -93,7 +119,12 @@ it("groups contests, shows both sides per bookmaker and retains MI selections", 
   expect(within(card).getAllByRole("heading", { name: "Away U at Home U" })).toHaveLength(1);
   const book = within(card).getByRole("region", { name: "Book A prices" });
   expect(within(card).queryByText(/Snapshot: stale/)).not.toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "Gameplan comparison notes" })).toHaveTextContent("Quotes may be stale.");
+  const disclaimer = screen.getByRole("region", { name: "Gameplan comparison notes" });
+  expect(disclaimer).toHaveTextContent("Quotes may be stale.");
+  expect(within(disclaimer).getByText("Disclaimer").closest("details")).not.toHaveAttribute("open");
+  expect(within(disclaimer).getByText(/Quotes may be stale/)).not.toBeVisible();
+  await userEvent.click(within(disclaimer).getByText("Disclaimer"));
+  expect(within(disclaimer).getByText(/Quotes may be stale/)).toBeVisible();
   const mlPanel = within(book).getByRole("region", { name: "Moneyline comparison" });
   const spreadPanel = within(book).getByRole("region", { name: "Spread comparison" });
   const bars = within(mlPanel).getByRole("group", { name: "Moneyline probabilities" });
@@ -128,16 +159,20 @@ it("groups contests, shows both sides per bookmaker and retains MI selections", 
   expect(await screen.findByText(/Liwei probability unavailable: Analysis unavailable/)).toBeInTheDocument();
 });
 
-it("rejects mismatched MI identities and protects GI behind its access code", async () => {
-  const fetcher = vi.fn(async (url: string) => {
+it("rejects mismatched MI identities and loads GI with the subscriber session", async () => {
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/status") return new Response(JSON.stringify({ access_code_required: true }));
+    if (url === "/api/week") {
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer fixture");
+      return new Response(JSON.stringify({ games: [] }));
+    }
     return new Response(JSON.stringify({ game: { canonical_contest_id: "wrong" }, forecast: {} }));
   });
   vi.stubGlobal("fetch", fetcher);
   render(<SessionContext.Provider value={context}><GameplanPreview preview={preview} selected={[]} toggle={vi.fn()} save={vi.fn()} busy={false} /></SessionContext.Provider>);
-  expect(await screen.findByRole("heading", { name: "Enter the access code" })).toBeInTheDocument();
   expect(await screen.findAllByText(/Game identity does not match the preview/)).toHaveLength(2);
-  expect(fetcher.mock.calls.some(([url]) => url === "/api/week")).toBe(false);
+  await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url === "/api/week")).toBe(true));
+  expect(screen.queryByRole("heading", { name: "Enter the access code" })).not.toBeInTheDocument();
   expect(screen.queryByRole("group", { name: "Mike: unavailable" })).not.toBeInTheDocument();
   expect(screen.queryByRole("group", { name: "Liwei: unavailable" })).not.toBeInTheDocument();
 });

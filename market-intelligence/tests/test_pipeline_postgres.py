@@ -11,7 +11,7 @@ import psycopg2
 import pytest
 
 from market_intelligence.api import create_app
-from market_intelligence.pipeline_observability import PipelineObservabilityRepository
+from market_intelligence.services.core.pipeline_observability import PipelineObservabilityRepository
 import test_api as api_fixtures
 
 

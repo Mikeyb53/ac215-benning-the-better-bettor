@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from market_intelligence.api import create_app
-from market_intelligence.pipeline_observability import (
+from market_intelligence.services.core.pipeline_observability import (
     PipelineObservabilityRepository, RUN_COLUMNS, _host, _run, pipeline_health,
 )
 import test_api as api_fixtures

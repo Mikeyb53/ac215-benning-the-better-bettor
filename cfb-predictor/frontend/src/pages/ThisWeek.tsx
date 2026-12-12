@@ -4,6 +4,9 @@ import { filterCards, POSTSEASON_BASE, POSTSEASON_WEEKS, weekCards, weekLabel, t
 import { GameCard, GameCardSkeleton } from "../components/GameCard";
 import { AccessCodeForm, EmptyState, ErrorBanner, PaperBanner } from "../components/Notices";
 import { useSlip } from "../useSlip";
+import { useSubscriberSession } from "../useSubscriberSession";
+import { SubscriberAccessError } from "../subscriberApi";
+import { PageHeading } from "../components/PageHeading";
 
 export const SEASON = 2026;
 
@@ -19,6 +22,7 @@ export function ThisWeek() {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
+  const { session, signOut } = useSubscriberSession();
   const slip = useSlip();
   const { setWeek } = slip;
 
@@ -28,18 +32,19 @@ export function ThisWeek() {
     try {
       const s = await api.status();
       setStatus(s);
-      if (s.access_code_required && !getAccessCode()) {
+      if (s.access_code_required && !getAccessCode() && (!session || refresh)) {
         setLoad({ state: "needs-code", wrong: false });
         return;
       }
-      const loaded = await api.week(SEASON, week, refresh);
+      const loaded = await api.week(SEASON, week, refresh, session?.credential);
       setWeek(loaded);
       setLoad({ state: "ready", week: loaded });
     } catch (e) {
-      if (e instanceof AccessCodeError) setLoad({ state: "needs-code", wrong: true });
+      if (e instanceof SubscriberAccessError) { signOut(); setLoad({ state: "error", message: e.message }); }
+      else if (e instanceof AccessCodeError) setLoad({ state: "needs-code", wrong: true });
       else setLoad({ state: "error", message: e instanceof Error ? e.message : String(e) });
     }
-  }, [setWeek]);
+  }, [setWeek, session, signOut]);
 
   useEffect(() => {
     // Load the week on first view and whenever the week picker changes.
@@ -52,16 +57,10 @@ export function ThisWeek() {
 
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-semibold text-crimson">Gameintel · College football</span>
-          <h1 className="m-0 text-[32px] font-bold tracking-tight">
-            {load.state === "ready" ? `${weekLabel(load.week.week)} best bets` : "This week’s best bets"}
-          </h1>
-          <p className="m-0 text-[15px] text-muted">
-            Weighing the Odds
-          </p>
-        </div>
+      <PageHeading eyebrow="Gameintel · College football"
+        title={load.state === "ready" ? `${weekLabel(load.week.week)} best bets` : "This week’s best bets"}
+        subtitle="Weighing the Odds" />
+      <div className="flex flex-wrap items-center justify-end gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-sm text-muted">
             Week

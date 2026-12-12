@@ -53,6 +53,24 @@ class DocumentTests(unittest.TestCase):
 
 
 class EtlServiceTests(unittest.TestCase):
+    def test_week_windows_match_regular_and_postseason_slate_boundaries(self):
+        calendar = [
+            {"seasonType": "regular", "week": 15, "startDate": "2026-12-05T08:00:00Z",
+             "endDate": "2026-12-12T07:59:59Z"},
+            {"seasonType": "postseason", "startDate": "2026-12-12T08:00:00Z",
+             "endDate": "2026-12-26T07:59:59Z"},
+        ]
+        with patch.object(odds, "_get", return_value=calendar):
+            windows = odds.week_windows(2026)
+            self.assertEqual([item["week"] for item in windows], [15, 21, 22])
+            self.assertEqual(windows[1]["start"], "2026-12-12T08:00:00+00:00")
+            self.assertEqual(windows[1]["end"], windows[2]["start"])
+            self.assertEqual(odds.postseason_window(2026, 22)[0].isoformat(), windows[2]["start"])
+        with patch.object(main, "week_windows", side_effect=ValueError("invalid calendar")):
+            with self.assertRaises(HTTPException) as error:
+                main.calendar_windows(2026)
+            self.assertEqual(error.exception.status_code, 502)
+
     def test_cfbd_timeout_stops_ingestion_before_merge(self):
         with (
             patch.object(main.etl.requests, "get", side_effect=requests.Timeout("slow")),

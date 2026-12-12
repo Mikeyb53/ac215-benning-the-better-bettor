@@ -1,25 +1,17 @@
-# Continuous deployment: every change to the app merged into main is tested, then deployed.
-# - tests: the whole test workflow (cfb-predictor-tests.yml); nothing deploys unless it passes
-# - cloud-run: builds the four images, pushes them and deploys to Cloud Run (the always-on app)
-# - gke: deploys the same images to the GKE cluster with Pulumi, only while the repository variable
-#   GKE_ENABLED is "true", so a merge never recreates a cluster that was deliberately destroyed
-#   (on a personal-account repository only the owner can set variables)
-# "Run workflow" (Actions tab) deploys by hand to Cloud Run, GKE or both; anyone with write access can.
-# Google access is through Workload Identity Federation (scripts/setup_github_deploy.sh): no keys
-# are stored in GitHub. The provider and account names below are not secrets: Google trusts only the
-# repositories that setup script lists. Repository variables of the same names override them.
+# CFB changes deploy to both projects; MI/SQL-only changes deploy only to ac215-l3d-labs.
+# The two projects have separate identities and the ac215 deployment requires both test suites.
 name: cfb-predictor deploy
 
 on:
   push:
     branches: [main]
-    paths: ["cfb-predictor/**", ".github/workflows/cfb-predictor-*.yml"]
+    paths: ["cfb-predictor/**", "market-intelligence/**", "Sql/**", ".github/workflows/cfb-predictor-*.yml", ".github/workflows/market-intelligence-tests.yml"]
   workflow_dispatch:
     inputs:
       target:
         description: Where to deploy
         type: choice
-        options: [cloud-run, gke, both]
+        options: [cloud-run, gke, both, ac215, all]
         default: cloud-run
 
 concurrency:              # one deployment at a time; a newer merge waits rather than cancelling
@@ -38,13 +30,67 @@ env:
   DEPLOYER_SA: bettor-deployer@bettor-project.iam.gserviceaccount.com
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      bettor: ${{ steps.select.outputs.bettor }}
+      ac215: ${{ steps.select.outputs.ac215 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET: ${{ inputs.target }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          bettor=false
+          ac215=false
+          if [[ "$EVENT_NAME" == push ]]; then
+            if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              echo "Cannot determine changed files; refusing an automatic deployment." >&2
+              exit 1
+            fi
+            git diff --name-only -z "$BEFORE" "$AFTER" > "$RUNNER_TEMP/changed-files"
+            while IFS= read -r -d '' file; do
+              case "$file" in
+                cfb-predictor/*|.github/workflows/cfb-predictor-*.yml) bettor=true; ac215=true ;;
+                market-intelligence/*|Sql/*|.github/workflows/market-intelligence-tests.yml) ac215=true ;;
+              esac
+            done < "$RUNNER_TEMP/changed-files"
+          else
+            case "$TARGET" in
+              cloud-run|gke|both) bettor=true ;;
+              ac215) ac215=true ;;
+              all) bettor=true; ac215=true ;;
+              *) echo "Unexpected deployment target: $TARGET" >&2; exit 1 ;;
+            esac
+          fi
+          if [[ "$ac215" == true && "$REF" != refs/heads/main ]]; then
+            echo "ac215 production releases must use main." >&2
+            exit 1
+          fi
+          echo "bettor=$bettor" >> "$GITHUB_OUTPUT"
+          echo "ac215=$ac215" >> "$GITHUB_OUTPUT"
+
   tests:
+    needs: scope
+    if: needs.scope.outputs.bettor == 'true' || needs.scope.outputs.ac215 == 'true'
     uses: ./.github/workflows/cfb-predictor-tests.yml
 
+  market-tests:
+    needs: scope
+    if: needs.scope.outputs.ac215 == 'true'
+    uses: ./.github/workflows/market-intelligence-tests.yml
+
   cloud-run:
-    name: deploy to Cloud Run
-    needs: tests
-    if: github.event_name == 'push' || inputs.target != 'gke'
+    name: deploy bettor-project to Cloud Run
+    needs: [scope, tests]
+    if: needs.scope.outputs.bettor == 'true' && (github.event_name == 'push' || inputs.target != 'gke')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -65,12 +111,41 @@ jobs:
           url="$(gcloud run services describe bettor-web --project="$PROJECT_ID" --region="$REGION" --format='value(status.url)')"
           echo "Deployed \`${TAG}\` to Cloud Run: ${url}" >> "$GITHUB_STEP_SUMMARY"
 
+  ac215-cloud-run:
+    name: deploy ac215-l3d-labs to Cloud Run
+    needs: [scope, tests, market-tests]
+    if: needs.scope.outputs.ac215 == 'true'
+    runs-on: ubuntu-latest
+    environment: ac215-production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deployment identity
+        env:
+          PROVIDER: ${{ vars.AC215_WIF_PROVIDER }}
+          DEPLOYER: ${{ vars.AC215_DEPLOYER_SA }}
+        run: |
+          test -n "$PROVIDER" || { echo "Missing AC215_WIF_PROVIDER" >&2; exit 1; }
+          test -n "$DEPLOYER" || { echo "Missing AC215_DEPLOYER_SA" >&2; exit 1; }
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.AC215_WIF_PROVIDER }}
+          service_account: ${{ vars.AC215_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Deploy existing services
+        env:
+          PROJECT_ID: ac215-l3d-labs
+          REGION: us-east1
+          AR_REPO: ${{ vars.AC215_AR_REPO }}
+          RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: bash cfb-predictor/scripts/deploy_ac215_existing.sh
+
   gke:
     name: deploy to GKE
-    needs: [tests, cloud-run]
+    needs: [scope, tests, cloud-run]
     # Runs after Cloud Run (which already pushed the images), or alone when started by hand for GKE.
     if: >-
-      always() && needs.tests.result == 'success' &&
+      always() && needs.scope.outputs.bettor == 'true' && needs.tests.result == 'success' &&
       (needs.cloud-run.result == 'success' || needs.cloud-run.result == 'skipped') &&
       ((github.event_name == 'push' && vars.GKE_ENABLED == 'true') ||
        inputs.target == 'gke' || inputs.target == 'both')

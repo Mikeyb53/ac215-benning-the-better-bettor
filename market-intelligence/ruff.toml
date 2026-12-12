@@ -1,0 +1,10 @@
+line-length = 120
+target-version = "py311"
+
+[lint]
+select = ["E4", "E7", "E9", "F", "W", "B"]
+ignore = ["E731", "B904", "B905"]
+
+[lint.flake8-bugbear]
+# FastAPI evaluates Depends as a declarative dependency marker, not a mutable default.
+extend-immutable-calls = ["fastapi.Depends"]

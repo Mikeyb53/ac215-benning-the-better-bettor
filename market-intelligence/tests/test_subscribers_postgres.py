@@ -9,8 +9,8 @@ from urllib.parse import urlsplit
 import psycopg2
 import pytest
 
-from market_intelligence.auth import Principal
-from market_intelligence.subscribers import SubscriberRepository
+from market_intelligence.shared.auth import Principal
+from market_intelligence.shared.subscribers import SubscriberRepository
 
 
 @pytest.fixture(scope="module")

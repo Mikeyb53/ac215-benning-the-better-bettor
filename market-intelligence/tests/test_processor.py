@@ -4,26 +4,26 @@ import unittest
 from datetime import date
 from unittest.mock import patch
 
-from market_intelligence.config import Settings
-from market_intelligence.content_storage import StoredText
-from market_intelligence.injury_extraction import (
+from market_intelligence.shared.config import Settings
+from market_intelligence.services.core.content_storage import StoredText
+from market_intelligence.shared.injury_extraction import (
     ClaimState,
     Confidence,
     GameLinkStatus,
     InjurySignalDraft,
     InjuryStatus,
 )
-from market_intelligence.processor import (
+from market_intelligence.services.core.processor import (
     ProcessingService,
     RetryableProcessingError,
     TerminalProcessingError,
 )
-from market_intelligence.public_sources import (
+from market_intelligence.shared.public_sources import (
     PublicArticle,
     PublicSourceError,
     RetryableSourceError,
 )
-from market_intelligence.repository import ProcessingInput
+from market_intelligence.services.core.repository import ProcessingInput
 
 
 class FakeRepository:
@@ -138,9 +138,9 @@ class ProcessingServiceTests(unittest.TestCase):
             content_type="text/html",
         )
         with (
-            patch("market_intelligence.processor.fetch_public_article", return_value=article),
+            patch("market_intelligence.services.core.processor.fetch_public_article", return_value=article),
             patch(
-                "market_intelligence.processor.extract_injury_signals",
+                "market_intelligence.services.core.processor.extract_injury_signals",
                 return_value=[sample_signal()],
             ),
         ):
@@ -161,9 +161,9 @@ class ProcessingServiceTests(unittest.TestCase):
             content_type="text/html",
         )
         with (
-            patch("market_intelligence.processor.fetch_public_article", return_value=article),
+            patch("market_intelligence.services.core.processor.fetch_public_article", return_value=article),
             patch(
-                "market_intelligence.processor.extract_injury_signals",
+                "market_intelligence.services.core.processor.extract_injury_signals",
                 return_value=[sample_signal()],
             ),
         ):
@@ -189,9 +189,9 @@ class ProcessingServiceTests(unittest.TestCase):
             content_type="text/html",
         )
         with (
-            patch("market_intelligence.processor.fetch_public_article", return_value=article),
+            patch("market_intelligence.services.core.processor.fetch_public_article", return_value=article),
             patch(
-                "market_intelligence.processor.extract_injury_signals",
+                "market_intelligence.services.core.processor.extract_injury_signals",
                 return_value=[],
             ),
         ):
@@ -220,9 +220,9 @@ class ProcessingServiceTests(unittest.TestCase):
             content_type="text/html",
         )
         with (
-            patch("market_intelligence.processor.fetch_public_article", return_value=article),
+            patch("market_intelligence.services.core.processor.fetch_public_article", return_value=article),
             patch(
-                "market_intelligence.processor.extract_injury_signals",
+                "market_intelligence.services.core.processor.extract_injury_signals",
                 return_value=[sample_signal()],
             ),
         ):
@@ -236,7 +236,7 @@ class ProcessingServiceTests(unittest.TestCase):
     def test_transient_source_failure_is_recorded_for_retry(self):
         processor = self.make_processor("full_text_permitted")
         with patch(
-            "market_intelligence.processor.fetch_public_article",
+            "market_intelligence.services.core.processor.fetch_public_article",
             side_effect=RetryableSourceError("DNS temporary failure"),
         ):
             with self.assertRaises(RetryableProcessingError):
@@ -247,7 +247,7 @@ class ProcessingServiceTests(unittest.TestCase):
     def test_policy_source_failure_is_terminal(self):
         processor = self.make_processor("full_text_permitted")
         with patch(
-            "market_intelligence.processor.fetch_public_article",
+            "market_intelligence.services.core.processor.fetch_public_article",
             side_effect=PublicSourceError("unsupported content type"),
         ):
             with self.assertRaises(TerminalProcessingError):
@@ -264,9 +264,9 @@ class ProcessingServiceTests(unittest.TestCase):
             content_type="text/plain",
         )
         with (
-            patch("market_intelligence.processor.fetch_public_article", return_value=article),
+            patch("market_intelligence.services.core.processor.fetch_public_article", return_value=article),
             patch(
-                "market_intelligence.processor.extract_injury_signals",
+                "market_intelligence.services.core.processor.extract_injury_signals",
                 side_effect=RuntimeError("temporary model error"),
             ),
         ):

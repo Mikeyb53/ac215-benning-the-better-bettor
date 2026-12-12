@@ -193,7 +193,10 @@ export function BetSlip() {
           </p>
         </div>
       </div>
-      <p role="note" className="border-t border-line pt-4 text-xs text-muted">Paper picks: this tracks the model, it isn’t advice.</p>
+      <details className="border-t border-line pt-4 text-xs text-muted">
+        <summary className="cursor-pointer font-semibold">Disclaimer</summary>
+        <p>Paper picks: this tracks the model, it isn’t advice.</p>
+      </details>
     </>
   );
 }

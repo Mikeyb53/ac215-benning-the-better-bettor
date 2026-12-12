@@ -84,6 +84,32 @@ def _postseason(calendar: list[dict]) -> dict | None:
     return next((w for w in calendar if w.get("seasonType") == "postseason"), None)
 
 
+def week_windows(season: int) -> list[dict]:
+    """Return the CFBD regular weeks and the same postseason windows used by fetch_slate."""
+    calendar = _get("/calendar", year=season)
+    windows = []
+    for item in calendar:
+        if item.get("seasonType") == "regular":
+            start = _parse_date(item["startDate"])
+            end = _parse_date(item["endDate"])
+            if end < start:
+                raise ValueError("CFBD returned an invalid regular-season window")
+            windows.append({"week": item["week"], "start": start.isoformat(), "end": end.isoformat()})
+    post = _postseason(calendar)
+    if post:
+        start = _parse_date(post["startDate"])
+        end = _parse_date(post["endDate"])
+        if end < start:
+            raise ValueError("CFBD returned an invalid postseason window")
+        number = POSTSEASON_BASE + 1
+        while start <= end:
+            following = start + WINDOW
+            windows.append({"week": number, "start": start.isoformat(), "end": following.isoformat()})
+            start = following
+            number += 1
+    return windows
+
+
 def current_week(season: int, now: dt.datetime | None = None) -> int | None:
     """The first regular-season week whose window hasn't ended yet; after the regular season,
     the postseason window that holds `now` (as POSTSEASON_BASE + n)."""

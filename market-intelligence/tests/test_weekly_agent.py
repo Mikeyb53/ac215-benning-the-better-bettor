@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
-from market_intelligence.weekly_agent import (
+from market_intelligence.domain.weekly_agent import (
     american_profit,
     _candidate_opportunities,
     build_training_result,
@@ -195,7 +195,7 @@ def test_bankroll_gate_does_not_count_new_stakes_twice():
 
 
 def test_q_learning_bootstraps_from_the_next_opportunity(monkeypatch):
-    import market_intelligence.weekly_agent as agent
+    import market_intelligence.domain.weekly_agent as agent
 
     seen = []
     state = agent._state
@@ -349,7 +349,7 @@ def test_quote_opportunities_include_both_sides_pushes_and_skip_invalid_odds():
 
 
 def test_contextual_ts_waits_for_settlement_before_within_week_updates(monkeypatch):
-    from market_intelligence import weekly_agent
+    from market_intelligence.domain import weekly_agent as weekly_agent
 
     policy = train_contextual_ts([], seed=1)
     start = datetime(2024, 1, 1, tzinfo=UTC)
@@ -378,7 +378,7 @@ def test_contextual_ts_waits_for_settlement_before_within_week_updates(monkeypat
 
 
 def test_contextual_and_q_selectors_share_the_independent_unit_and_risk_gate():
-    from market_intelligence import weekly_agent
+    from market_intelligence.domain import weekly_agent as weekly_agent
 
     start = datetime(2024, 1, 1, tzinfo=UTC)
     policy = train_contextual_ts([], seed=9)

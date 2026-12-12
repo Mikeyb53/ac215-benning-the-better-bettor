@@ -5,7 +5,7 @@ from unittest.mock import create_autospec
 
 import pytest
 
-from market_intelligence import weekly_training
+from market_intelligence.services.core import weekly_training as weekly_training
 
 
 UTC = timezone.utc

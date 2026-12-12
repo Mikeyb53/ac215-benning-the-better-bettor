@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../kind-playerintel-ready
+patches:
+  - target:
+      kind: CronJob
+      name: mi-playerintel-ingest
+    patch: |-
+      - op: replace
+        path: /spec/suspend
+        value: false

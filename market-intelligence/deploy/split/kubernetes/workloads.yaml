@@ -1,0 +1,268 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mi-core
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mi-gametime
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mi-gameplan
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mi-gamehut
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mi-core
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {app: mi-core}
+  template:
+    metadata:
+      labels: {app: mi-core}
+    spec:
+      serviceAccountName: mi-core
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: api
+          image: mi-split-api:local
+          command: ["uvicorn", "market_intelligence.services.core.main:app", "--host", "0.0.0.0", "--port", "8080"]
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: MI_SERVICE, value: core}
+            - {name: UVICORN_LIMIT_CONCURRENCY, value: "8"}
+          envFrom:
+            - secretRef: {name: mi-database-auth}
+            - secretRef: {name: mi-core-config}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mi-gametime
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {app: mi-gametime}
+  template:
+    metadata:
+      labels: {app: mi-gametime}
+    spec:
+      serviceAccountName: mi-gametime
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: api
+          image: mi-split-api:local
+          command: ["uvicorn", "market_intelligence.services.gametime.main:app", "--host", "0.0.0.0", "--port", "8080"]
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: MI_SERVICE, value: gametime}
+            - {name: UVICORN_LIMIT_CONCURRENCY, value: "8"}
+          envFrom:
+            - secretRef: {name: mi-database-auth}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mi-gameplan
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {app: mi-gameplan}
+  template:
+    metadata:
+      labels: {app: mi-gameplan}
+    spec:
+      serviceAccountName: mi-gameplan
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: api
+          image: mi-split-api:local
+          command: ["uvicorn", "market_intelligence.services.gameplan.main:app", "--host", "0.0.0.0", "--port", "8080"]
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: MI_SERVICE, value: gameplan}
+            - {name: UVICORN_LIMIT_CONCURRENCY, value: "8"}
+          envFrom:
+            - secretRef: {name: mi-database-auth}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mi-gamehut
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {app: mi-gamehut}
+  template:
+    metadata:
+      labels: {app: mi-gamehut}
+    spec:
+      serviceAccountName: mi-gamehut
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: api
+          image: mi-split-api:local
+          command: ["uvicorn", "market_intelligence.services.gamehut.main:app", "--host", "0.0.0.0", "--port", "8080"]
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: MI_SERVICE, value: gamehut}
+            - {name: UVICORN_LIMIT_CONCURRENCY, value: "8"}
+          envFrom:
+            - secretRef: {name: mi-database-auth}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mi-core
+spec:
+  selector: {app: mi-core}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mi-gametime
+spec:
+  selector: {app: mi-gametime}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mi-gameplan
+spec:
+  selector: {app: mi-gameplan}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mi-gamehut
+spec:
+  selector: {app: mi-gamehut}
+  ports: [{name: http, port: 8080, targetPort: http}]

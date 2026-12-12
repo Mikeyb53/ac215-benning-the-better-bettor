@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from market_intelligence import game_replay as replay
+from market_intelligence.domain import game_replay as replay
 
 UTC = timezone.utc
 

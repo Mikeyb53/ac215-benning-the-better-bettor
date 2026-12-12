@@ -20,6 +20,7 @@ export function Layout() {
           </NavLink>
           <nav aria-label="Main" className="flex flex-wrap gap-1">
             <NavLink to="/" end className={tab}>Gameintel</NavLink>
+            <NavLink to="/playerintel" className={tab}>PlayerIntel</NavLink>
             <NavLink to="/gametime" className={tab}>Gametime</NavLink>
             <NavLink to="/gameplan" className={tab}>Gameplan</NavLink>
             <NavLink to="/gamehut" className={tab}>Gamehut</NavLink>

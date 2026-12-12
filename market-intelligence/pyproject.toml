@@ -33,4 +33,4 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"src/market_intelligence/static/index.html" = "market_intelligence/static/index.html"
+"src/market_intelligence/services/core/static/index.html" = "market_intelligence/services/core/static/index.html"

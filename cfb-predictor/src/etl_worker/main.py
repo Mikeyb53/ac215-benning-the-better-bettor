@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import cloud_logging
 import etl                              # your existing scraping code
 from documents import build_documents
-from odds import POSTSEASON_BASE, all_kicked_off, current_week, fetch_odds, fetch_slate, team_colors
+from odds import POSTSEASON_BASE, all_kicked_off, current_week, fetch_odds, fetch_slate, team_colors, week_windows
 
 
 MANIFEST_PATH = os.getenv("DATA_MANIFEST_PATH", "/app/data/data_manifest.jsonl")
@@ -144,6 +144,16 @@ def colors(season: int = 2026):
     except Exception as e:
         log.exception("team color catalog failed")
         raise HTTPException(502, "Team color catalog unavailable") from e
+
+@app.get("/week-windows", summary="Calendar windows for GameIntel weeks")
+def calendar_windows(season: int = 2026):
+    try:
+        return {"season": season, "windows": week_windows(season)}
+    except Exception as e:
+        cloud_logging.event(log, "week_windows_failed", f"calendar for {season} failed", logging.ERROR,
+                            exc_info=True, season=season)
+        raise HTTPException(502, f"CFBD calendar request failed: {e}") from e
+
 
 @app.get("/slate", summary="A week's games, lines and final scores")
 def slate(season: int = 2026, week: int | None = None):

@@ -1,0 +1,14 @@
+# One-node local cluster for CFB Predictor plus the Market Intelligence fixture overlay.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30300   # CFB web (NodePort in bettor.yaml)
+        hostPort: 3000
+        listenAddress: "127.0.0.1"
+        protocol: TCP
+      - containerPort: 30080   # MI gateway (NodePort in the MI kind-smoke overlay)
+        hostPort: 18080
+        listenAddress: "127.0.0.1"
+        protocol: TCP

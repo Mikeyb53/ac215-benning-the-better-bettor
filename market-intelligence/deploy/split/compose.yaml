@@ -1,0 +1,94 @@
+name: mi-split
+
+x-api: &api
+  image: mi-split-api:local
+  build:
+    context: ../..
+  init: true
+  env_file:
+    - ${MI_ENV_FILE:-.env}
+  environment: &environment
+    GOOGLE_APPLICATION_CREDENTIALS: /var/run/gcp/adc.json
+    UVICORN_LIMIT_CONCURRENCY: "8"
+  volumes:
+    - type: bind
+      source: ${ADC_FILE:-${HOME}/.config/gcloud/application_default_credentials.json}
+      target: /var/run/gcp/adc.json
+      read_only: true
+      bind:
+        create_host_path: false
+  cpus: 1
+  mem_limit: 1g
+  stop_grace_period: 30s
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+    interval: 10s
+    timeout: 5s
+    start_period: 30s
+    retries: 6
+
+services:
+  core:
+    <<: *api
+    command: ["uvicorn", "market_intelligence.services.core.main:app", "--host", "0.0.0.0", "--port", "8080"]
+    environment:
+      <<: *environment
+      MI_SERVICE: core
+    networks:
+      default:
+        aliases: [mi-core]
+  gametime:
+    <<: *api
+    command: ["uvicorn", "market_intelligence.services.gametime.main:app", "--host", "0.0.0.0", "--port", "8080"]
+    environment:
+      <<: *environment
+      MI_SERVICE: gametime
+    networks:
+      default:
+        aliases: [mi-gametime]
+  gameplan:
+    <<: *api
+    command: ["uvicorn", "market_intelligence.services.gameplan.main:app", "--host", "0.0.0.0", "--port", "8080"]
+    environment:
+      <<: *environment
+      MI_SERVICE: gameplan
+    networks:
+      default:
+        aliases: [mi-gameplan]
+  gamehut:
+    <<: *api
+    command: ["uvicorn", "market_intelligence.services.gamehut.main:app", "--host", "0.0.0.0", "--port", "8080"]
+    environment:
+      <<: *environment
+      MI_SERVICE: gamehut
+    networks:
+      default:
+        aliases: [mi-gamehut]
+  playerintel:
+    <<: *api
+    command: ["uvicorn", "market_intelligence.services.playerintel.main:app", "--host", "0.0.0.0", "--port", "8080"]
+    environment:
+      <<: *environment
+      MI_SERVICE: playerintel
+    networks:
+      default:
+        aliases: [mi-playerintel]
+  playerintel-ingest:
+    <<: *api
+    profiles: [ingestion]
+    command: ["python", "-m", "market_intelligence.services.playerintel.ingestion", "ingest", "--confirm-feed-permission"]
+    healthcheck:
+      disable: true
+  gateway:
+    image: nginxinc/nginx-unprivileged:1.28-alpine
+    ports: ["127.0.0.1:${MI_GATEWAY_PORT:-18080}:8080"]
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      core: {condition: service_healthy, restart: true}
+      gametime: {condition: service_healthy, restart: true}
+      gameplan: {condition: service_healthy, restart: true}
+      gamehut: {condition: service_healthy, restart: true}
+      playerintel: {condition: service_healthy, restart: true}
+    cpus: 0.25
+    mem_limit: 128m

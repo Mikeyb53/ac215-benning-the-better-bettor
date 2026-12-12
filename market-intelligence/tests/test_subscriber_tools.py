@@ -86,6 +86,33 @@ def test_tools_require_active_subscriber_and_do_not_unlock_staff():
     assert client.post("/api/v1/subscribers/gameplan/preview", headers=headers, json={}).status_code == 403
 
 
+def test_gameday_pagination_uses_same_snapshot_across_pages():
+    client, _, _ = setup()
+    calls = []
+
+    class PagedGames:
+        def list_upcoming(self, *, as_of, limit, offset):
+            calls.append((as_of, limit, offset))
+            return [{"game_id": str(i)} for i in range(offset, min(offset + limit, 205))]
+
+    client.app.state.gameday_repository = PagedGames()
+    headers = {"Authorization": "Bearer one"}
+    first = client.get("/api/v1/subscribers/gameday/games?limit=100", headers=headers).json()
+    assert len(first["items"]) == 100
+    assert first["next_offset"] == 100
+    second = client.get("/api/v1/subscribers/gameday/games", params={
+        "limit": 100, "offset": first["next_offset"], "as_of": first["as_of"],
+    }, headers=headers).json()
+    assert second["next_offset"] == 200
+    last = client.get("/api/v1/subscribers/gameday/games", params={
+        "limit": 100, "offset": second["next_offset"], "as_of": first["as_of"],
+    }, headers=headers).json()
+    assert [item["game_id"] for item in last["items"]] == ["200", "201", "202", "203", "204"]
+    assert last["next_offset"] is None
+    assert all(call[0] == calls[0][0] and call[1] == 101 for call in calls)
+    assert [call[2] for call in calls] == [0, 100, 200]
+
+
 def test_plan_owner_is_stable_subscriber_namespace_and_cross_owner_is_denied():
     client, _, plans = setup()
     prefix = "/api/v1/subscribers/gameplan"

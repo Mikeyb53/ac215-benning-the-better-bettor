@@ -12,12 +12,12 @@ import numpy as np
 import psycopg2
 import pytest
 
-from market_intelligence.betting_agent import (
+from market_intelligence.services.core.betting_agent import (
     BettingAgentRepository, RecommendationApprovalRequest,
 )
-from market_intelligence.game_replay import GameReplayRepository
-from market_intelligence.gameday import GamedaySqlRepository
-from market_intelligence.weekly_agent import ACTION_ORDER, DATA_VINTAGE_POLICY
+from market_intelligence.domain.game_replay import GameReplayRepository
+from market_intelligence.domain.gameday import GamedaySqlRepository
+from market_intelligence.domain.weekly_agent import ACTION_ORDER, DATA_VINTAGE_POLICY
 
 UTC = timezone.utc
 ROOT = Path(__file__).resolve().parents[2]
@@ -655,7 +655,7 @@ def test_historical_what_if_generates_real_model_stakes_and_profit(stores):
 
 @pytest.fixture(scope="module")
 def paper(stores):
-    from market_intelligence.gameplan import GameplanRepository
+    from market_intelligence.domain.plans import GameplanRepository
     database, _, _ = stores
     now = datetime.now(UTC)
     with database.connection() as connection, connection.cursor() as c:
@@ -697,7 +697,7 @@ def paper(stores):
 
 
 def paper_request(preview, **changes):
-    from market_intelligence.gameplan import SaveRequest
+    from market_intelligence.domain.plans import SaveRequest
     from uuid import uuid4
     return SaveRequest(
         preview_id=preview["preview_id"],
@@ -707,7 +707,7 @@ def paper_request(preview, **changes):
 
 
 def test_gameplan_real_forecast_split_ids_latest_all_filters_and_pagination(paper):
-    from market_intelligence.gameplan import PreviewRequest
+    from market_intelligence.domain.plans import PreviewRequest
     _, store = paper
     first = store.preview(PreviewRequest(team="Plan Away", limit=10), "paper@example.com")
     assert first["pagination"]["total_contests"] == 27
@@ -744,12 +744,12 @@ def test_gameplan_real_forecast_split_ids_latest_all_filters_and_pagination(pape
 def test_gameplan_save_freeze_ownership_versions_idempotency_concurrency_and_immutability(paper, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from fastapi import HTTPException
-    from market_intelligence.gameplan import PreviewRequest
+    from market_intelligence.domain.plans import PreviewRequest
     database, store = paper
     preview = store.preview(PreviewRequest(team="Plan Away", limit=1), "paper@example.com")
     request = paper_request(preview)
     # Save MUST use persisted forecasts, never fit again or trust client predictions.
-    monkeypatch.setattr("market_intelligence.gameplan.build_projection", lambda *a, **k: (_ for _ in ()).throw(AssertionError("refit")))
+    monkeypatch.setattr("market_intelligence.domain.plans.build_projection", lambda *a, **k: (_ for _ in ()).throw(AssertionError("refit")))
     with ThreadPoolExecutor(max_workers=2) as pool:
         plans = list(pool.map(lambda _: store.save(request, "paper@example.com"), range(2)))
     assert plans[0]["plan_id"] == plans[1]["plan_id"]
@@ -791,7 +791,7 @@ def test_gameplan_save_freeze_ownership_versions_idempotency_concurrency_and_imm
 
 def test_gameplan_comparison_snapshot_is_frozen_and_cannot_change_settlement(paper):
     from fastapi import HTTPException
-    from market_intelligence.gameplan import PreviewRequest
+    from market_intelligence.domain.plans import PreviewRequest
 
     _, store = paper
     owner = "snapshot-test@example.com"
@@ -828,7 +828,7 @@ def test_gameplan_comparison_snapshot_is_frozen_and_cannot_change_settlement(pap
 
 def test_gameplan_pg8000_and_authenticated_api_use_real_store(paper):
     import pg8000.dbapi
-    from market_intelligence.gameplan import GameplanRepository
+    from market_intelligence.domain.plans import GameplanRepository
     from test_gameplan import client
     database, _ = paper
     parsed = urlsplit(database.url)
@@ -920,9 +920,261 @@ def test_subscriber_real_store_preview_save_results_and_owner_isolation(paper):
     assert client.get("/api/v1/gameday/games", headers=headers).status_code == 403
 
 
+def test_split_services_share_sql_plans_without_sharing_repository_instances(paper):
+    from contextlib import ExitStack
+    from dataclasses import replace
+    from uuid import uuid4
+
+    from fastapi.testclient import TestClient
+
+    from market_intelligence.api import create_app
+    from test_api import make_settings
+
+    database, _ = paper
+    settings = replace(make_settings(), database_url=database.url)
+
+    class Accounts:
+        active = True
+
+        def login(self, principal):
+            return {"subscriber_id": principal.subject} if self.active else None
+
+    accounts = Accounts()
+
+    def app(profile):
+        return create_app(
+            service=profile, settings=settings, subscriber_repository=accounts,
+            token_verifier=lambda token, audience: {
+                "sub": token, "email": "subscriber@example.com", "email_verified": True,
+                "exp": int(datetime.now(UTC).timestamp()) + 3600,
+            },
+        )
+
+    with ExitStack() as stack:
+        gametime, gameplan, gamehut = [
+            stack.enter_context(TestClient(app(profile)))
+            for profile in ("gametime", "gameplan", "gamehut")
+        ]
+        for client in (gametime, gameplan, gamehut):
+            assert client.get("/ready").status_code == 200
+        one = {"Authorization": "Bearer split-one"}
+        two = {"Authorization": "Bearer split-two"}
+        prefix = "/api/v1/subscribers/gameplan"
+        games = gametime.get("/api/v1/subscribers/gameday/games", headers=one)
+        assert games.status_code == 200 and games.json()["items"]
+        preview = gameplan.post(
+            prefix + "/preview", headers=one, json={"team": "Plan Away", "limit": 1},
+        )
+        assert preview.status_code == 200 and preview.json()["rows"]
+        body = {
+            "preview_id": preview.json()["preview_id"],
+            "row_keys": [row["key"] for row in preview.json()["rows"] if row["model_pick"]],
+            "name": "Split SQL plan", "idempotency_key": str(uuid4()),
+        }
+        assert gameplan.post(prefix + "/plans", headers=two, json=body).status_code == 404
+        saved = gameplan.post(prefix + "/plans", headers=one, json=body)
+        assert saved.status_code == 201, saved.text
+        plan_id = saved.json()["plan_id"]
+        assert gameplan.post(prefix + "/plans", headers=one, json=body).json()["plan_id"] == plan_id
+        listed = gamehut.get(prefix + "/plans", headers=one)
+        assert any(plan["plan_id"] == plan_id for plan in listed.json()["items"])
+        assert gamehut.get(prefix + "/plans", headers=two).json()["items"] == []
+        for suffix in ("", "/results"):
+            path = prefix + f"/plans/{plan_id}" + suffix
+            result = gamehut.get(path, headers=one)
+            assert result.status_code == 200
+            assert result.json()["created_by"] == "subscriber:split-one"
+            assert gamehut.get(path, headers=two).status_code == 404
+        assert gameplan.app.state.database is not gamehut.app.state.database
+        assert gameplan.app.state.gameplan_repository is not gamehut.app.state.gameplan_repository
+        accounts.active = False
+        assert gametime.get("/api/v1/subscribers/gameday/games", headers=one).status_code == 403
+        assert gameplan.post(prefix + "/preview", headers=one, json={}).status_code == 403
+        assert gamehut.get(prefix + "/plans", headers=one).status_code == 403
+
+
+def test_playerintel_migration_ingestion_approval_publication_and_retry(stores):
+    from dataclasses import replace
+    from uuid import uuid4
+
+    from fastapi.testclient import TestClient
+
+    from market_intelligence.api import create_app
+    from market_intelligence.services.playerintel.repository import PlayerintelRepository
+    from market_intelligence.services.playerintel.ingestion import ingest_feed
+    from market_intelligence.shared.public_sources import FeedItem
+    from test_api import make_settings
+    from test_injury_extraction import REPORT, sample_signal
+    from test_playerintel import model
+
+    database, _, _ = stores
+    migration = (ROOT / "Sql/market_intel/011_playerintel.sql").read_text()
+    with database.connection() as connection, connection.cursor() as cursor:
+        cursor.execute(migration)
+        cursor.execute(migration)
+        cursor.execute("SELECT count(*) FROM market_intel.injury_signals")
+        original_count = cursor.fetchone()[0]
+    store = PlayerintelRepository(database)
+    url = f"https://collegefootballnews.com/fixture-{uuid4()}"
+    items = [FeedItem(url, "Synthetic fixture report", REPORT)]
+    client = model([sample_signal(confidence="low")])
+    first = ingest_feed(store, client=client, model_name="fixture", fetcher=lambda _: items)
+    assert first["processed"] == first["signals"] == 1
+    assert ingest_feed(store, client=client, model_name="fixture", fetcher=lambda _: items)["skipped"] == 1
+    assert client.models.generate_content.call_count == 1
+    rows = store.list_injuries(player="Alex", team="Harvard", status="questionable", limit=100, offset=0)
+    own = next(row for row in rows if row["source_url"] == url)
+    assert own["approval"] == "automatic" and "low_confidence" in own["warnings"]
+    assert own["evidence_quote"] in REPORT and own["approval_policy"] == "cfb-feed-auto-v1"
+    assert "reviewed_by" not in own and "extracted_text" not in own
+
+    # Conflicting approved reports are labeled; rejected reports do not conflict.
+    second_url = url + "-other"
+    other = model([sample_signal(status_normalized="out")])
+    assert ingest_feed(store, client=other, model_name="fixture", fetcher=lambda _: [
+        FeedItem(second_url, "Other synthetic fixture", REPORT),
+    ])["processed"] == 1
+    rows = store.list_injuries(player="Alex", team="Harvard", status=None, limit=100, offset=0)
+    assert all(row["conflict"] for row in rows if row["source_url"] in (url, second_url))
+    with database.connection() as connection, connection.cursor() as cursor:
+        cursor.execute("""UPDATE market_intel.playerintel_signals SET review_status='rejected'
+                          WHERE article_id=(SELECT article_id FROM market_intel.playerintel_articles
+                                            WHERE source_url=%s)""", (second_url,))
+        connection.commit()
+    rows = store.list_injuries(player="Alex", team="Harvard", status=None, limit=100, offset=0)
+    assert not next(row for row in rows if row["source_url"] == url)["conflict"]
+    assert not any(row["source_url"] == second_url for row in rows)
+
+    # Failure retries and stale-claim fencing; no long DB transaction around model calls.
+    lease_url = url + "-lease"
+    first_claim = store.claim(url=lease_url, title="Lease fixture", digest="a" * 64)
+    assert first_claim is not None
+    assert store.claim(url=lease_url, title="Lease fixture", digest="a" * 64) is None
+    store.fail(*first_claim, "fixture_failure")
+    second_claim = store.claim(url=lease_url, title="Lease fixture", digest="a" * 64)
+    assert second_claim and second_claim != first_claim
+    with pytest.raises(RuntimeError, match="superseded"):
+        store.complete(*first_claim, [])
+    store.complete(*second_claim, [])
+    assert store.claim(url=lease_url, title="Lease fixture", digest="a" * 64) is None
+    refreshed = store.claim(url=lease_url, title="Updated fixture", digest="b" * 64)
+    assert refreshed is not None
+    store.complete(*refreshed, [])
+
+    with TestClient(create_app(
+        service="playerintel", settings=replace(make_settings(), database_url=database.url),
+    )) as api:
+        assert api.get("/ready").status_code == 200
+        response = api.get("/api/v1/playerintel/injuries?player=Alex&team=Harvard")
+        assert response.status_code == 200
+        assert any(row["source_url"] == url for row in response.json()["items"])
+    with database.connection() as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM market_intel.injury_signals")
+        assert cursor.fetchone()[0] == original_count
+
+    # Cloud SQL's pg8000 cursor is not a context manager, unlike psycopg2.
+    import pg8000.dbapi
+    from market_intelligence.shared.injury_extraction import InjurySignalDraft
+
+    parsed = urlsplit(database.url)
+
+    class Pg8000Database:
+        @contextmanager
+        def connection(self):
+            connection = pg8000.dbapi.connect(
+                host=parsed.hostname, port=parsed.port,
+                user=unquote(parsed.username), password=unquote(parsed.password),
+                database=parsed.path.lstrip("/"),
+            )
+            try:
+                yield connection
+            finally:
+                connection.close()
+
+    cloud_driver_store = PlayerintelRepository(Pg8000Database())
+    driver_claim = cloud_driver_store.claim(url=url + "-pg8000", title="Driver fixture", digest="c" * 64)
+    assert driver_claim is not None
+    cloud_driver_store.complete(*driver_claim, [InjurySignalDraft.from_mapping(sample_signal(), REPORT)])
+    driver_rows = cloud_driver_store.list_injuries(player="Alex", team="Harvard", status=None, limit=100, offset=0)
+    assert any(row["source_url"] == url + "-pg8000" for row in driver_rows)
+    failed_claim = cloud_driver_store.claim(url=url + "-pg8000-failed", title="Failure fixture", digest="d" * 64)
+    cloud_driver_store.fail(*failed_claim, "fixture_failure")
+    assert cloud_driver_store.claim(url=url + "-pg8000-failed", title="Retry fixture", digest="d" * 64)
+
+
+def test_askmike_registry_current_evidence_budget_and_sync_lock(stores):
+    from concurrent.futures import ThreadPoolExecutor
+    from uuid import uuid4
+
+    import pg8000.dbapi
+    from market_intelligence.services.playerintel.repository import PlayerintelRepository
+    from market_intelligence.services.playerintel.rag_repository import PlayerintelRagRepository
+    from market_intelligence.shared.injury_extraction import InjurySignalDraft
+    from test_injury_extraction import REPORT, sample_signal
+
+    database, _, _ = stores
+    with database.connection() as connection, connection.cursor() as cursor:
+        for name in ("011_playerintel.sql", "012_playerintel_rag.sql", "012_playerintel_rag.sql"):
+            cursor.execute((ROOT / "Sql/market_intel" / name).read_text())
+        connection.commit()
+    parsed = urlsplit(database.url)
+
+    class Pg8000Database:
+        @contextmanager
+        def connection(self):
+            connection = pg8000.dbapi.connect(
+                host=parsed.hostname, port=parsed.port,
+                user=unquote(parsed.username), password=unquote(parsed.password),
+                database=parsed.path.lstrip("/"),
+            )
+            try:
+                yield connection
+            finally:
+                connection.close()
+
+    for driver in (database, Pg8000Database()):
+        corpus = f"projects/test/locations/test/ragCorpora/{uuid4()}"
+        registry, articles = PlayerintelRagRepository(driver), PlayerintelRepository(driver)
+        url = f"https://collegefootballnews.com/askmike-{uuid4()}"
+        claim = articles.claim(url=url, title="askMike fixture", digest="a" * 64)
+        articles.complete(*claim, [InjurySignalDraft.from_mapping(sample_signal(), REPORT)])
+        item = next(row for row in registry.pending(corpus, 100) if row["source_url"] == url)
+        signal_id = str(item["signal_id"])
+        uri = f"gs://bucket/market-intel/playerintel/{signal_id}/v1/hash.txt"
+        registry.stage(signal_id, corpus, uri)
+        registry.stage(signal_id, corpus, uri)
+        registry.indexed(signal_id, uri, f"{corpus}/ragFiles/file")
+        # Exact normalized team, recent observation, compatible game date and current publication.
+        eligible = registry.game_evidence(corpus, item["team_name"], "Other U", item["affected_game_date"])
+        assert any(str(row["signal_id"]) == signal_id for row in eligible)
+        assert registry.game_evidence(corpus, "Unrelated U", "Other U", item["affected_game_date"]) == []
+        assert registry.game_evidence(corpus + "-wrong", item["team_name"], "Other U", item["affected_game_date"]) == []
+        assert registry.game_evidence(corpus, item["team_name"], "Other U", datetime(2000, 1, 1).date()) == []
+        with database.connection() as connection, connection.cursor() as cursor:
+            cursor.execute("UPDATE market_intel.playerintel_signals SET review_status='rejected' WHERE signal_id=%s", (signal_id,))
+            connection.commit()
+        assert registry.game_evidence(corpus, item["team_name"], "Other U", item["affected_game_date"]) == []
+        assert any(str(row["signal_id"]) == signal_id for row in registry.obsolete(corpus, 100))
+        registry.forget(signal_id)
+        with registry.sync_lock():
+            with pytest.raises(RuntimeError, match="already running"):
+                with PlayerintelRagRepository(database).sync_lock():
+                    pass
+        with registry.sync_lock():
+            pass
+        key = f"subscriber:{uuid4()}"
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            allowed = list(executor.map(lambda _, registry=registry, key=key: registry.consume_budget(key), range(24)))
+        assert sum(allowed) == 20
+        with database.connection() as connection, connection.cursor() as cursor:
+            cursor.execute("UPDATE market_intel.askmike_usage SET window_start=now()-interval '2 hours' WHERE subscriber_key=%s", (key,))
+            connection.commit()
+        assert registry.consume_budget(key) is True
+
+
 def test_gameplan_no_wager_expiry_unknown_selection_and_explicit_limits(paper):
     from fastapi import HTTPException
-    from market_intelligence.gameplan import PreviewRequest
+    from market_intelligence.domain.plans import PreviewRequest
     from uuid import uuid4
     database, store = paper
     with database.connection() as connection, connection.cursor() as c:
@@ -969,7 +1221,7 @@ def test_gameplan_no_wager_expiry_unknown_selection_and_explicit_limits(paper):
     assert error.value.status_code == 413 and "2000" in error.value.detail
 def test_gameplan_revalidation_changed_quote_grouping_and_snapshot_confirmation(paper):
     from fastapi import HTTPException
-    from market_intelligence.gameplan import PreviewRequest
+    from market_intelligence.domain.plans import PreviewRequest
     database, store = paper
     preview = store.preview(PreviewRequest(team="Plan Away", limit=1, snapshot_mode="all"), "paper@example.com")
     with pytest.raises(HTTPException) as error:
@@ -999,7 +1251,7 @@ def test_gameplan_revalidation_changed_quote_grouping_and_snapshot_confirmation(
 
 def test_gameplan_real_clock_kickoff_and_frozen_result_revision(paper, monkeypatch):
     from fastapi import HTTPException
-    from market_intelligence.gameplan import PreviewRequest, SaveRequest
+    from market_intelligence.domain.plans import PreviewRequest, SaveRequest
     from uuid import uuid4
     database, store = paper
     with database.connection() as connection, connection.cursor() as c:
@@ -1036,7 +1288,7 @@ def test_gameplan_real_clock_kickoff_and_frozen_result_revision(paper, monkeypat
         connection.commit()
     # Retry a successful submission after kickoff returns its original immutable plan.
     assert store.save(request, "paper@example.com")["plan_id"] == plan["plan_id"]
-    monkeypatch.setattr("market_intelligence.gameplan.build_projection", lambda *a, **k: (_ for _ in ()).throw(AssertionError("refit")))
+    monkeypatch.setattr("market_intelligence.domain.plans.build_projection", lambda *a, **k: (_ for _ in ()).throw(AssertionError("refit")))
     results = store.detail(plan["plan_id"], "paper@example.com", results=True)
     manual_results = store.detail(manual_plan["plan_id"], "paper@example.com", results=True)
     for selected in manual_results["payload"]["rows"]:
@@ -1093,7 +1345,7 @@ def test_gameplan_real_clock_kickoff_and_frozen_result_revision(paper, monkeypat
 
 
 def test_gameplan_runtime_grants_need_no_source_write_permissions(paper):
-    from market_intelligence.gameplan import GameplanRepository, PreviewRequest
+    from market_intelligence.domain.plans import GameplanRepository, PreviewRequest
     database, _ = paper
     with database.connection() as connection, connection.cursor() as c:
         c.execute("""
@@ -1140,7 +1392,7 @@ def test_gameplan_runtime_grants_need_no_source_write_permissions(paper):
 
 def test_weekly_postgres_settles_multiple_units_for_win_loss_and_push(paper):
     from uuid import uuid4, UUID
-    from market_intelligence.game_replay import net_profit
+    from market_intelligence.domain.game_replay import net_profit
 
     database, _ = paper
     owner = "weekly-settlements@example.com"
@@ -1206,8 +1458,8 @@ def test_weekly_concurrent_reservations_cannot_resize_frozen_approval(paper, mon
     from threading import Barrier
     from uuid import UUID
     from fastapi import HTTPException
-    from market_intelligence import betting_agent as agent
-    from market_intelligence.gameplan import PreviewRequest
+    from market_intelligence.services.core import betting_agent as agent
+    from market_intelligence.domain.plans import PreviewRequest
 
     database, gameplan = paper
     owner = "weekly-concurrent@example.com"
@@ -1300,7 +1552,7 @@ def test_weekly_agent_atomic_manual_approval_rolling_reservation_and_settlement(
 
     from fastapi import HTTPException
 
-    from market_intelligence.gameplan import PreviewRequest
+    from market_intelligence.domain.plans import PreviewRequest
 
     database, gameplan = paper
     owner = "weekly-agent@example.com"
@@ -1402,7 +1654,7 @@ def test_weekly_agent_atomic_manual_approval_rolling_reservation_and_settlement(
     settled = repository.results(portfolio_id, owner)
     assert settled["pending_count"] == 0
     assert settled["bets"][0]["outcome"] == "win"
-    from market_intelligence.game_replay import net_profit
+    from market_intelligence.domain.game_replay import net_profit
     assert Decimal(settled["settled_net"]) == net_profit(settled["bets"][0]["american_odds"], "win") * 3
     assert settled["bets"][0]["score_provenance"]["mapping_status"] in {"exact", "reconciled"}
     with database.connection() as connection, connection.cursor() as cursor:

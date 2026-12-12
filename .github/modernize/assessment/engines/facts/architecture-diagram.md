@@ -247,7 +247,7 @@ flowchart LR
 
 - [Market Intelligence MVP](../../../../../market-intelligence/README.md)
 - [Cloud Run deployment](../../../../../market-intelligence/scripts/deploy.sh)
-- [Processing service](../../../../../market-intelligence/src/market_intelligence/processor.py)
+- [Processing service](../../../../../market-intelligence/src/market_intelligence/services/core/processor.py)
 - [Task adapter](../../../../../market-intelligence/src/market_intelligence/task_queue.py)
 - [Monitoring repository](../../../../../market-intelligence/src/market_intelligence/pipeline_observability.py)
 - [Ingestion deployment and scheduling](../../../../../odds-pipeline/deploy/README.md)

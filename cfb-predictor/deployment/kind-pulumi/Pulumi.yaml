@@ -1,0 +1,6 @@
+name: bettor-kind-fixtures
+description: Isolated fixture-only kind workloads for CFB Predictor and Market Intelligence
+runtime:
+  name: python
+  options:
+    toolchain: uv

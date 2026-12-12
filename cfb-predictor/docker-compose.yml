@@ -44,6 +44,8 @@ services:
       - ETL_URL=http://etl-worker:8001
       - REGRESSION_URL=http://regression-service:8002
       - GCS_BUCKET=${GCS_BUCKET:-}   # empty = save locked plans in the plans_data volume
+      - PLAYERINTEL_API_URL=${PLAYERINTEL_API_URL:-}
+      - SUBSCRIBER_SERVICE_AUTH=${SUBSCRIBER_SERVICE_AUTH:-false}
     volumes:
       - plans_data:/app/plans
       - cfb_data:/app/data:ro       # reads data_version.json and snapshots complete_df.csv
