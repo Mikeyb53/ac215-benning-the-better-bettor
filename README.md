@@ -170,6 +170,10 @@ flowchart LR
 - **GKE.** `pulumi up` with the same images, only while the repository variable `GKE_ENABLED` is `true`, so a merge never recreates a cluster that was destroyed to save money. **Run workflow** deploys to either target by hand.
 - **No stored keys.** GitHub gives each run a short-lived token, which Google exchanges for the `bettor-deployer` service account through Workload Identity Federation. Only workflows in our two repositories (the team repository and its fork) are trusted.
 
+**Deploying to Kubernetes on a merge (December 12, 2026).** With the cluster up and `GKE_ENABLED` set to `true`, merging [PR 53](https://github.com/leewaylee365/ac215-benning-the-better-bettor/pull/53) started [deploy run 26](https://github.com/leewaylee365/ac215-benning-the-better-bettor/actions/runs/49004009458). Every test job passed. The run deployed the market-intelligence services and the app to Cloud Run, then ran `pulumi up` to roll the commit's images out to the GKE cluster, in 20 minutes overall. Afterwards the cluster was destroyed and `GKE_ENABLED` set back to `false`.
+
+![Deploy run 26 after merging PR 53: scope, the test jobs, both Cloud Run deployments and deploy to GKE all succeeded, in 20 minutes 18 seconds](cfb-predictor/docs/milestone5/scaling/completed_gke_tests.png)
+
 ## 6. Automated Retraining
 
 [.github/workflows/cfb-predictor-retrain.yml](.github/workflows/cfb-predictor-retrain.yml) retrains the points model and the betting calibration every Tuesday from September through January, after the weekend's games, and on demand.
