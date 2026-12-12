@@ -135,6 +135,7 @@ jobs:
         env:
           PROJECT_ID: ac215-l3d-labs
           REGION: us-east1
+          DEPLOYER_SA: ${{ vars.AC215_DEPLOYER_SA }}
           AR_REPO: ${{ vars.AC215_AR_REPO }}
           RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           RELEASE_SHA: ${{ github.sha }}
