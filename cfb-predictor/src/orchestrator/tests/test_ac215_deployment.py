@@ -53,7 +53,8 @@ elif name == "gcloud":
             if arg.startswith("--remove-tags="):
                 state["services"][service].pop("tag", None)
     elif args[:2] == ["auth", "print-identity-token"]:
-        if "--impersonate-service-account=" + os.environ["DEPLOYER_SA"] not in args:
+        if (os.environ.get("CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE") != os.environ["FEDERATED_CREDENTIALS_FILE"]
+                or "--impersonate-service-account=" + os.environ["DEPLOYER_SA"] not in args):
             print("Invalid account type for --audiences. Requires valid service account.", file=sys.stderr)
             status = 1
         elif os.environ.get("FAIL_TOKEN") == "true":
@@ -85,6 +86,8 @@ class Ac215DeploymentTests(unittest.TestCase):
                 "REGION": "us-east1",
                 "AR_REPO": "market-intel",
                 "DEPLOYER_SA": "deployer@ac215-l3d-labs.iam.gserviceaccount.com",
+                "FEDERATED_CREDENTIALS_FILE": str(root / "direct-wif.json"),
+                "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE": str(root / "impersonated-wif.json"),
                 "RELEASE_ID": "123-1",
                 "RELEASE_SHA": SHA,
                 **overrides,
@@ -121,6 +124,7 @@ class Ac215DeploymentTests(unittest.TestCase):
         self.assertEqual(len(tokens), 3)
         for call in tokens:
             self.assertIn("--impersonate-service-account=deployer@ac215-l3d-labs.iam.gserviceaccount.com", call)
+            self.assertIn("--include-email", call)
             self.assertIn("--audiences=https://service.example", call)
         private_checks = [c for c in state["calls"] if c[0] == "curl" and "-H" in c]
         self.assertEqual(len(private_checks), 3)
@@ -139,6 +143,11 @@ class Ac215DeploymentTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(state["calls"], [])
 
+    def test_refuses_missing_federated_credentials_before_cloud_operations(self):
+        result, state = self.run_release(FEDERATED_CREDENTIALS_FILE="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state["calls"], [])
+
     def test_refuses_wrong_project_before_cloud_operations(self):
         result, state = self.run_release(PROJECT_ID="bettor-project")
         self.assertNotEqual(result.returncode, 0)
@@ -148,8 +157,14 @@ class Ac215DeploymentTests(unittest.TestCase):
 class DeploymentScopeTests(unittest.TestCase):
     def test_ac215_release_passes_its_own_deployer_identity(self):
         workflow = (SCRIPT.parents[2] / ".github" / "workflows" / "cfb-predictor-deploy.yml").read_text()
+        direct_auth = workflow.split("      - id: ac215-federated-auth\n", 1)[1].split(
+            "      - name: Deploy existing services\n", 1)[0]
+        self.assertIn("          workload_identity_provider: ${{ vars.AC215_WIF_PROVIDER }}\n", direct_auth)
+        self.assertIn("          export_environment_variables: false\n", direct_auth)
+        self.assertNotIn("service_account:", direct_auth)
         step = workflow.split("      - name: Deploy existing services\n", 1)[1].split("\n  gke:", 1)[0]
         self.assertIn("          DEPLOYER_SA: ${{ vars.AC215_DEPLOYER_SA }}\n", step)
+        self.assertIn("          FEDERATED_CREDENTIALS_FILE: ${{ steps.ac215-federated-auth.outputs.credentials_file_path }}\n", step)
 
     def select(self, event, target="", changed="", ref="refs/heads/main", before="b" * 40):
         workflow = (SCRIPT.parents[2] / ".github" / "workflows" / "cfb-predictor-deploy.yml").read_text()
