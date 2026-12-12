@@ -100,6 +100,47 @@ The load test, [loadtest/locustfile.py](cfb-predictor/loadtest/locustfile.py), s
 
 **What the first run taught us.** The autoscaler worked: CPU passed 60% within a minute and a second pod started. But a busy orchestrator answers `/health` slowly while it runs simulations, and Kubernetes allows one second by default. After three missed liveness checks it restarted the pod, and nginx returned 502s while the pod came back. Raising the probes' timeout to 5 seconds ([PR 40](https://github.com/leewaylee365/ac215-benning-the-better-bettor/pull/40)) fixed it. The second run, at 2.5 times the load, had no failures or restarts. The orchestrator settled at 3 of its 5 allowed pods, because at that load 3 pods kept CPU near the 60% target. The extra pods were removed a few minutes after the test stopped.
 
+### Logs from a fresh cluster (December 12, 2026)
+
+We recreated the cluster from `main` and repeated both kinds of scaling, saving the raw output in [docs/milestone5/scaling/](cfb-predictor/docs/milestone5/scaling/).
+
+**Manual scaling** ([manual_scaling.log](cfb-predictor/docs/milestone5/scaling/manual_scaling.log)). Changing the replica count by hand, from a shell in the cluster (`bash scripts/gke_shell.sh`):
+
+```text
+$ kubectl scale deployment/orchestrator --replicas=3
+deployment.apps/orchestrator scaled
+$ kubectl rollout status deployment/orchestrator --timeout=300s
+deployment "orchestrator" successfully rolled out
+$ kubectl get pods -l app=orchestrator
+NAME                            READY   STATUS    RESTARTS   AGE
+orchestrator-587c8c9dd9-2c6jr   2/2     Running   0          12m
+orchestrator-587c8c9dd9-kw874   2/2     Running   0          3m26s
+orchestrator-587c8c9dd9-xt2l6   2/2     Running   0          23s
+$ kubectl scale deployment/orchestrator --replicas=1
+deployment.apps/orchestrator scaled
+$ kubectl get deployment orchestrator
+NAME           READY   UP-TO-DATE   AVAILABLE   AGE
+orchestrator   1/1     1            1           13m
+```
+
+The autoscaler stays in charge afterwards: within its limits (1–5 pods) it moves the count back to whatever CPU calls for.
+
+**Autoscaling under load** ([hpa_watch.log](cfb-predictor/docs/milestone5/scaling/hpa_watch.log), `kubectl get hpa` and the orchestrator's pods every 15 seconds; [locust.log](cfb-predictor/docs/milestone5/scaling/locust.log)). Locust ran 250 users, started 10 a second, for 6 minutes from 14:50 UTC. It made 37,152 requests with **no failures**:
+
+```text
+== 14:49:42 UTC   (before the load)
+orchestrator   Deployment/orchestrator   cpu: 0%/60%    1   5   1
+== 14:50:47 UTC   (load running: CPU passes the 60% target, a second pod starts)
+orchestrator   Deployment/orchestrator   cpu: 80%/60%   1   5   2
+orchestrator-587c8c9dd9-2c6jr   2/2   Running   0     19m
+orchestrator-587c8c9dd9-r5q95   1/2   Running   0     15s
+== 14:57:25 UTC   (load stopped at 14:56: back to one pod)
+orchestrator   Deployment/orchestrator   cpu: 1%/60%    1   5   1
+orchestrator-587c8c9dd9-r5q95   2/2   Terminating   0     6m54s
+```
+
+This time two pods held CPU just under the 60% target (about 58%), so the autoscaler stopped at 2. Locust ran on a laptop and reached about 103 requests/s, against 159 on December 7, when 3 pods were needed.
+
 How to repeat the demonstration is in [gke_deployment.md](cfb-predictor/docs/gke_deployment.md#scaling-demo).
 
 ## 5. Continuous Deployment

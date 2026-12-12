@@ -1,0 +1,33 @@
+
+$ kubectl get hpa orchestrator
+NAME           REFERENCE                 TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+orchestrator   Deployment/orchestrator   cpu: 27%/60%   1         5         2          9m5s
+
+$ kubectl get deployment orchestrator
+NAME           READY   UP-TO-DATE   AVAILABLE   AGE
+orchestrator   2/2     2            2           12m
+
+$ kubectl scale deployment/orchestrator --replicas=3
+deployment.apps/orchestrator scaled
+
+$ kubectl rollout status deployment/orchestrator --timeout=300s
+Waiting for deployment "orchestrator" rollout to finish: 2 out of 3 new replicas have been updated...
+Waiting for deployment "orchestrator" rollout to finish: 2 of 3 updated replicas are available...
+deployment "orchestrator" successfully rolled out
+
+$ kubectl get pods -l app=orchestrator
+NAME                            READY   STATUS    RESTARTS   AGE
+orchestrator-587c8c9dd9-2c6jr   2/2     Running   0          12m
+orchestrator-587c8c9dd9-kw874   2/2     Running   0          3m26s
+orchestrator-587c8c9dd9-xt2l6   2/2     Running   0          23s
+
+$ kubectl scale deployment/orchestrator --replicas=1
+deployment.apps/orchestrator scaled
+
+$ kubectl get pods -l app=orchestrator
+NAME                            READY   STATUS    RESTARTS   AGE
+orchestrator-587c8c9dd9-2c6jr   2/2     Running   0          13m
+
+$ kubectl get deployment orchestrator
+NAME           READY   UP-TO-DATE   AVAILABLE   AGE
+orchestrator   1/1     1            1           13m
