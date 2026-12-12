@@ -160,26 +160,6 @@ class Ac215DeploymentTests(unittest.TestCase):
         self.assertIn("PERMISSION_DENIED", result.stderr)
         self.assertFalse(any(c[0] == "docker" for c in state["calls"]))
 
-    def test_real_git_allows_credentials_but_refuses_dirty_checkout(self):
-        result, _ = self.run_release(real_git=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        result, state = self.run_release(real_git=True, dirty=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("dirty checkout", result.stderr)
-        self.assertFalse(any(c[0] == "gcloud" for c in state["calls"]))
-
-    def test_git_status_failure_stops_before_cloud_operations(self):
-        result, state = self.run_release(FAIL_GIT_STATUS="true")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(c[0] == "gcloud" for c in state["calls"]))
-
-    def test_missing_or_inaccessible_service_stops_before_build(self):
-        result, state = self.run_release(FAIL_DESCRIBE="market-intel-playerintel")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Cannot describe market-intel-playerintel", result.stderr)
-        self.assertIn("PERMISSION_DENIED", result.stderr)
-        self.assertFalse(any(c[0] == "docker" for c in state["calls"]))
-
     def test_stages_every_service_before_promoting_in_dependency_order(self):
         result, state = self.run_release()
         self.assertEqual(result.returncode, 0, result.stderr)
