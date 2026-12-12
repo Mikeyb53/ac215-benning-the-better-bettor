@@ -2,14 +2,14 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, call
 
 from fastapi.testclient import TestClient
 import pytest
 
 from market_intelligence.api import create_app
 from market_intelligence.services.playerintel.policy import FEED_URL, MAX_ITEMS, source_url, warnings_for
-from market_intelligence.services.playerintel.ingestion import ingest_feed, main
+from market_intelligence.services.playerintel.ingestion import ingest_feed, ingestion_lock, main
 from market_intelligence.shared.public_sources import FeedItem, PublicSourceError
 from test_api import make_settings
 from test_injury_extraction import REPORT, sample_signal
@@ -187,3 +187,35 @@ def test_cli_permission_confirmation_precedes_any_cloud_call(monkeypatch):
     with pytest.raises(SystemExit) as error:
         main()
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize("fail_inside", [False, True])
+def test_ingestion_lock_releases_on_success_or_error(fail_inside):
+    database = MagicMock()
+    connection = database.connection.return_value.__enter__.return_value
+    cursor = connection.cursor.return_value
+    cursor.fetchone.return_value = (True,)
+    try:
+        with ingestion_lock(database):
+            if fail_inside:
+                raise ValueError("processing failed")
+    except ValueError:
+        assert fail_inside
+    assert cursor.execute.call_args_list == [
+        call("SELECT pg_try_advisory_lock(215013)"),
+        call("SELECT pg_advisory_unlock(215013)"),
+    ]
+    assert connection.rollback.call_count == 2
+    database.connection.return_value.__exit__.assert_called_once()
+
+
+def test_ingestion_lock_rejects_overlap_without_unlocking():
+    database = MagicMock()
+    connection = database.connection.return_value.__enter__.return_value
+    cursor = connection.cursor.return_value
+    cursor.fetchone.return_value = (False,)
+    with pytest.raises(RuntimeError, match="already running"):
+        with ingestion_lock(database):
+            pytest.fail("overlapping ingestion must not start")
+    cursor.execute.assert_called_once_with("SELECT pg_try_advisory_lock(215013)")
+    database.connection.return_value.__exit__.assert_called_once()
