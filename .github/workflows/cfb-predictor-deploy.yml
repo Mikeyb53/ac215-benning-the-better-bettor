@@ -131,11 +131,17 @@ jobs:
           workload_identity_provider: ${{ vars.AC215_WIF_PROVIDER }}
           service_account: ${{ vars.AC215_DEPLOYER_SA }}
       - uses: google-github-actions/setup-gcloud@v2
+      - id: ac215-federated-auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.AC215_WIF_PROVIDER }}
+          export_environment_variables: false
       - name: Deploy existing services
         env:
           PROJECT_ID: ac215-l3d-labs
           REGION: us-east1
           DEPLOYER_SA: ${{ vars.AC215_DEPLOYER_SA }}
+          FEDERATED_CREDENTIALS_FILE: ${{ steps.ac215-federated-auth.outputs.credentials_file_path }}
           AR_REPO: ${{ vars.AC215_AR_REPO }}
           RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           RELEASE_SHA: ${{ github.sha }}

@@ -7,6 +7,7 @@ set -euo pipefail
 }
 : "${AR_REPO:?Set AC215_AR_REPO to the existing Artifact Registry repository}"
 : "${DEPLOYER_SA:?Set AC215_DEPLOYER_SA to the deployer service account}"
+: "${FEDERATED_CREDENTIALS_FILE:?Set the direct WIF credentials file for health checks}"
 : "${RELEASE_ID:?Set a unique release ID}"
 : "${RELEASE_SHA:?Set the full release commit SHA}"
 [[ "$RELEASE_ID" =~ ^[0-9]+-[0-9]+$ && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
@@ -75,7 +76,8 @@ for i in "${!services[@]}"; do
   elif [[ "$service" == bettor-orchestrator ]]; then
     curl -fsS --retry 3 --max-time 30 "${stage_url}/health" > /dev/null
   else
-    token="$(gcloud auth print-identity-token --impersonate-service-account="$DEPLOYER_SA" \
+    token="$(CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE="$FEDERATED_CREDENTIALS_FILE" \
+      gcloud auth print-identity-token --impersonate-service-account="$DEPLOYER_SA" --include-email \
       --audiences="${service_url[$i]}")"
     curl -fsS --retry 3 --max-time 30 -H "Authorization: Bearer $token" "${stage_url}/health" > /dev/null
     unset token
