@@ -19,7 +19,7 @@ OPEN = {("get", "/health"), ("get", "/status"), ("get", "/team-colors"),
         ("post", "/allocate"), ("get", "/performance")}
 # Market-intelligence tools: signed in with Google (passed through), not the access code
 SUBSCRIBER = {("get", "/subscriber/config"), ("get", "/subscriber/me"), ("post", "/subscriber/signup"),
-              ("post", "/subscriber/askmike"),
+              ("post", "/subscriber/askmike"), ("post", "/subscriber/coach-analysis"),
               ("get", "/subscriber/gameday/games"), ("get", "/subscriber/gameday/games/{game_id}"),
               ("get", "/subscriber/gameday/games/{game_id}/odds-history"),
               ("post", "/subscriber/gameplan/preview"), ("get", "/subscriber/gameplan/plans"),
