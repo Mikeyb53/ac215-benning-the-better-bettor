@@ -139,6 +139,16 @@ orchestrator   Deployment/orchestrator   cpu: 1%/60%    1   5   1
 orchestrator-587c8c9dd9-r5q95   2/2   Terminating   0     6m54s
 ```
 
+The Google Cloud console shows the same thing (times in EST, so 9:50 AM is 14:50 UTC). The autoscaler's own events record each rescale and its reason. The first pair, at 9:40 and 9:44, came from clicking **Refresh data** after the cluster started:
+
+![HPA events: SuccessfulRescale to 2 pods at 9:40 (CPU above target), back to 1 at 9:44 (below target), and to 2 again at 9:50 when the load test started](cfb-predictor/docs/milestone5/scaling/GKE_HPA_logs.png)
+
+![HPA analysis: the orchestrator's average CPU against the dashed 60% HPA target, crossing it at 9:40 and again during the load test from 9:50](cfb-predictor/docs/milestone5/scaling/GKE_pods.png)
+
+![The orchestrator's CPU and memory usage per container over the hour, with CPU peaking around 0.8 cores during the load test between 9:50 and 9:56](cfb-predictor/docs/milestone5/scaling/GKE_CPU_and_memory.png)
+
+![The orchestrator's Scaling tab during the load test: 2 of 2 pods, CPU utilization 60.23%, HPA with 1 to 5 replicas and a 60-second scale-down window](cfb-predictor/docs/milestone5/scaling/GKE_summary_table.png)
+
 This time two pods held CPU just under the 60% target (about 58%), so the autoscaler stopped at 2. Locust ran on a laptop and reached about 103 requests/s, against 159 on December 7, when 3 pods were needed.
 
 How to repeat the demonstration is in [gke_deployment.md](cfb-predictor/docs/gke_deployment.md#scaling-demo).
