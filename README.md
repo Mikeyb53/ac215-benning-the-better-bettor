@@ -2,13 +2,13 @@
 
 **A college football prediction app with an AI "betting coach," built end to end and deployed on Google Cloud.**
 
-The Better Bettor predicts the score of every college football game each week, compares the predictions with sportsbook lines, and ranks the games by expected value. An LLM coach explains what the numbers mean and answers follow-up questions. Users build a weekly plan, lock it before kickoff, and grade it against real results.
+The Better Bettor predicts the score of every college football game each week, compares the predictions with sportsbook lines, and ranks the games by expected value. An LLM-driven coach explains what the numbers mean and answers follow-up questions drawing on a corpus of betting explanatory and best practices documents. Users build a weekly plan, lock it before kickoff, and grade it against real results.
 
-It was built as a three-person team project for Harvard's AC215 (MLOps and production AI), Fall 2026. It is educational analysis, not betting advice: the model's own backtest shows it does not beat the market, and the app says so.
+It was built as a three-person team project for Harvard's AC215 (MLOps and Production AI), Fall 2026. It is educational analysis, not betting advice: the model's rigorous backtest shows it does not reliably beat the market, and the app says so.
 
 ![This Week screen](cfb-predictor/docs/milestone4/images/app_this_week.png)
 
-**Live app:** [bettor-web-541963950064.us-central1.run.app](https://bettor-web-541963950064.us-central1.run.app). The app asks for an access code before it runs the model or the LLM, because each run has a real cost. Contact me for the code. The screenshots and the short clip below show what it does.
+**Live app:** [bettor-web-541963950064.us-central1.run.app](https://bettor-web-541963950064.us-central1.run.app). The app asks for an access code before it runs the model or the LLM, because each run spins up a Cloud Run service. Contact me for the code (mib3657@g.harvard.edu). The screenshots and the short clip below show what it does.
 
 ![The betting coach streaming its analysis](cfb-predictor/docs/milestone4/images/LLM_working_1.gif)
 
